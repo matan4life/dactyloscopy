@@ -1,6 +1,6 @@
 # === Input data ===
 # Input data never lives in this repository. It is mounted read-only from
-# outside the tree. See docs/data.md and manifests/.
+# outside the tree. See manifests/.
 /data/
 *.tif
 *.tiff
@@ -20,7 +20,6 @@
 # === Figures and reports (regenerable) ===
 *.png
 *.pdf
-!docs/**/*.svg
 
 # === Python ===
 __pycache__/

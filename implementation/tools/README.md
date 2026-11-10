@@ -1,6 +1,7 @@
 # implementation/tools/
 
-Source compiled in a builder stage into a binary that crosses into the runtime image and is invoked there as a command, across a subprocess boundary.
-Such a file has two identities and the tools manifest carries both: the git blob id of the source, which says what was compiled, and the sha256 of the binary, which says what runs. `quality/REF-013` decision 3 says why one is not enough, and `quality/REF-011` decision 5 fixes how the two are composed into the identity a run records.
-A file here is also a file `.dockerignore` admits into the build context by name, so adding one is a change to what leaves this machine.
-Not here: code that is imported rather than executed, and any third-party source, which `quality/REF-005` keeps out of this tree entirely — a third-party tool arrives through the build recipe, pinned and checked there.
+C source that a builder stage compiles into a binary for the runtime image. A run invokes the binary as a command.
+`manifests/MAN-tools.v2.json` pins each file twice: the git blob id of the source and the sha256 of the binary. `scripts/check_tools.sh` checks both.
+Do not edit `iso-extract.c`, not even a comment: its blob id is part of the tool's identity.
+`.dockerignore` admits each file here by name, so a new file changes what leaves this machine.
+Not here: imported code, or third-party source. Third-party tools arrive through the `Dockerfile`, pinned and checked there.

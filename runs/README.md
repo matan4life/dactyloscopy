@@ -1,5 +1,8 @@
 # runs/
 
-Run records and the observations that support claims: a `results.json` per run, with the pair list and score vector it was computed from. What a record carries is decided in `quality/REF-016-run-record-composition.md`: the dataset and its manifest by digest, the comparison lists by digest, each tool by measured digest, the code revision with whether the tree was dirty, the seed, the counts, and each metric by id and version with its registered definition from `manifests/MAN-metrics.v1.json`; a record missing any of them is not a result. Metrics are stored as fractions. A record lives at `runs/<id>/`, the id being the date, the subset, the extractor, the matcher and the revision as `quality/REF-017-run-id-and-the-angle-relation.md` decides (the first two records carry the shorter form `REF-016` first gave, and keep it); an observation over 5 MB lives under `$LABDATA/derived/observations/<id>/` and the record carries its sha256 and byte count. Four records are here, placed by `scripts/record_run.py`: `mindtct` and `iso-extract` templates, each scored by `bozorth3` on `fvc2002/DB1_B` and `fvc2002/DB1_A`.
-A commit that records a run uses the `run:` prefix and carries the headline metric in its subject.
+Run records: `runs/<id>/results.json`, with `observation.json` beside it (the pairs, the scores and the minutia counts).
+`run_record.compose()` and `run_record.write()` write a record; `scripts/record_run.py` places it here.
+The id is `<YYYYMMDD>-<subset>-<extractor>-<matcher>-<revision>`. The two oldest records keep the shorter form `<YYYYMMDD>-<subset>-<revision>`.
+A record over 5 MB of observation keeps it under `$LABDATA/derived/observations/<id>/` with its sha256.
+Commit each record as one `run:` commit that carries the headline metric in its subject.
 Not here: images, minutiae, or any observation from which either could be reconstructed.

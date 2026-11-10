@@ -11,7 +11,7 @@
 #                          One value each, and the same one: the licence of
 #                          the content. Neither field can carry the code and
 #                          document split, and a CFF list would read as OR,
-#                          not AND, so it is not used. See REF-003.
+#                          not AND, so it is not used.
 #   ORCID    .zenodo.json  bare   0009-0005-5883-1661
 #            CITATION.cff  URL    https://orcid.org/0009-0005-5883-1661 (CFF requires it)
 #   e-mail   .zenodo.json  has no such field on a creator

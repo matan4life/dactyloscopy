@@ -3,7 +3,7 @@
 This note is the design of the experiment platform. The platform is
 engineering: it declares, runs, watches and shows experiments. It computes no
 number that a claim cites. A run that it makes is a matching run, and its
-record has the composition that `quality/REF-016` decides.
+record has the composition that `run_record.compose()` writes.
 
 ## Declarations
 

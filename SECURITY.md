@@ -45,8 +45,8 @@ repository's control altogether. A commit that carried biometric data stays in
 the history.
 
 Prevention is therefore the only control that works. That is why the
-prohibition is absolute rather than conditional, and why it is repeated in
-`README.md`, `CONTRIBUTING.md`, `docs/data.md` and here.
+prohibition is absolute rather than conditional, and why it is stated in
+`README.md` and here.
 
 ## Scope
 

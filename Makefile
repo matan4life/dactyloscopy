@@ -5,11 +5,9 @@ IMAGE ?= dactyloscopy:dev
 LABDATA ?=
 FVC_DB1_B ?=
 
-# Docker on Windows takes Windows paths. Under Git Bash and MSYS a POSIX path
-# in a "-v" argument is rewritten before docker sees it: "/work" becomes
-# "C:/Program Files/Git/work", and the mount silently lands somewhere else.
-# MSYS_NO_PATHCONV=1 turns that rewriting off; docs/container.md records what
-# the failure looks like without it.
+# Under Git Bash, MSYS rewrites a POSIX path in a "-v" argument: "/work"
+# becomes "C:/Program Files/Git/work", and the mount silently lands elsewhere.
+# MSYS_NO_PATHCONV=1 turns that rewriting off.
 DOCKER := MSYS_NO_PATHCONV=1 docker
 
 # "pwd -W" prints the Windows form of the current directory under MSYS and
@@ -59,7 +57,7 @@ shell: ## Interactive session in the container, with the data mounted
 	  echo ""; \
 	  echo "  LABDATA=/path/to/labdata make shell"; \
 	  echo ""; \
-	  echo "or export it in the shell. See docs/data.md for what may live there."; \
+	  echo "or export it in the shell. See .env.example for the layout."; \
 	  exit 1; \
 	fi
 	$(DOCKER) run --rm -it $(REPO_MOUNT) $(DATA_MOUNTS) -w /work "$(IMAGE)" bash
@@ -71,11 +69,8 @@ shell: ## Interactive session in the container, with the data mounted
 test: ## Run pytest in the container; needs no data
 	$(DOCKER) run --rm $(REPO_MOUNT) -w /work "$(IMAGE)" python -m pytest
 
-# LABDATA is optional here, and the difference is reported rather than hidden:
-# without it the corpus checks are printed as not run, with it every listed
-# digest is verified. quality/REF-014 decision 4 requires the skip to be
-# visible, because a skipped check reported as a pass is the failure the whole
-# mechanism exists to remove.
+# LABDATA is optional here. Without it, verify prints the corpus checks as not
+# run; with it, verify checks every listed digest. A skip is never a pass.
 verify: ## Verify every manifest against what it names; LABDATA adds the corpus
 	@if [ -n "$(LABDATA)" ]; then \
 	  $(DOCKER) run --rm $(REPO_MOUNT) -v "$(LABDATA_HOST)/raw:/data/raw:ro" \
