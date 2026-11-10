@@ -25,7 +25,7 @@ DATA_MOUNTS := -v "$(LABDATA_HOST)/raw:/data/raw:ro" -v "$(LABDATA_HOST)/derived
 REPO_MOUNT := -v "$(REPO):/work"
 
 .DEFAULT_GOAL := help
-.PHONY: help image shell test check-tools verify run-matching reproduce-matching record-run
+.PHONY: help image shell test check-tools verify run-matching reproduce-matching record-run status
 
 help: ## List the targets
 	@echo "Targets:"
@@ -158,3 +158,16 @@ record-run: ## Place the finished SUBSET run with EXTRACTOR under runs/ and prin
 	  exit 1; \
 	fi
 	LABDATA="$(LABDATA)" $(PYTHON) scripts/record_run.py "$(SUBSET)" "$(EXTRACTOR)"
+
+# The experiment targets. docs/experiments.md is their design note.
+# status reads the declarations, the manifests and runs/ from the tree.
+# It mounts $LABDATA/derived read-only.
+status: ## Show the status of each cell of each declared experiment; needs LABDATA
+	@if [ -z "$(LABDATA)" ]; then \
+	  echo "LABDATA is required, for example:"; \
+	  echo ""; \
+	  echo "  make status LABDATA=/path/to/labdata"; \
+	  exit 1; \
+	fi
+	$(DOCKER) run --rm $(REPO_MOUNT) -v "$(LABDATA_HOST)/derived:/data/derived:ro" \
+	  -w /work -e LABDATA=/data "$(IMAGE)" python3 scripts/experiment_status.py
