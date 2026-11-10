@@ -51,10 +51,6 @@ prohibition is absolute rather than conditional, and why it is stated in
 ## Scope
 
 There is no service, no server, no account and no credential in this
-repository. The code runs locally, inside the container image `Dockerfile`
-builds, against raw data mounted read-only from outside the tree. The
-dependencies are the ones that file pins: a base image by digest, three
-Python packages by exact version, NBIS by archive checksum, and
-FingerJetFXOSE and its cxxtest submodule by commit id. A vulnerability in one
-of them is handled as an ordinary change unless it touches the data policy
-above.
+repository. Raw data is mounted read-only from outside the tree. A
+vulnerability in a dependency is handled as an ordinary change unless it
+touches the data policy above.
