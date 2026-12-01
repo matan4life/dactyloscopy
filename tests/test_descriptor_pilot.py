@@ -25,6 +25,14 @@ def test_the_summary():
     assert descriptor_pilot.summarise([]) == {"n": 0}
 
 
+def test_the_pool_check_compares_values_not_types():
+    rows = [{"region_minutiae": [20, 22], "anchor_pairs": 440},
+            {"region_minutiae": [1, 30], "anchor_pairs": 0}]
+    assert descriptor_pilot.same_counts([([20, 22], 440), ((1, 30), 0)], rows)
+    assert not descriptor_pilot.same_counts([([20, 22], 440), ([1, 31], 0)], rows)
+    assert not descriptor_pilot.same_counts([([20, 22], 440)], rows)
+
+
 def test_the_pilot_runs_on_db1_b_only(tmp_path):
     with pytest.raises(ValueError, match="DB1_B only"):
         descriptor_pilot.run(str(tmp_path), "fvc2002/DB1_A", str(tmp_path))

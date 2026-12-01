@@ -65,6 +65,13 @@ def extrapolate(seconds_one_thread, seconds_all_threads, loads=LOADS):
             for name, load in loads.items()}
 
 
+def same_counts(pool_out, rows):
+    """True when the pool gave the region sizes and anchor counts of the
+    timed pass, comparison by comparison."""
+    return ([(list(sizes), int(n)) for sizes, n in pool_out]
+            == [(list(r["region_minutiae"]), int(r["anchor_pairs"])) for r in rows])
+
+
 def _compare(a, b, region, angle):
     out = descriptor.compare(a, b, region, angle, PARAMETERS["square_side_px"],
                              PARAMETERS["distance_tolerance_px"],
@@ -119,7 +126,7 @@ def run(repo_root, subset_id, derived_root, log=print):
         pool_wall = time.perf_counter() - t0
     finally:
         _JOB.clear()
-    if again != [[r["region_minutiae"], r["anchor_pairs"]] for r in rows]:
+    if not same_counts(again, rows):
         raise RuntimeError("the pool gave other region sizes or anchor counts")
     every = pool_wall / len(tasks)
     log("all threads: %.4f s per comparison, %d workers" % (every, pool.cpus()))
