@@ -15,7 +15,9 @@ run experiments. The rules of an experiment are in its declaration under
 - An output that a later declaration or commit replaces is not deleted. It
   is renamed `<subset>.attempt-<n>` in its directory under `$LABDATA/derived`.
 - `experiments/E0-ground-truth.attempts.sha256` lists the sha256 of each file
-  of each E0 attempt. To check it, run `sha256sum -c` on it in `$LABDATA/derived`.
+  of each E0 attempt. For a minutiae attempt, it lists `extraction.json` and
+  `SHA256SUMS`, which holds the sha256 of each template. To check the list,
+  run `sha256sum -c` on it in `$LABDATA/derived`.
 - A minutia, a template or an image stays under `$LABDATA/derived`. A
   record in the tree carries counts and distributions only.
 - Work that runs in parallel uses `pool.run`. Results arrive in task order.
