@@ -143,6 +143,25 @@ run experiments. The rules of an experiment are in its declaration under
   `docs/descriptor.md`, with the expected values computed in the test; and
   identity, translation, rotation and order on made-up sets.
 
+## `make descriptor-backends`
+
+- Code: `implementation/library/descriptor_numpy.py`, a check implementation
+  of `docs/descriptor.md` in numpy, and
+  `implementation/library/descriptor_backends.py`. No experiment reads the
+  check implementation. The comparison feeds nothing.
+- It runs on fvc2002/DB1_B only, by decision of the owner on 2026-12-01. No
+  other subset is computed with numpy.
+- Comparisons: every genuine pair of the .MFR index and every pair of the
+  .MFA index, both extractors, six variants, the parameters of the
+  manuscript. For each comparison, the output of `compare` and the output of
+  `match` for its first 10 anchor pairs are compared whole, each float by
+  `repr`. Exit 1 when one differs.
+- Output: `derived/recs/descriptor-backends/<subset>/record.json`, with the
+  sha256 of the modules and of the kernel.
+- Tests compare the two implementations on made-up sets of 2 to 170
+  minutiae and on edge cases: coincident minutiae, a minutia at the centre,
+  a given centre, fewer than two region minutiae, an empty set.
+
 ## `make gt-backends`
 
 - Code: `implementation/library/gt_backends.py`. It feeds nothing.
