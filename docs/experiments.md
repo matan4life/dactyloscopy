@@ -162,6 +162,21 @@ run experiments. The rules of an experiment are in its declaration under
   minutiae and on edge cases: coincident minutiae, a minutia at the centre,
   a given centre, fewer than two region minutiae, an empty set.
 
+## `make descriptor-pilot`
+
+- Code: `implementation/library/descriptor_pilot.py`. It runs on
+  fvc2002/DB1_B only and feeds nothing.
+- Comparisons: the pairs of `make descriptor-backends`, both extractors, two
+  variants: (`square`, `from_x_axis`) and (`disk`, `from_minutia_direction`).
+- One thread: each comparison is timed in the parent. All threads: the same
+  comparisons through `pool.run`, timed whole. Run it on an idle machine.
+- The record keeps each comparison (region sizes, anchor pairs, seconds),
+  the median and IQR per extractor and variant, and the hours for the loads
+  of the briefs: E1, the tuning of six variants, and fvc2002/DB1_A with six
+  variants. The DB1_A estimate scales the DB1_B time.
+- Exit 1 when the DB1_A estimate on all threads exceeds 12 hours, the stop
+  condition of Brief RECS-2.
+
 ## `make gt-backends`
 
 - Code: `implementation/library/gt_backends.py`. It feeds nothing.

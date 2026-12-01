@@ -1,0 +1,30 @@
+"""Tests for `implementation/library/descriptor_pilot.py`. Made-up numbers
+only."""
+import pytest
+
+from implementation.library import descriptor_pilot
+
+
+def test_the_loads_are_those_of_the_briefs():
+    loads = {k: v["comparisons"] for k, v in descriptor_pilot.LOADS.items()}
+    assert loads == {"E1": 182748, "tuning": 309888, "fvc2002/DB1_A": 90120}
+    assert descriptor_pilot.STOP_HOURS == 12.0
+
+
+def test_the_estimate_scales_the_mean_time():
+    out = descriptor_pilot.extrapolate(0.036, 0.0036,
+                                       {"x": {"comparisons": 1000, "source": "made up"}})
+    assert out["x"]["hours_one_thread"] == pytest.approx(0.01)
+    assert out["x"]["hours_all_threads"] == pytest.approx(0.001)
+    assert out["x"]["comparisons"] == 1000 and out["x"]["source"] == "made up"
+
+
+def test_the_summary():
+    s = descriptor_pilot.summarise([1.0, 2.0, 3.0, 4.0, 5.0])
+    assert s == {"n": 5, "median": 3.0, "p25": 2.0, "p75": 4.0, "mean": 3.0, "max": 5.0}
+    assert descriptor_pilot.summarise([]) == {"n": 0}
+
+
+def test_the_pilot_runs_on_db1_b_only(tmp_path):
+    with pytest.raises(ValueError, match="DB1_B only"):
+        descriptor_pilot.run(str(tmp_path), "fvc2002/DB1_A", str(tmp_path))

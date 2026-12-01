@@ -23,7 +23,7 @@ DATA_MOUNTS := -v "$(LABDATA_HOST)/raw:/data/raw:ro" -v "$(LABDATA_HOST)/derived
 REPO_MOUNT := -v "$(REPO):/work"
 
 .DEFAULT_GOAL := help
-.PHONY: help image shell test check-tools verify extract compare-extractors ground-truth gt-audit gt-backends gt-diagnose gt-pilot rust rust-descriptor descriptor-backends
+.PHONY: help image shell test check-tools verify extract compare-extractors ground-truth gt-audit gt-backends gt-diagnose gt-pilot rust rust-descriptor descriptor-backends descriptor-pilot
 
 help: ## List the targets
 	@echo "Targets:"
@@ -201,6 +201,18 @@ descriptor-backends: ## Compare the Rust descriptor with its numpy check on fvc2
 	fi
 	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
 	  $(PROVENANCE) "$(IMAGE)" python3 scripts/descriptor_backends.py fvc2002/DB1_B
+
+descriptor-pilot: ## Time the descriptor on fvc2002/DB1_B and estimate the loads to come
+	@if [ -z "$(LABDATA)" ]; then \
+	  echo "LABDATA is required, for example:"; \
+	  echo ""; \
+	  echo "  make descriptor-pilot LABDATA=/path/to/labdata"; \
+	  echo ""; \
+	  echo "The pilot runs on fvc2002/DB1_B only. Run it on a machine that runs nothing else."; \
+	  exit 1; \
+	fi
+	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
+	  $(PROVENANCE) "$(IMAGE)" python3 scripts/descriptor_pilot.py fvc2002/DB1_B
 
 gt-audit: ## Draw the E0 audit overlays of SUBSET under LABDATA/derived/recs/audit
 	@if [ -z "$(LABDATA)" ] || [ -z "$(SUBSET)" ]; then \
