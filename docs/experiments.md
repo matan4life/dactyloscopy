@@ -177,6 +177,19 @@ run experiments. The rules of an experiment are in its declaration under
 - Exit 1 when the DB1_A estimate on all threads exceeds 12 hours, the stop
   condition of Brief RECS-2.
 
+## `make e1-levels` (E1, step 1)
+
+- Code: `implementation/library/e1_levels.py`. Its docstring defines each
+  level, and the record carries the definitions under `rules`.
+- Reads the published E0 run of fvc2002/DB1_B, main set. It runs no search
+  and draws nothing. DB1_A is not read.
+- Stops when the templates differ from those of the E0 run, or when the rows
+  of `pairs.json` are not in the order of the genuine index.
+- Output: `derived/recs/e1-levels/<subset>/record.json`, with the sha256 of
+  the E0 record, `pairs.json` and `true_pairs.json`. The E1 declaration
+  quotes the levels and the sha256 of this record.
+- A second run compares the levels and the rows with the kept record.
+
 ## `make gt-backends`
 
 - Code: `implementation/library/gt_backends.py`. It feeds nothing.
