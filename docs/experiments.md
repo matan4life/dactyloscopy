@@ -190,6 +190,33 @@ run experiments. The rules of an experiment are in its declaration under
   quotes the levels and the sha256 of this record.
 - A second run compares the levels and the rows with the kept record.
 
+## `make e1` (E1, steps 2 to 5)
+
+- Declaration: `experiments/E1-known-transforms.toml`. The code refuses a
+  declaration whose status is not `approved`.
+- Code: `implementation/library/e1_copies.py` makes the copies;
+  `implementation/library/e1.py` runs the trials and checks the
+  predictions.
+- The code stops when the levels or the E0 record differ from those that
+  the declaration names, or when the templates differ from those of E0.
+- The parent draws every copy. The pool runs one task per impression and
+  extractor; the first task runs alone and gives the time estimate.
+- Outputs: `derived/recs/e1/<subset>/` holds `record.json`,
+  `trials.csv.gz`, `true_anchor_pairs.csv.gz` and `figures/`. The
+  tracked file is `runs/<date>-<subset>-E1-<rev7>/results.json`. It holds
+  hit@1, hit@20 and hit@100 of each cell, not every K.
+- Tests run one made-up impression through every condition and check the
+  exact predictions.
+
+## `make e1-real` (E1, step 6)
+
+- Code: `implementation/library/e1_real.py`. It runs after `make e1` and
+  reads its trials for P7.
+- The gate on `from_minutia_direction` comes first. Each pair with a ground
+  truth runs as one task, both extractors.
+- Outputs: `derived/recs/e1-real/<subset>/` and
+  `runs/<date>-<subset>-E1-real-<rev7>/results.json`.
+
 ## `make gt-backends`
 
 - Code: `implementation/library/gt_backends.py`. It feeds nothing.
