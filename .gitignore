@@ -55,3 +55,7 @@ htmlcov/
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# === Build output of the Rust kernels (make rust) ===
+/build/
+/rust/target/

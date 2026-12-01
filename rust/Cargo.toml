@@ -1,0 +1,18 @@
+[package]
+name = "gt_kernels"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Kernels of the E0 ground truth, loaded by implementation/library/kernels.py"
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+debug = false
+codegen-units = 1
+panic = "abort"

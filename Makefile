@@ -1,0 +1,216 @@
+# The only place a "docker run" invocation is written. A command typed by hand
+# is a command that can differ from the one that produced a number.
+
+IMAGE ?= dactyloscopy:dev
+LABDATA ?=
+FVC_DB1_B ?=
+
+# Under Git Bash, MSYS rewrites a POSIX path in a "-v" argument: "/work"
+# becomes "C:/Program Files/Git/work", and the mount silently lands elsewhere.
+# MSYS_NO_PATHCONV=1 turns that rewriting off.
+DOCKER := MSYS_NO_PATHCONV=1 docker
+
+# "pwd -W" prints the Windows form of the current directory under MSYS and
+# fails elsewhere, where plain pwd is already right.
+REPO := $(shell pwd -W 2>/dev/null || pwd)
+
+# cygpath -m gives the Windows path with forward slashes, which docker accepts
+# and a shell does not mangle. Absent cygpath, LABDATA is passed through.
+LABDATA_HOST := $(shell cygpath -m "$(LABDATA)" 2>/dev/null || echo "$(LABDATA)")
+FVC_DB1_B_HOST := $(shell cygpath -m "$(FVC_DB1_B)" 2>/dev/null || echo "$(FVC_DB1_B)")
+
+DATA_MOUNTS := -v "$(LABDATA_HOST)/raw:/data/raw:ro" -v "$(LABDATA_HOST)/derived:/data/derived"
+REPO_MOUNT := -v "$(REPO):/work"
+
+.DEFAULT_GOAL := help
+.PHONY: help image shell test check-tools verify extract compare-extractors ground-truth gt-audit gt-backends gt-diagnose gt-pilot rust
+
+help: ## List the targets
+	@echo "Targets:"
+	@grep -E '^[a-z][a-z-]*:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /|/' | awk -F'|' '{ printf "  %-19s %s\n", $$1, $$2 }'
+	@echo ""
+	@echo "Variables:"
+	@echo "  IMAGE        image name and tag (currently $(IMAGE))"
+	@echo "  LABDATA      root of the data mounted into the container; required by shell,"
+	@echo "               and by verify if the corpus is to be checked"
+	@echo "  FVC_DB1_B    directory of FVC2002 Db1_b images; required by check-tools"
+
+image: ## Build the image and print its digest
+	$(DOCKER) build -t "$(IMAGE)" .
+	@echo ""
+	@echo "image id:"
+	@docker image inspect "$(IMAGE)" --format '{{.Id}}'
+	@echo "base, as pinned in the Dockerfile:"
+	@grep '^FROM' Dockerfile
+
+shell: ## Interactive session in the container, with the data mounted
+	@if [ -z "$(LABDATA)" ]; then \
+	  echo "LABDATA is not set, so nothing was started."; \
+	  echo ""; \
+	  echo "It names the root the data is mounted from, and the container"; \
+	  echo "expects this layout under it:"; \
+	  echo ""; \
+	  echo "  \$$LABDATA/raw        mounted read-only at /data/raw"; \
+	  echo "  \$$LABDATA/derived    mounted read-write at /data/derived"; \
+	  echo ""; \
+	  echo "Set it for one command:"; \
+	  echo ""; \
+	  echo "  LABDATA=/path/to/labdata make shell"; \
+	  echo ""; \
+	  echo "or export it in the shell. See .env.example for the layout."; \
+	  exit 1; \
+	fi
+	$(DOCKER) run --rm -it $(REPO_MOUNT) $(DATA_MOUNTS) -w /work "$(IMAGE)" bash
+
+# There is a suite now, so pytest's exit 5 — it collected nothing — is no
+# longer the expected state and is not swallowed. It would mean the mount, the
+# working directory or the suite itself is wrong, and that is a failure worth
+# stopping on rather than a message.
+test: rust ## Build the kernels, then run pytest in the container; needs no data
+	$(DOCKER) run --rm $(REPO_MOUNT) -w /work "$(IMAGE)" python -m pytest tests
+
+# LABDATA is optional here. Without it, verify prints the corpus checks as not
+# run; with it, verify checks every listed digest. A skip is never a pass.
+verify: ## Verify every manifest against what it names; LABDATA adds the corpus
+	@if [ -n "$(LABDATA)" ]; then \
+	  $(DOCKER) run --rm $(REPO_MOUNT) -v "$(LABDATA_HOST)/raw:/data/raw:ro" \
+	    -w /work -e LABDATA=/data "$(IMAGE)" python3 scripts/verify_manifests.py; \
+	else \
+	  $(DOCKER) run --rm $(REPO_MOUNT) -w /work "$(IMAGE)" \
+	    python3 scripts/verify_manifests.py; \
+	fi
+
+check-tools: ## Verify the tools in the image against manifests/MAN-tools.v2.json
+	@if [ -z "$(FVC_DB1_B)" ]; then \
+	  echo "FVC_DB1_B is not set, so nothing was checked."; \
+	  echo ""; \
+	  echo "It names the directory holding the FVC2002 Db1_b images, which the"; \
+	  echo "fixture in manifests/MAN-tools.v2.json was recorded against:"; \
+	  echo ""; \
+	  echo "  make check-tools FVC_DB1_B=/path/to/FVC2002/Dbs/Db1_b"; \
+	  echo ""; \
+	  echo "The directory is mounted read-only and no layout under LABDATA is"; \
+	  echo "assumed: that is not decided yet."; \
+	  exit 1; \
+	fi
+	$(DOCKER) run --rm $(REPO_MOUNT) -v "$(FVC_DB1_B_HOST):/fixture:ro" -w /work "$(IMAGE)" bash scripts/check_tools.sh /fixture
+
+# The image carries no git. What a run record needs from the tree - the
+# revision, whether it was dirty, the branch - is read here on the host and
+# handed across in the environment, so the record can say where its code
+# came from. Typed by hand without these, the record forms but marks itself
+# provisional; the Makefile is the only place they are set, which is why a run
+# that supports a claim is started from here.
+RUN_CODE_REVISION := $(shell git rev-parse HEAD 2>/dev/null)
+RUN_TREE_DIRTY := $(shell git status --porcelain 2>/dev/null | wc -l | tr -d ' ')
+RUN_BRANCH := $(shell git rev-parse --abbrev-ref HEAD 2>/dev/null)
+RUN_IMAGE_ID := $(shell $(DOCKER) image inspect --format '{{.Id}}' "$(IMAGE)" 2>/dev/null)
+PROVENANCE := -e RUN_CODE_REVISION="$(RUN_CODE_REVISION)" \
+  -e RUN_TREE_DIRTY="$(RUN_TREE_DIRTY)" -e RUN_BRANCH="$(RUN_BRANCH)" \
+  -e RUN_IMAGE_ID="$(RUN_IMAGE_ID)"
+
+EXTRACTOR ?= mindtct
+
+# The implementation of the E0 search: rust (the default) or numpy, the
+# reference. Both give the same results; make gt-backends checks it.
+GT_BACKEND ?= rust
+
+# The Rust kernels are built in the official Rust image, pinned by digest,
+# into build/, and the Python code loads them with ctypes. The image that
+# runs the experiments does not change. The crate has no dependency, so the
+# build needs no network.
+RUST_IMAGE := rust:slim-bookworm@sha256:bb875b0f8ce726053e259034848c471840e96bfe591fd52556178ae9a05e6126
+
+rust: ## Build the Rust kernels into build/
+	$(DOCKER) run --rm $(REPO_MOUNT) -w /work/rust -e CARGO_TARGET_DIR=/work/rust/target \
+	  "$(RUST_IMAGE)" sh -c 'cargo build --release --locked --offline \
+	  && mkdir -p /work/build \
+	  && cp target/release/libgt_kernels.so /work/build/libgt_kernels.so \
+	  && { echo "image $(RUST_IMAGE)"; rustc -V; cargo -V; } > /work/build/TOOLCHAIN'
+
+extract: ## Extract SUBSET with EXTRACTOR and keep the templates under LABDATA/derived/minutiae
+	@if [ -z "$(LABDATA)" ] || [ -z "$(SUBSET)" ]; then \
+	  echo "LABDATA and SUBSET are both required, for example:"; \
+	  echo ""; \
+	  echo "  make extract LABDATA=/path/to/labdata SUBSET=fvc2002/DB1_B"; \
+	  echo "  make extract LABDATA=/path/to/labdata SUBSET=fvc2002/DB1_B EXTRACTOR=iso-extract"; \
+	  echo ""; \
+	  echo "The templates go to \$$LABDATA/derived/minutiae/<subset>_<extractor>."; \
+	  echo "A second run compares its templates with the kept ones."; \
+	  exit 1; \
+	fi
+	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
+	  $(PROVENANCE) "$(IMAGE)" python3 scripts/extract.py "$(SUBSET)" "$(EXTRACTOR)"
+
+compare-extractors: ## Compare the mindtct and iso-extract templates of SUBSET, with no transform
+	@if [ -z "$(LABDATA)" ] || [ -z "$(SUBSET)" ]; then \
+	  echo "LABDATA and SUBSET are both required, for example:"; \
+	  echo ""; \
+	  echo "  make compare-extractors LABDATA=/path/to/labdata SUBSET=fvc2002/DB1_B"; \
+	  echo ""; \
+	  echo "Run make extract for both extractors first."; \
+	  echo "The record goes to \$$LABDATA/derived/checks/."; \
+	  exit 1; \
+	fi
+	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
+	  $(PROVENANCE) "$(IMAGE)" python3 scripts/compare_extractors.py "$(SUBSET)"
+
+ground-truth: ## Build the E0 ground truth of SUBSET under LABDATA/derived/recs/gt
+	@if [ -z "$(LABDATA)" ] || [ -z "$(SUBSET)" ]; then \
+	  echo "LABDATA and SUBSET are both required, for example:"; \
+	  echo ""; \
+	  echo "  make ground-truth LABDATA=/path/to/labdata SUBSET=fvc2002/DB1_B"; \
+	  echo ""; \
+	  echo "Run make extract for both extractors first. The rules are in"; \
+	  echo "experiments/E0-ground-truth.toml."; \
+	  exit 1; \
+	fi
+	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
+	  -e GT_BACKEND="$(GT_BACKEND)" \
+	  $(PROVENANCE) "$(IMAGE)" python3 scripts/ground_truth.py "$(SUBSET)"
+
+gt-backends: ## Compare the Rust and numpy searches of the E0 run of SUBSET
+	@if [ -z "$(LABDATA)" ] || [ -z "$(SUBSET)" ]; then \
+	  echo "LABDATA and SUBSET are both required, for example:"; \
+	  echo ""; \
+	  echo "  make gt-backends LABDATA=/path/to/labdata SUBSET=fvc2002/DB1_B"; \
+	  echo ""; \
+	  echo "Run make ground-truth first."; \
+	  exit 1; \
+	fi
+	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
+	  $(PROVENANCE) "$(IMAGE)" python3 scripts/gt_backends.py "$(SUBSET)"
+
+gt-audit: ## Draw the E0 audit overlays of SUBSET under LABDATA/derived/recs/audit
+	@if [ -z "$(LABDATA)" ] || [ -z "$(SUBSET)" ]; then \
+	  echo "LABDATA and SUBSET are both required, for example:"; \
+	  echo ""; \
+	  echo "  make gt-audit LABDATA=/path/to/labdata SUBSET=fvc2002/DB1_B"; \
+	  echo ""; \
+	  echo "Run make ground-truth first."; \
+	  exit 1; \
+	fi
+	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
+	  "$(IMAGE)" python3 scripts/gt_audit.py "$(SUBSET)"
+
+gt-diagnose: ## Diagnose the E0 run of SUBSET under LABDATA/derived/recs/diagnose
+	@if [ -z "$(LABDATA)" ] || [ -z "$(SUBSET)" ]; then \
+	  echo "LABDATA and SUBSET are both required, for example:"; \
+	  echo ""; \
+	  echo "  make gt-diagnose LABDATA=/path/to/labdata SUBSET=fvc2002/DB1_B"; \
+	  exit 1; \
+	fi
+	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
+	  "$(IMAGE)" python3 scripts/gt_diagnose.py "$(SUBSET)"
+
+gt-pilot: ## Run the E0 image pilot of SUBSET under LABDATA/derived/recs/pilot
+	@if [ -z "$(LABDATA)" ] || [ -z "$(SUBSET)" ]; then \
+	  echo "LABDATA and SUBSET are both required, for example:"; \
+	  echo ""; \
+	  echo "  make gt-pilot LABDATA=/path/to/labdata SUBSET=fvc2002/DB1_B"; \
+	  echo ""; \
+	  echo "Run make ground-truth first."; \
+	  exit 1; \
+	fi
+	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
+	  $(PROVENANCE) "$(IMAGE)" python3 scripts/gt_pilot.py "$(SUBSET)"

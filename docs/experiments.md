@@ -1,0 +1,159 @@
+# Experiments: design notes
+
+This note describes the engineering of the `make` targets that prepare and
+run experiments. The rules of an experiment are in its declaration under
+`experiments/`. This note does not repeat them.
+
+## Common rules
+
+- Each target runs in the image through the Makefile. The Makefile reads the
+  revision, the dirty state and the image id on the host and passes them in.
+- A record from a dirty tree is `provisional`. It cannot support a claim.
+- Each output directory is published whole. A second run compares its result
+  with the kept one and replaces nothing: the outcome is `published`,
+  `reproduced` or `differs`.
+- An output that a later declaration or commit replaces is not deleted. It
+  is renamed `<subset>.attempt-<n>` in its directory under `$LABDATA/derived`.
+- `experiments/E0-ground-truth.attempts.sha256` lists the sha256 of each file
+  of each E0 attempt. To check it, run `sha256sum -c` on it in `$LABDATA/derived`.
+- A minutia, a template or an image stays under `$LABDATA/derived`. A
+  record in the tree carries counts and distributions only.
+- Work that runs in parallel uses `pool.run`. Results arrive in task order.
+  A draw from a random generator happens in the parent process.
+
+## `make extract`
+
+- Code: `implementation/library/extraction.py`.
+- Reads every image of a subset, checks it against the checksum list, and
+  runs one extractor.
+- Keeps every `mindtct` output except `.brw`, or the `iso-extract` `.ist`
+  and its `.xyt`.
+- Gate: the count of each image equals the count of the run under `runs/`
+  for the same subset and extractor. A failed gate moves the output to
+  `<dir>.rejected`.
+
+## `make compare-extractors`
+
+- Code: `implementation/library/cross_extractor.py`.
+- Compares the two extractors on each image, with no transform.
+- Checks the templates against their `SHA256SUMS` before it reads them.
+- Gate: the median nearest distance and the median angle difference.
+  The radii are those of INV-014, so the counts compare with it.
+
+## `make ground-truth` (E0)
+
+- Declaration: `experiments/E0-ground-truth.toml`. The code refuses a
+  declaration whose status is not `approved`.
+- Code, by step:
+
+| module | steps |
+|---|---|
+| `alignment.py` | 1, 3: the search, exclusive support, k_min, edge classes |
+| `finger_map.py` | 5, 6: poses, leave-one-out |
+| `ground_truth.py` | 2 to 9: the residual report, the map decisions, provenance, true pairs, records |
+| `rigid.py` | transforms and the match rule |
+
+- The numpy search evaluates every hypothesis in chunks of 64, sorted by
+  rotation. A chunk computes distances only for the minutia pairs whose own
+  rotation can pass the direction tolerance. A hypothesis with fewer than
+  two matches is not refined and not counted again. A match set is one row
+  of indices. The Rust search (`make rust`) gives the same results.
+- Tests check the batched count against `rigid.match`, and the whole search
+  against a frozen copy of the plain search, `tests/reference_alignment.py`.
+- Steps 3 to 8 run in the pool, one finger per task. The contamination draws
+  stay in the parent, in pair order.
+- Acceptance of a speed-up: `make ground-truth` on a kept subset answers
+  `reproduced`.
+- A genuine search keeps 30 hypotheses with distinct match sets, the largest
+  exclusive support first. The distinct hypotheses for any k_min come from
+  this list, so a sensitivity run on alpha needs no new search.
+- A tolerance is k times a measured width: the position sigma from the
+  median residual distance, both extractors pooled; the direction sigma from
+  the MAD of the residual angle, for each extractor. A measuring pass at the
+  tolerances of version 2 gives the widths. `[history]` records the earlier
+  rules and why they went.
+- The grid k x alpha runs every step nine times. The stability rule
+  compares the transforms of the pairs that have a ground truth in every run.
+- A tolerance is a dict, one (position, direction) per extractor. The
+  position is one value for both.
+- The residual report lists the distances up to `report_window_px` on the
+  reliable edges. It decides nothing.
+- The fixed pose of a component is the node with the most edges. The
+  smaller-overlap half of step 6 is the first half of the edges sorted by
+  overlap share, at least one edge.
+- An edge in the map that disagrees with the map is `map-only`, with the
+  reason recorded.
+- Version 4: two transforms disagree when the median displacement on the
+  zone minutiae is above the position tolerance. After the map refit, each
+  edge gets its leave-one-out value; an edge above the tolerance, or the
+  only path, is `disputed`, leaves the map, and the map is refitted once.
+- Version 5: a pair is unstable when two runs in which it has a ground truth
+  put its transforms more than the position tolerance apart; an impression,
+  when two runs in which it is on the map put it more than that apart. A run
+  without a ground truth is coverage, reported in `coverage`. A pair counts
+  in the main set only when it and both impressions are stable. Each record
+  carries its evidence (the larger N*) and its tercile.
+- True pairs need the angle inside the direction tolerance, except a
+  minutia without a type (`ground_truth.true_match`).
+- Outputs: `derived/recs/gt/<subset>/record.json`, `pairs.json`,
+  `true_pairs.json` and `timing.json`. The wall time is kept apart, so a
+  reproduction compares the result only.
+
+## `make rust`: the compiled kernels
+
+- Source: `rust/` (`Cargo.toml`, `Cargo.lock`, `src/lib.rs`). The crate has
+  no dependency. Loader: `implementation/library/kernels.py`, by ctypes.
+- The build runs in the official Rust image, pinned by digest in the
+  Makefile, with `--locked --offline`. The output goes to `build/`, which git
+  ignores. `build/TOOLCHAIN` names the image, `rustc` and `cargo`.
+- The image that runs the experiments does not change. A run record keeps
+  the sha256 of the library, of each source file, and the toolchain lines.
+- `gt_search` is `alignment.search`, whole. `gt_count` is its match rule,
+  `alignment._count`, kept for the tests.
+- The arithmetic follows the numpy code in the same order: the same C
+  library functions, numpy's pairwise sum for a sum over the minutiae, plain
+  sums for the means. The two give the same bits.
+- Tests compare the two searches on made-up sets of 1 to 170 minutiae, and
+  `make test` builds the kernels first.
+- The kernel calls `cos`, `sin`, `atan2` and `hypot` of the C library of the
+  runtime image, as numpy does. The image id in the record pins them.
+- `GT_BACKEND` selects `rust` (the default) or `numpy`. A missing library
+  stops a run. The run never falls back to numpy without saying so.
+- At the final packaging, a builder stage of the main Dockerfile builds the
+  library, and the runtime image carries it.
+
+## `make gt-backends`
+
+- Code: `implementation/library/gt_backends.py`. It feeds nothing.
+- Runs every search of the published run of a subset under both
+  implementations, in one process, and compares the results whole. Every
+  float is compared by `repr`.
+- The searches: the measuring pass and each k of the grid; the genuine pairs
+  with their candidates, and the impostor pairs.
+- Output: `derived/recs/backends/<subset>/record.json`, with the hashes of
+  the library, its sources and the toolchain. Exit 1 when a search differs.
+
+## `make gt-diagnose` (E0)
+
+- Code: `implementation/library/gt_diagnose.py`. It decides nothing.
+- Its points are listed in the module docstring. Point 6 reads the outputs
+  of attempt 3. Point 9 draws its subsets with the seed of the declaration,
+  stream 2.
+
+## `make gt-audit` (E0, step 10)
+
+- Code: `implementation/library/gt_audit.py`.
+- Draws the overlays of step 10 under `derived/recs/audit/<subset>/`, with
+  the list in `audit.json`.
+- A pair without a ground truth is drawn under the best direct transform at
+  the first start tolerances.
+
+## `make gt-pilot` (E0, step 11)
+
+- Code: `implementation/library/gt_pilot.py`. It feeds nothing.
+- Correlates band-passed images over the overlap zone, and patches around
+  true pairs and second neighbours.
+- Its conventions are the constants at the top of the module. The record
+  carries them under `conventions`.
+- The separation is `auc@1` of `MAN-metrics.v1`, used as a statistic, not as
+  a registered result.

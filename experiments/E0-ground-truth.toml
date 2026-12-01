@@ -1,0 +1,207 @@
+# E0: the ground truth for the genuine pairs of one subset.
+# Source: Brief RECS-1b, version 4, 2026-11-29, simplified by the owner on
+# 2026-11-30: two conventions, alpha and k, with a grid that shows their
+# effect. Version 4 adds rules after the ground truth of attempt 3 was seen
+# and before any result of a descriptor exists. Version 5 corrects the
+# stability rule of version 4 to the principle declared for the grid
+# (see [history]).
+# Every run record carries the sha256 of this file. The code refuses to run
+# unless status is "approved". Only the owner changes status.
+#
+# Origin of each value:
+#   measured    the run measures it by the rule given here
+#   derived     it follows from another value
+#   convention  chosen; a "_sensitivity" key lists the other values also run
+
+[declaration]
+id = "E0-ground-truth"
+version = 5
+brief = "RECS-1b version 4, simplified 2026-11-30"
+date = "2026-11-30"
+status = "approved"
+supersedes = { file = "experiments/E0-ground-truth.v4.toml", sha256 = "53c0c5e362de01746328dd2a1a6d182fd5fab6f7b3d98edeb46a01749a335484" }
+freeze = "final: after the run of this version on fvc2002/DB1_B, these rules are frozen; fvc2002/DB1_A is built by them with no change; what appears there is reported, not corrected, except on a stop condition"
+
+[[history]]
+attempt = 1
+date = "2026-11-29"
+subset = "fvc2002/DB1_B"
+declaration_version = 1
+record = "derived/recs/gt/fvc2002_DB1_B.attempt-1/record.json"
+outcome = "stopped at pass 1: the tolerances did not settle"
+reason = "the two starts gave delta 9.15 and 10.16 px, against a limit of 1 px; delta also grew with the window, from 8.32 to 9.84 px for windows of 15 to 25 px, so the mixture rule was not reliable"
+kept = "the measured peak: sigma 2.77 px at the 8 px start, window 20 px; the direction boundary 23.47 and 23.96 deg at the two starts"
+
+[[history]]
+attempt = 2
+date = "2026-11-30"
+subset = "fvc2002/DB1_B"
+declaration_version = 2
+record = "derived/recs/gt/fvc2002_DB1_B.attempt-2/record.json"
+outcome = "completed, no stop: 259 of 280 pairs with a ground truth at 8 px and 24 deg"
+reason = "superseded: the two tolerances were fixed numbers with no run of their effect, and 24 deg came from the mixture rule that version 2 dropped"
+
+[[history]]
+attempt = 3
+date = "2026-11-30"
+subset = "fvc2002/DB1_B"
+declaration_version = 3
+record = "derived/recs/gt/fvc2002_DB1_B.attempt-3/record.json"
+outcome = "stopped on the stability rule: p95 8.89 px against a limit of 3.22 px; 32 of 246 pairs moved more than the limit"
+reason = "diagnostics (derived/recs/diagnose/fvc2002_DB1_B.attempt-3/): for 19 of the 32 pairs the other transform agrees better with the images than the main one; impression 101_6 hung on two edges whose leave-one-out values, 8.7 and 10.0 px, were above the tolerance, hidden by a rule on the 95th percentile of all edges; the exclusive-support rule could not see two extractors 5 to 14 px apart when N* was near k_min. Version 4 adds rules for these; they were written after this ground truth was seen and before any result of a descriptor"
+
+[[history]]
+attempt = 4
+date = "2026-11-30"
+subset = "fvc2002/DB1_B"
+declaration_version = 4
+record = "derived/recs/gt/fvc2002_DB1_B.attempt-4/record.json"
+outcome = "completed, no stop: 273 of 280 pairs with a ground truth; main set 208 pairs"
+reason = "superseded: the stability rule of version 4 counted a pair or an impression that lost its ground truth in some run of the grid as unstable. The principle declared for the grid was that the conventions may change the coverage, not the answer. 61 of the 72 excluded pairs kept their transform; all 28 pairs of finger 108, with N* up to 56, left the main set only because its impressions left the map in runs at alpha = 0.01. Version 5 corrects the implementation to the principle, before fvc2002/DB1_A and before any result of a descriptor"
+
+[scope]
+subsets = ["fvc2002/DB1_B", "fvc2002/DB1_A"]
+stop_after = "fvc2002/DB1_B"            # DB1_A only after the owner approves
+extractors = ["mindtct", "iso-extract"]
+genuine_pairs = "the genuine list of the subset, read as matching.py reads it"
+duplicates = "a pair whose two files have one sha256 in the checksum list is excluded and reported"
+uses = "minutia geometry only: no descriptor, area of interest, matrix, sigma or R; images only in diagnostics, which decide nothing"
+manual_labels = "none (owner decision, 2026-11-29)"
+
+[minutiae]
+source = "the .xyt files that make extract keeps under derived/minutiae/"
+type_compared = false
+quality_filter = "none"
+iso_extract_without_type = "excluded from the alignment; kept for the true pairs, paired by position only"
+
+# The tolerances: k times the measured width of the true-pair residuals.
+# Two conventions decide the ground truth: k here and alpha in [chance].
+[tolerances]
+measuring_position_px = 8.0      # the measuring pass; the tolerances of version 2
+measuring_direction_deg = 24.0
+position_width = "sigma = median(r) / sqrt(2 ln 2): r the residual distance of the matches on the reliable edges of the measuring pass, both extractors pooled; the median of a 2-D Gaussian distance is sigma sqrt(2 ln 2)"
+direction_width = "sigma = 1.4826 x the median absolute deviation from the median of the residual angle of the same matches, for each extractor; 1.4826 = 1 / the 75th percentile of the standard normal"
+k = 3.0                          # convention: the three-sigma rule
+k_sensitivity = [2.5, 3.5]
+position = "k x the position sigma, one value for both extractors"
+direction = "k x the direction sigma of the extractor"
+report_window_px = 20.0          # report only: the residuals up to this distance
+
+# Step 1: direct alignment of one pair with one extractor.
+[alignment]
+hypothesis = "every minutia pair (i, j): phi = theta_j - theta_i, t = p_j - R(phi) p_i"
+model = "rotation and translation; no scale, no reflection"
+rotation_range = "not limited"
+match_set = "pairs inside both tolerances; of these, the mutual nearest neighbours by position; a tie takes the lower index"
+refine_each_hypothesis = 1              # convention
+order = ["more matches", "smaller residual RMS", "lower i", "lower j"]
+refine_best_until_stable_max = 3        # convention
+distinct_hypotheses_kept = 3            # convention; ranked by exclusive support
+random_steps = "none"
+
+# Step 3: two transforms. Version 4 changes "disagreement".
+[support]
+distinct = "exclusive support against T-hat of at least k_min of the extractor: a second alignment with support of its own"
+disagreement = "two transforms disagree when the median displacement between them, on the minutiae of the overlap zone, is above the position tolerance; checked from the zone of each, either way"
+displacement_reported = ["median", "90th percentile"]
+
+[overlap]
+zone = "minutiae of a, both extractors, whose image under the transform lies in the foreground of b"
+foreground = "blocks with a value of at least 1 in the mindtct quality map (.qm) of b"
+share = "the share of the foreground of a that the transform maps into the foreground of b"
+
+# Step 4: chance level and edge classes.
+[chance]
+impostor_pairs = "every pair of impressions from different fingers"
+impostor_sample = 50000                       # convention, drawn with the seed
+impostor_sample_when_hours_exceed = 8         # convention, from the time estimate
+alpha = 0.001                                 # convention
+alpha_sensitivity = [0.01, 0.0001]
+k_min = "the smallest c such that at most a fraction alpha of the impostor pairs have N* >= c; per subset and extractor"
+classes = "reliable: N* >= k_min and N2 < k_min; ambiguous: N* >= k_min and N2 >= k_min; weak: N* < k_min"
+
+# Step 5: the finger map. Version 4 adds the check of each edge.
+[map]
+not_contradicted = "no hypothesis of either extractor with N* >= its k_min (its best and its distinct ones) disagrees with the edge"
+edge_enters = "reliable for at least one extractor and not contradicted; a contradicted edge is flagged"
+fixed_pose = "the impression with the most edges; a tie takes the lower impression number"
+rotations = "a spanning tree on the edges with the largest N*; each edge rotation unwrapped to within 180 deg of the tree; then linear least squares"
+translations = "linear least squares with the rotations fixed"
+joint_refinement = "Huber loss with the position tolerance as scale, on the position residuals of the matched minutia pairs of every map edge, both extractors"
+ambiguous_edges = "the stored hypothesis nearest to the map by median displacement on the overlap zone is added; one refit"
+each_edge = "after the refit, the leave-one-out value of each map edge; an edge above the position tolerance, or without a value because it is the only path, is disputed"
+disputed_edges = "leave the map; one refit; an impression left with no edge leaves the map; this is done once"
+ground_truth_requires = "both impressions in one connected component of the map after this step"
+
+# Step 6: accuracy of the map, over the edges that remain.
+[accuracy]
+leave_one_out = "for each map edge: refit without it; the median displacement on the overlap zone between its direct transform and the refitted map"
+passes_when = "the 95th percentile is at most the position tolerance over all edges, and over the half of the edges with the smaller overlap share"
+
+# Step 7: provenance and the ground-truth transform.
+[provenance]
+direct = "the edge is in the map and does not disagree with it; transform: one least-squares fit on the matches of both extractors"
+map_only = "both impressions in one component, the edge not in the map, or in it and disagreeing; transform: g_b g_a^-1"
+main_set_if_map_passes = "every stable pair with a ground truth, see [evaluation]"
+main_set_if_map_fails = "the stable direct pairs only; the stable map-only pairs as a sensitivity run"
+
+# Step 8: true pairs, contamination, transitivity. Version 4 adds the
+# direction check.
+[true_pairs]
+rule = "the ground-truth transform applied to a; the pairs inside tau by position whose residual angle is inside the direction tolerance of the extractor, with no half turn; a minutia of iso-extract without a type needs the position only; of these, the mutual nearest neighbours by position"
+tau = "the position tolerance"                 # derived
+tau_px_sensitivity = [5, 12]
+contamination = "the same transform applied to an impression of another finger, drawn with the seed; pairs counted by the same rule at tau inside the overlap zone"
+transitivity = "every triple of one finger; an error (i with k' not k) and a miss (i with no pair in c) counted apart; reported by provenance"
+
+# The grid of the two conventions, k x alpha, nine runs; the main run is
+# k = 3, alpha = 0.001. A convention may change the coverage, not the answer.
+[stability]
+apart = "the larger, over the zones of the two transforms, median displacement of the zone minutiae between two transforms of one pair"
+pair = "a pair is unstable when, in any two runs where it has a ground truth, its two transforms are apart by more than the position tolerance of the main run"
+impression = "an impression is unstable when, in any two runs where it is on the map, the median over its pairs of the apart value of their map transforms is above the position tolerance of the main run"
+coverage = "a pair without a ground truth in some runs, or an impression off the map in some runs, is a matter of coverage, not of stability: reported for each run, never a reason to exclude a pair from the main set"
+report = "the coverage of each run; the counts of stable pairs and impressions; the pairs and impressions that are not stable, with the two runs that are farthest apart"
+
+# What the descriptor is scored on. Written before any descriptor result.
+[evaluation]
+main_set = "the pairs with a ground truth in the main run that are stable, and whose two impressions are stable"
+other_pairs = "reported apart, never pooled with the main set"
+evidence = "N* of the pair: the larger N* of the two extractors in the main run"
+strata = "every descriptor result is also reported in the three terciles of evidence over the main set; the tercile bounds come from the main set of the subset"
+
+# Step 10: overlays for the owner.
+[audit]
+draw = [
+  "every flagged or disputed edge",
+  "every pair without a ground truth",
+  "the 5 map-only pairs with the smallest overlap share",
+  "the 5 edges with the smallest margin N* - N2",
+  "5 direct pairs drawn with the seed",
+]
+directory = "derived/recs/audit/"
+tracked = "the list of drawn pairs only"
+
+# Step 11: images. They feed nothing.
+[pilot]
+measure = "phase-sensitive correlation of band-passed images over the overlap zone, under the ground-truth transform"
+one_period_shift = "one ridge period along the mean ridge normal of the overlap zone; the period measured on the overlap zone"
+sets = [
+  "pairs with a ground truth",
+  "the same pairs with the one-period shift",
+  "impostor pairs under their best hypothesis",
+  "patches around true pairs and around second-nearest-neighbour pairs, by neighbour distance",
+]
+decision = "none: images are diagnostics only"
+
+[random]
+seed = 20261129                                # convention
+draws = ["the impostor sample, if any", "the other finger of the contamination", "the 5 direct pairs of the audit"]
+
+[output]
+derived = "derived/recs/gt/<subset>/: transforms, statuses, true-pair lists, the states of every run of the grid"
+tracked = "runs/<date>-<subset>-E0-<rev7>/results.json: counts and distributions only, no position and no angle of a minutia; with the wall time"
+
+[stop]
+ground_truth_share_min = 0.90                  # of the genuine pairs, main run
+flagged_share_max = 0.10                       # of the edges, main run
