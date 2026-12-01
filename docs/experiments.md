@@ -124,6 +124,25 @@ run experiments. The rules of an experiment are in its declaration under
 - At the final packaging, a builder stage of the main Dockerfile builds the
   library, and the runtime image carries it.
 
+## `make rust-descriptor`: the descriptor kernel
+
+- Source: `rust/descriptor/`, a crate of its own. A change to it leaves the
+  E0 kernel and the hashes in the E0 records as they are. Loader:
+  `implementation/library/descriptor.py`, by ctypes.
+- The definition is `docs/descriptor.md`. The kernel follows its steps and
+  names; the module docstring of `lib.rs` gives the arithmetic.
+- The build is the build of `make rust`. The output is
+  `build/libdescriptor.so`; `build/descriptor-TOOLCHAIN` names the image,
+  `rustc` and `cargo`. `descriptor.info()` gives what a run record keeps.
+- An impression is the full minutia list of `ground_truth.load_images`.
+  Every index in and out is an index into that list.
+- `describe` gives steps 1 to 4 for one impression. `compare` gives every
+  anchor pair of two impressions, in the order of step 9. `match` gives the
+  neighbour pairs of one anchor pair, in the order the matching takes them.
+- Tests: a worked example for each step, fix and convention of
+  `docs/descriptor.md`, with the expected values computed in the test; and
+  identity, translation, rotation and order on made-up sets.
+
 ## `make gt-backends`
 
 - Code: `implementation/library/gt_backends.py`. It feeds nothing.

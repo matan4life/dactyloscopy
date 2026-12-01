@@ -23,7 +23,7 @@ DATA_MOUNTS := -v "$(LABDATA_HOST)/raw:/data/raw:ro" -v "$(LABDATA_HOST)/derived
 REPO_MOUNT := -v "$(REPO):/work"
 
 .DEFAULT_GOAL := help
-.PHONY: help image shell test check-tools verify extract compare-extractors ground-truth gt-audit gt-backends gt-diagnose gt-pilot rust
+.PHONY: help image shell test check-tools verify extract compare-extractors ground-truth gt-audit gt-backends gt-diagnose gt-pilot rust rust-descriptor
 
 help: ## List the targets
 	@echo "Targets:"
@@ -66,7 +66,7 @@ shell: ## Interactive session in the container, with the data mounted
 # longer the expected state and is not swallowed. It would mean the mount, the
 # working directory or the suite itself is wrong, and that is a failure worth
 # stopping on rather than a message.
-test: rust ## Build the kernels, then run pytest in the container; needs no data
+test: rust rust-descriptor ## Build the kernels, then run pytest in the container; needs no data
 	$(DOCKER) run --rm $(REPO_MOUNT) -w /work "$(IMAGE)" python -m pytest tests
 
 # LABDATA is optional here. Without it, verify prints the corpus checks as not
@@ -127,6 +127,15 @@ rust: ## Build the Rust kernels into build/
 	  && mkdir -p /work/build \
 	  && cp target/release/libgt_kernels.so /work/build/libgt_kernels.so \
 	  && { echo "image $(RUST_IMAGE)"; rustc -V; cargo -V; } > /work/build/TOOLCHAIN'
+
+# The descriptor kernel is a crate of its own, so that its changes leave the
+# E0 kernel and the hashes in the E0 records as they are.
+rust-descriptor: ## Build the descriptor kernel into build/
+	$(DOCKER) run --rm $(REPO_MOUNT) -w /work/rust/descriptor -e CARGO_TARGET_DIR=/work/rust/target \
+	  "$(RUST_IMAGE)" sh -c 'cargo build --release --locked --offline \
+	  && mkdir -p /work/build \
+	  && cp /work/rust/target/release/libdescriptor.so /work/build/libdescriptor.so \
+	  && { echo "image $(RUST_IMAGE)"; rustc -V; cargo -V; } > /work/build/descriptor-TOOLCHAIN'
 
 extract: ## Extract SUBSET with EXTRACTOR and keep the templates under LABDATA/derived/minutiae
 	@if [ -z "$(LABDATA)" ] || [ -z "$(SUBSET)" ]; then \
