@@ -125,6 +125,17 @@ def test_one_impression_through_every_condition():
     assert json.dumps(e1.compact(cells))
 
 
+def test_a_region_of_one_minutia_gives_no_true_anchor_pair():
+    a = _set()
+    v = ("square", "from_x_axis")
+    da = descriptor.describe(a, v[0], v[1], PRM[0])
+    k = int(da["region_minutiae"][0])
+    b = rigid.Minutiae(a.p[[k]], a.t[[k]])
+    row, trues, _ = e1.measure(a, b, np.array([k]), v, PRM, 0.3, da)
+    assert row["n_b"] == 1 and not row["anchor_pairs_defined"]
+    assert row["G"] == 0 and row["rank"] is None and trues == []
+
+
 def test_a_list_check_finds_a_real_difference():
     a = _set()
     perm = np.arange(len(a.t))

@@ -42,7 +42,8 @@ EPS = 1e-9
 _JOB = {}
 
 ROW_FIELDS = ("impression", "finger", "extractor", "condition", "level", "value", "repeat",
-              "oracle", "region", "angle", "n_a", "n_b", "G", "rank", "true_exact",
+              "oracle", "region", "angle", "n_a", "n_b", "anchor_pairs_defined", "G", "rank",
+              "true_exact",
               "exempt", "correct_sum", "correct_max", "bound_sum", "present_sum",
               "over_bound", "bound_ne_present", "scale_violations", "scale_present_fail",
               "centre_shift_px", "wrong_share_threshold", "wrong_share_one",
@@ -143,7 +144,10 @@ def measure(a, b, source, variant, prm, threshold, da, centre_b=None, scale=None
     pa, pb = _positions(da["region_minutiae"]), _positions(db["region_minutiae"])
     source = np.asarray(source, int)
     copy = {int(s): q for q, s in enumerate(source) if s >= 0}
-    true = [(i, copy[i]) for i in pa if i in copy and copy[i] in pb]
+    # step 8 of docs/descriptor.md: a region with fewer than 2 minutiae
+    # gives no anchor pairs, so the trial has no true anchor pair
+    defined = bool(out["anchor_pairs_defined"])
+    true = [(i, copy[i]) for i in pa if i in copy and copy[i] in pb] if defined else []
     aa, ab = out["anchor_a"], out["anchor_b"]
     R, S = out["match_ratio"], out["score_sum"]
     is_true = source[ab] == aa if len(aa) else np.zeros(0, bool)
@@ -190,7 +194,7 @@ def measure(a, b, source, variant, prm, threshold, da, centre_b=None, scale=None
                      "score_sum": float(S[q]), "correct": len(correct), "bound": bound,
                      "present": len(present), "exempt": exempt})
     wrong = ~is_true
-    row = dict(n_a=len(pa), n_b=len(pb), G=len(true), rank=rank,
+    row = dict(n_a=len(pa), n_b=len(pb), G=len(true), rank=rank, anchor_pairs_defined=defined,
                wrong_share_threshold=float(np.mean(R[wrong] >= threshold)) if wrong.any() else None,
                wrong_share_one=float(np.mean(R[wrong] == 1.0)) if wrong.any() else None,
                centre_b=out["centre_b"], **c)
@@ -379,6 +383,7 @@ def tables(rows, fingers, idx, Ks):
         cell = {"condition": key[0], "level": key[1], "value": json.loads(rs[0]["value"]),
                 "oracle": key[2], "region": key[3], "angle": key[4], "extractor": key[5],
                 "trials": len(rs), "share_G0": float(np.mean([r["G"] == 0 for r in rs])),
+                "anchor_pairs_undefined": sum(1 for r in rs if not r["anchor_pairs_defined"]),
                 "G": summary([r["G"] for r in rs]),
                 "n_a": summary([r["n_a"] for r in rs]),
                 "n_b": summary([r["n_b"] for r in rs]),
@@ -772,6 +777,7 @@ def compact(cells):
     return [{"condition": c["condition"], "level": c["level"], "value": c["value"],
              "oracle": c["oracle"], "region": c["region"], "angle": c["angle"],
              "extractor": c["extractor"], "trials": c["trials"], "share_G0": c["share_G0"],
+             "anchor_pairs_undefined": c["anchor_pairs_undefined"],
              "hit": {k: c["hit"][k] for k in keep if k in c["hit"]},
              "chance": {k: c["chance"][k] for k in keep if k in c["chance"]},
              "median_G": c["G"].get("median"), "median_n_a": c["n_a"].get("median"),

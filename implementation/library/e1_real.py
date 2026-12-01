@@ -92,7 +92,8 @@ def _task(k):
             da = descriptor.describe(A, region, angle, side)
             db = descriptor.describe(B, region, angle, side)
             for tau in TAUS:
-                true = true_anchors(lists[tau], da["region_minutiae"], db["region_minutiae"])
+                true = (true_anchors(lists[tau], da["region_minutiae"], db["region_minutiae"])
+                        if out["anchor_pairs_defined"] else [])
                 rows.append({"a": a, "b": b, "finger": gt.finger_of(a), "extractor": e,
                              "region": region, "angle": angle, "tau": tau,
                              "main_set": bool(rec.get("main_set")),
