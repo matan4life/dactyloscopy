@@ -1,0 +1,160 @@
+# E1: the descriptor under known transforms, and the real pairs of
+# fvc2002/DB1_B at the published parameters.
+# Source: Brief RECS-3, 2026-11-30, revised 2026-12-01.
+# Every run record carries the sha256 of this file. The code refuses to run
+# unless status is "approved". Only the owner changes status.
+#
+# Origin of each value:
+#   measured    make e1-levels measured it; [levels] names the record
+#   manuscript  the published value of the manuscript under revision
+#   derived     it follows from another value
+#   convention  chosen
+
+[declaration]
+id = "E1-known-transforms"
+version = 1
+brief = "RECS-3, 2026-11-30, revised 2026-12-01"
+date = "2026-12-01"
+status = "draft"
+
+[scope]
+subset = "fvc2002/DB1_B"
+not_read = "fvc2002/DB1_A"
+extractors = ["mindtct", "iso-extract"]
+minutiae = "the full list of each impression that ground_truth.load_images reads"
+descriptor = "docs/descriptor.md, computed by the Rust kernel of make rust-descriptor"
+variants = [
+  ["square", "from_x_axis"],
+  ["square", "around_centre"],
+  ["square", "from_minutia_direction"],
+  ["disk", "from_x_axis"],
+  ["disk", "around_centre"],
+  ["disk", "from_minutia_direction"],
+]
+primary_variant = ["square", "from_x_axis"]   # the model of the manuscript
+questions = [
+  "Does each variant have the invariances that the corrected theory claims?",
+  "What breaks first under each factor?",
+  "How much of the loss under missing minutiae and cropping comes from the drift of the centre?",
+]
+
+[descriptor]
+square_side_px = 160.0          # manuscript
+distance_tolerance_px = 9.0     # manuscript
+angle_tolerance_deg = 48.0      # manuscript
+match_ratio_threshold = 0.3     # manuscript; a reporting threshold only
+disk_radius = "square_side_px / sqrt(pi)"   # derived
+tuning = "none: every variant uses these values"
+
+# Step 1: measured by make e1-levels, revision c776891, on the frozen E0 run.
+[levels]
+origin = "measured"
+record = "derived/recs/e1-levels/fvc2002_DB1_B/record.json"
+record_sha256 = "9a57efd97da0c79c9db48ffa05015aa81ce82ce2340a6558a9bb8a4f3893e029"
+e0_record_sha256 = "e0e5d02d58421fb7ee2cd1a03d5b808c67f3323ce3ab36ea9717746edc051789"
+definitions = "the rules block of the record and the docstring of implementation/library/e1_levels.py"
+sigma_pos_px = 2.5034484739825555
+sigma_dir_deg = { mindtct = 6.006531129579561, iso-extract = 4.264291651849183 }
+u = { mindtct = 0.36363636363636365, iso-extract = 0.3225806451612903 }
+overlap_share_q50 = 0.7837837837837838
+overlap_share_q10 = 0.5293258870649292
+rotation_abs_deg = { median = 4.7505931158951, p95 = 34.98316907722736, max = 66.67939291168301 }
+joint_list = "the pairs block of the record: rotation_deg and overlap_share of each of the 269 main-set pairs"
+
+# Step 2: one trial.
+[trial]
+copy = "impression a against a copy b = P(a), made by one perturbation P"
+link = "each minutia of b that comes from a keeps the index of its source; a spurious minutia has none"
+shuffle = "the minutiae of b are put in a random order, so that no index carries the answer"
+shuffle_draw = "one permutation for each impression and extractor, shared by identity, translation, rotation and scale; each repeat of a random condition draws its own"
+centre_of_a = "the centre of step 1 of docs/descriptor.md, as the kernel computes it"
+about = "rotation and scale act about the centre of a; about any other point they equal this plus a translation, and P1 checks the translation"
+positions = "real numbers: a copy is not rounded to the pixel grid"
+directions = "a rotation by phi adds phi to each direction, modulo 360"
+true_anchor_pair = "(i, i') with i in the region of a and its copy i' in the region of b"
+G = "the number of true anchor pairs; a trial with G = 0 counts as a miss and is reported"
+variants = "all six variants see the same copy"
+rounding = "a count f x n is floor(f x n + 0.5)"
+
+# Step 3: one factor at a time from the identity, plus one joint condition.
+[conditions]
+identity = "P = identity: the gate"
+translation_px = [17.0, -11.0]                              # convention: any integer vector
+rotation_factors = [0.25, 0.5, 0.75, 0.95, 1.05, 1.25, 1.5] # convention: times angle_tolerance_deg, both sides of it
+rotation_extra_deg = [90.0, 180.0]                          # convention: the symmetry of the square
+scale = [0.90, 0.95, 0.98, 1.02, 1.05, 1.10]                # convention: 0.98 and 1.02 lose no neighbour to the distance tolerance, 0.90 and 1.10 lose many
+noise_factors = [0.5, 1.0, 2.0]                             # convention, times the measured sigmas
+noise = "Gaussian, independent for x and y with sigma = factor x sigma_pos_px; for the direction, sigma = factor x the sigma_dir_deg of the extractor"
+missing_factors = [0.5, 1.0]                                # convention, times u of the extractor
+missing = "remove f x u x n minutiae of a, drawn uniformly without replacement; n is the number of minutiae of a"
+spurious_factors = [0.5, 1.0]                               # convention, times u of the extractor
+spurious = "add f x u x n minutiae; position uniform in the convex hull of the minutiae of a, drawn by rejection from its bounding box; direction uniform in [0, 360)"
+crop_shares = ["overlap_share_q50", "overlap_share_q10"]    # measured
+crop = "draw a direction psi uniform in [0, 360); keep the q x n minutiae with the smallest projection on (cos psi, sin psi); a tie keeps the lower index"
+joint = "draw one row of the joint list uniformly; crop to its overlap share; remove u x m of the m minutiae left; add u x m spurious minutiae in the convex hull of the m minutiae; noise 1x on every minutia; rotate by its rotation_deg about the centre of a"
+
+[repeats]
+deterministic = 1    # identity, translation, rotation, scale
+random = 10          # convention: noise, missing, spurious, crop, joint; the Monte Carlo error is reported
+oracle_centre = "under missing, spurious, crop and joint, each copy runs twice: with the centre of b of step 1, and with the centre of b set to the rigid part of P applied to the centre of a. Here the rigid part maps the centre of a to itself, so the oracle centre of b is the centre of a. The difference is the loss from the drift of the centre"
+per_impression_extractor_variant = 187    # derived: 17 deterministic, 100 random, 70 oracle
+trials = 179520                           # derived: 80 x 2 x 6 x 187
+
+[random]
+seed = 20261201      # convention
+generator = "numpy.random.default_rng([seed, stream, impression, extractor, condition, level, repeat]); the integer codes are those of implementation/library/e1.py; every draw happens in the parent process"
+streams = { copies = 0, bootstrap = 1 }
+
+# Step 4: what each trial records.
+[record]
+per_trial = [
+  "n_a and n_b: the region sizes",
+  "G",
+  "rank: the position, from 1, of the first true anchor pair in the order of step 9 of docs/descriptor.md",
+  "for each true anchor pair: match_ratio, score_sum, correct, bound, present",
+  "the shift of the centre: the distance from the centre of b to P applied to the centre of a",
+  "among the other anchor pairs: the share with match_ratio >= match_ratio_threshold, and the share with match_ratio = 1",
+]
+correct = "the neighbour pairs (k, l) that the matching takes with l the copy of k"
+present = "the neighbours k of i in the region of a whose copy is in the region of b"
+bound = "the present neighbours whose distance and angle differences pass the tolerances, by step 5 of docs/descriptor.md"
+hit = "hit@K: rank <= K; a trial with G = 0 is a miss"
+K = [1, 5, 10, 20, 50, 100]
+chance = "1 - C(N - G, K) / C(N, K), with N = n_a x n_b"
+intervals = "cluster bootstrap by finger: draw the 10 fingers with replacement, 2000 times; the 2.5 and 97.5 percentiles"
+
+# Step 5: the predictions. After the run each one holds or fails, with the
+# numbers. P1, P2, P4 (first part) and P5 are exact and need no statistics.
+[predictions]
+P1 = "Translation, against the identity copy with the same permutation: for each variant, the same anchor list (anchor_a, anchor_b, match_ratio) in the same order; score_sum identical for from_x_axis and from_minutia_direction, within 1e-9 for around_centre. Allowed and listed: a minutia within 1e-9 px of a region boundary; for around_centre, two anchor pairs whose score_sum differ by at most 1e-9 and swap"
+P2 = "Rotation, (disk, around_centre) and (disk, from_minutia_direction), against the identity copy with the same permutation: every anchor pair keeps its match_ratio at every angle. Allowed and counted: a region boundary, a tolerance, or two scores of the matching within 1e-9"
+P3 = "Rotation, square variants: at 90 and 180 deg, (square, around_centre) and (square, from_minutia_direction) as P2. At the other angles, the median over the impressions of G / n_a is not below kappa(theta) = 2 / (1 + |sin theta| + |cos theta|): the interval of the median minus kappa is not entirely below 0. For the disk, G / n_a = 1 at every angle. hit@20 is reported; the theory predicts no direction for it"
+P4 = "Rotation, (square, from_x_axis) and (disk, from_x_axis): above angle_tolerance_deg no true anchor pair has a correct match, and hit@K is at chance: the interval of observed minus chance contains 0. Below it, the bound of each true anchor pair equals its present count"
+P5 = "Scale: no neighbour with |s - 1| x d > distance_tolerance_px is matched correctly, d the distance in a. At 0.98 and 1.02 no present neighbour fails the distance tolerance, because 0.02 x 160 x sqrt(2) = 4.5 px < 9 px"
+P6 = "Under crop and joint, the conditions that move the centre most, the oracle centre raises hit@20 for every variant (interval above 0). For each region, the gain of around_centre exceeds the gains of from_x_axis and from_minutia_direction. Under missing and spurious minutiae the gain is reported with the shift of the centre"
+P7 = "The real pairs of step 6 score no higher than the joint condition: the interval of hit@20 real minus joint is not above 0, for every variant. The joint condition leaves out the stretch of the skin and every change of the extractor beyond noise, missing and spurious minutiae"
+per_extractor = "each prediction is checked for each extractor; it holds when it holds for both"
+comparison_of_gains = "in P6, the gains are compared by their point estimates; the interval of each difference is reported"
+failed = "a failed prediction other than P1 is a result: report it and change nothing"
+
+# Step 6: the real pairs of fvc2002/DB1_B at the published parameters.
+[real_pairs]
+pairs = "the main set of the frozen E0 run of fvc2002/DB1_B; the pairs outside it are reported apart and never pooled"
+gate_a3 = "over the main set, for the true anchor pairs and their true neighbours: the median of the from_minutia_direction angle difference, in degrees, is below the E0 direction tolerance of the extractor; if not, stop"
+true_anchor_pairs = "the E0 true pairs at tau = delta with both minutiae in their regions"
+tau_sensitivity = ["5", "12"]     # the other keys of true_pairs.json, in px
+report = "hit@K and chance: overall, by tercile of evidence, and for the direct pairs alone"
+disputed_by_the_image_test = "the main-set rows of versus_attempt_3 in derived/recs/diagnose/fvc2002_DB1_B/diagnose.json whose near is neither the image's choice nor both: 5 pairs with 110_6, 2 with 103_6; hit@20 with and without them"
+centroid_drift = "report only, for E2: the distance from T(c_a) to c_b for each pair, with the centres of the kernel"
+
+[output]
+derived = "derived/recs/e1/fvc2002_DB1_B/: one row per trial and variant; copies are not stored, the seed rebuilds them"
+tracked = "runs/<date>-fvc2002_DB1_B-E1-<rev7>/results.json: counts and distributions only, with the sha256 of this file, of the levels record and of the E0 record"
+figures = "CSV under derived: hit@20 against the rotation, with the tolerance and the real range of rotations; against the scale; with and without the oracle centre"
+
+[stop]
+identity_gate = "a true anchor pair of the identity copy without match_ratio 1 and score_sum 0, or hit@1 below 1 in a trial with G >= 1; a true anchor pair with a neighbour pair whose angle does not exist (convention 1 of docs/descriptor.md) is exempt and listed"
+a3_gate = "the gate of [real_pairs] fails"
+P1 = "P1 fails beyond its allowed cases"
+bound = "a count of correct matches exceeds its bound in any trial: an implementation error"
+hours = 12.0    # the estimate of the run, from the first impression
