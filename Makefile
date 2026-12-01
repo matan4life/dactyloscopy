@@ -23,7 +23,7 @@ DATA_MOUNTS := -v "$(LABDATA_HOST)/raw:/data/raw:ro" -v "$(LABDATA_HOST)/derived
 REPO_MOUNT := -v "$(REPO):/work"
 
 .DEFAULT_GOAL := help
-.PHONY: help image shell test check-tools verify extract compare-extractors ground-truth gt-audit gt-backends gt-diagnose gt-pilot rust rust-descriptor descriptor-backends descriptor-pilot e1-levels e1 e1-real
+.PHONY: help image shell test check-tools verify extract compare-extractors ground-truth gt-audit gt-backends gt-diagnose gt-pilot rust rust-descriptor descriptor-backends descriptor-pilot e1-levels e1 e1-real development
 
 help: ## List the targets
 	@echo "Targets:"
@@ -249,6 +249,18 @@ e1-real: ## Run step 6 of E1: the six variants on the real pairs of fvc2002/DB1_
 	fi
 	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
 	  $(PROVENANCE) "$(IMAGE)" python3 scripts/e1_real.py fvc2002/DB1_B
+
+development: ## Run Part A of Brief RECS-4 on fvc2002/DB1_B: development, report only
+	@if [ -z "$(LABDATA)" ]; then \
+	  echo "LABDATA is required, for example:"; \
+	  echo ""; \
+	  echo "  make development LABDATA=/path/to/labdata"; \
+	  echo ""; \
+	  echo "It runs on fvc2002/DB1_B only, after make e1-real."; \
+	  exit 1; \
+	fi
+	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
+	  $(PROVENANCE) "$(IMAGE)" python3 scripts/development.py fvc2002/DB1_B
 
 gt-audit: ## Draw the E0 audit overlays of SUBSET under LABDATA/derived/recs/audit
 	@if [ -z "$(LABDATA)" ] || [ -z "$(SUBSET)" ]; then \

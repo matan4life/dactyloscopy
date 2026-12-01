@@ -104,3 +104,20 @@ declaration says otherwise.
 A variant is a pair (`region`, `angle`): 2 × 3 = 6 variants. The model of
 the manuscript is (`square`, `from_x_axis`). All variants share the centre,
 the distances and the comparison.
+
+## Baseline
+
+The baseline uses the information of the descriptor without angles. Nothing
+in it is learned. Source: Brief RECS-4, step A2. Code:
+`implementation/library/baseline.py`, numpy only.
+
+| step | definition |
+|---|---|
+| 1. region | Steps 1 to 3 of the model of the manuscript: `square`, B, the centre. |
+| 2. profile | For each region minutia m: v(m) = its k smallest distances to the other region minutiae, ascending. |
+| 3. score | For an anchor pair (i, j): Σ_{t ≤ k′} \|v_t(i) − v_t(j)\|, with k′ = min(k, \|M′_a\| − 1, \|M′_b\| − 1). |
+| 4. output | Every anchor pair of M′_a × M′_b. Order: score ascending, then `anchor_a`, then `anchor_b`. A region with fewer than 2 minutiae gives no anchor pairs. |
+
+k is one of 1 to 8 (convention). Part A of Brief RECS-4 chooses it on the
+main set of fvc2002/DB1_B: the highest mean hit@20 of the two extractors.
+A tie takes the smaller k.

@@ -217,6 +217,22 @@ run experiments. The rules of an experiment are in its declaration under
 - Outputs: `derived/recs/e1-real/<subset>/` and
   `runs/<date>-<subset>-E1-real-<rev7>/results.json`.
 
+## `make development` (Brief RECS-4, Part A)
+
+- Code: `implementation/library/development.py` runs A0 to A6.
+  `baseline.py` holds the baseline. `diagnosis.py` holds A5 and A6.
+- It runs after `make e1-real` and reads E0, the E1 levels, the E1 trials
+  and step 6. It reads no minutiae of fvc2002/DB1_A. A0 reads only the
+  digests of the E0 outputs of that subset.
+- It makes the E1 rotation copies again from the seed and draws nothing
+  new.
+- Checks: the copies above the angle tolerance give the E1 rows again.
+  The rows without the oracle give the rows of step 6 again. The published
+  point of the grid gives the rows of A1 again. The centroid drift is the
+  same as in step 6. A difference is a stop.
+- Outputs: `derived/recs/development/<subset>/` and
+  `runs/<date>-<subset>-development-<rev7>/results.json`.
+
 ## `make gt-backends`
 
 - Code: `implementation/library/gt_backends.py`. It feeds nothing.
