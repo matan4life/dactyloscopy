@@ -102,7 +102,7 @@ def test_the_decomposition_distributions_and_one_comparison():
     from implementation.library import drift_decompose as dd
     b = dd.binom(10, 0.3)
     assert abs(b.sum() - 1.0) < 1e-12 and abs((np.arange(11) * b).sum() - 3.0) < 1e-12
-    assert list(dd.cap(np.array([0.1, 0.2, 0.3, 0.4]), 1)) == [0.1, 0.9]
+    assert np.allclose(dd.cap(np.array([0.1, 0.2, 0.3, 0.4]), 1), [0.1, 0.9])
     pm, F = dd.max_of(np.array([0.5, 0.5]), 2)
     assert np.allclose(pm, [0.25, 0.75]) and F[-1] == 1.0
     assert dd.p_pair(np.array([0.0, 1.0]), np.array([1.0])) == (1.0, 1.0)
