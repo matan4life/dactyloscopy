@@ -20,7 +20,7 @@ experiments = ["E2: the drift of the centre and its cost", "E3: the descriptor a
 brief = "RECS-4B, 2026-12-01, revised 2026-12-02; RECS-4, 2026-12-01"
 readings = "the eight readings of Brief RECS-4B, section Readings agreed on 2026-12-02"
 date = "2026-12-02"
-status = "draft"
+status = "approved"
 
 [sources]
 development_results = "runs/20261201-fvc2002_DB1_B-development-b8cec14/results.json"
