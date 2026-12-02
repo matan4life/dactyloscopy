@@ -363,7 +363,7 @@ def k_min_spread(images, data, decl):
 
 
 def _load(repo_root, subset_id, derived_root):
-    gt_dir = gt.output_dir(derived_root, subset_id)
+    gt_dir = runfiles.recs_dir(derived_root, "gt", subset_id)
     out = {}
     for name in ("record.json", "pairs.json", "true_pairs.json", "grid_pairs.json"):
         with open(os.path.join(gt_dir, name), encoding="utf-8") as fp:
@@ -521,7 +521,7 @@ def run(repo_root, subset_id, derived_root):
     record = {"record": {"kind": "E0 diagnostics", "provisional": True},
               "declaration": decl_ref, "dataset": {"id": subset_id},
               "ground_truth_record_sha256": corpus.sha256_of(
-                  os.path.join(gt.output_dir(derived_root, subset_id), "record.json")),
+                  os.path.join(runfiles.recs_dir(derived_root, "gt", subset_id), "record.json")),
               "main_run": main_key,
               "unstable": rows,
               "unstable_counts": {

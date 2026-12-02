@@ -28,7 +28,6 @@ from implementation.common import corpus, declarations, matching, pool, rigid, r
 from implementation.descriptor import descriptor
 from implementation.extraction import extraction, templates
 from implementation.studies.e1 import e1
-from implementation.studies.ground_truth import ground_truth as gt
 
 MODULE = "implementation/studies/e1/e1_real.py"
 MODULES = ("implementation/descriptor/descriptor.py", "implementation/studies/e1/e1.py", MODULE)
@@ -167,7 +166,7 @@ def run(repo_root, subset_id, derived_root, log=print):
     verified = matching.verify_manifests_first(
         repo_root, os.path.dirname(os.path.dirname(res["subset_dir"])))
     expected = res["checksum_list"].pop("expected")
-    e0 = gt.read_published(derived_root, subset_id)
+    e0 = runfiles.read_ground_truth(derived_root, subset_id)
     if e0["record_sha256"] != decl["levels"]["e0_record_sha256"]:
         raise ValueError("the E0 record is not the one the declaration names")
     e1_dir = os.path.join(derived_root, "recs", "e1", subset_id.replace("/", "_"))

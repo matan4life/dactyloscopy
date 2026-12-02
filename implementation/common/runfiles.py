@@ -1,6 +1,6 @@
-"""The files of a run: write a JSON file and a csv.gz table, read a csv.gz
-table back, settle a new run directory against the kept one, and name the
-CPU of the machine.
+"""The files of a run: where a run keeps them, write a JSON file and a
+csv.gz table, read a csv.gz table back, settle a new run directory against
+the kept one, read the kept ground truth, and name the CPU of the machine.
 """
 import csv
 import gzip
@@ -9,6 +9,13 @@ import io
 import json
 import os
 import shutil
+
+from implementation.common import corpus
+
+
+def recs_dir(derived_root, kind, subset_id):
+    """The directory of the run of one kind on one subset under `derived/`."""
+    return os.path.join(derived_root, "recs", kind, subset_id.replace("/", "_"))
 
 
 def write_json(path, obj):
@@ -68,3 +75,15 @@ def cpu_model():
     except OSError:
         pass
     return None
+
+
+def read_ground_truth(derived_root, subset_id):
+    """The kept outputs of the E0 run on one subset: `record`, `pairs`,
+    `true_pairs` and `grid_pairs`, and the sha256 of the record."""
+    d = recs_dir(derived_root, "gt", subset_id)
+    out = {}
+    for name in ("record", "pairs", "true_pairs", "grid_pairs"):
+        with open(os.path.join(d, name + ".json"), encoding="utf-8") as fp:
+            out[name] = json.load(fp)
+    out["record_sha256"] = corpus.sha256_of(os.path.join(d, "record.json"))
+    return out

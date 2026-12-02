@@ -7,9 +7,8 @@ the declaration, or when the templates differ from those of the E0 run.
 import math
 import os
 
-from implementation.common import corpus, matching
+from implementation.common import corpus, matching, runfiles
 from implementation.extraction import templates
-from implementation.studies.ground_truth import ground_truth as gt
 
 DECLARATION = "experiments/E2E3-DB1A.toml"
 MODEL = ("square", "from_x_axis")
@@ -34,7 +33,7 @@ def load_subset(repo_root, derived_root, subset_id, decl, log=print):
     verified = matching.verify_manifests_first(
         repo_root, os.path.dirname(os.path.dirname(res["subset_dir"])))
     expected = res["checksum_list"].pop("expected")
-    e0 = gt.read_published(derived_root, subset_id)
+    e0 = runfiles.read_ground_truth(derived_root, subset_id)
     want = decl["sources"][E0_SOURCE[subset_id] + "_sha256"]
     if e0["record_sha256"] != want:
         raise ValueError("%s: the E0 record digests to %s, the declaration says %s"

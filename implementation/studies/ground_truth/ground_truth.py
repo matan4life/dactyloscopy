@@ -639,22 +639,6 @@ def stability(images, runs, main_key, limit):
 
 
 # ------------------------------------------------------------------ the run
-def output_dir(derived_root, subset_id):
-    return os.path.join(derived_root, "recs", "gt", subset_id.replace("/", "_"))
-
-
-def read_published(derived_root, subset_id):
-    """The published outputs of a run: `record`, `pairs`, `true_pairs` and
-    `grid_pairs`, and the sha256 of the record."""
-    d = output_dir(derived_root, subset_id)
-    out = {}
-    for name in ("record", "pairs", "true_pairs", "grid_pairs"):
-        with open(os.path.join(d, name + ".json"), encoding="utf-8") as fp:
-            out[name] = json.load(fp)
-    out["record_sha256"] = corpus.sha256_of(os.path.join(d, "record.json"))
-    return out
-
-
 def _run_key(k, alpha):
     return "k=%g alpha=%g" % (k, alpha)
 
@@ -878,7 +862,7 @@ def run(repo_root, subset_id, derived_root):
         "result": result,
     }
     timing = {"wall_seconds": time.time() - started, "workers": pool.cpus()}
-    out = output_dir(derived_root, subset_id)
+    out = runfiles.recs_dir(derived_root, "gt", subset_id)
     log("writing")
     outcome = settle(out, record, records, lists, timing, grid_pairs)
     log("done")

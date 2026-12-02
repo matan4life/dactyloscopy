@@ -20,7 +20,6 @@ from implementation.alignment import alignment
 from implementation.common import corpus, matching, pool, runfiles
 from implementation.extraction import extraction, templates
 from implementation.references import references
-from implementation.studies.ground_truth import ground_truth as gt
 from implementation.descriptor.descriptor_backends import _canon
 
 MODULE = "implementation/references/references_backends.py"
@@ -83,7 +82,7 @@ def run(repo_root, subset_id, derived_root, log=print):
     levels_path = os.path.join(derived_root, LEVELS)
     with open(levels_path, encoding="utf-8") as fp:
         levels = json.load(fp)["levels"]
-    e0 = gt.read_published(derived_root, subset_id)
+    e0 = runfiles.read_ground_truth(derived_root, subset_id)
     got = e0["record"]["result"]["tolerance"]
     tol = {e: (float(got[e]["position_px"]), float(got[e]["direction_deg"]))
            for e in templates.EXTRACTORS}

@@ -164,7 +164,7 @@ def _sep(pos, neg):
 
 def run(repo_root, subset_id, derived_root):
     decl, decl_ref = declarations.read(repo_root, gt.DECLARATION)
-    gt_dir = gt.output_dir(derived_root, subset_id)
+    gt_dir = runfiles.recs_dir(derived_root, "gt", subset_id)
     with open(os.path.join(gt_dir, "pairs.json"), encoding="utf-8") as fp:
         records = json.load(fp)
     with open(os.path.join(gt_dir, "true_pairs.json"), encoding="utf-8") as fp:

@@ -36,8 +36,7 @@ from implementation.common import corpus, declarations, matching, pool, rigid, r
 from implementation.descriptor import baseline, descriptor
 from implementation.extraction import extraction, templates
 from implementation.studies.development import diagnosis
-from implementation.studies.e1 import e1, e1_copies, e1_levels, e1_real
-from implementation.studies.ground_truth import ground_truth as gt
+from implementation.studies.e1 import e1, e1_copies, e1_real
 
 MODULE = "implementation/studies/development/development.py"
 MODULES = (
@@ -98,7 +97,7 @@ def a0(derived_root, decl, lev_rec):
     out = {"e0_outputs": {}}
     stops = []
     for subset in E0_SUBSETS:
-        pub = gt.output_dir(derived_root, subset)
+        pub = runfiles.recs_dir(derived_root, "gt", subset)
         parent, name = os.path.split(pub)
         dirs = sorted(d for d in os.listdir(parent)
                       if d == name or d.startswith(name + ".attempt-"))
@@ -569,12 +568,12 @@ def run(repo_root, subset_id, derived_root, log=print):
     verified = matching.verify_manifests_first(
         repo_root, os.path.dirname(os.path.dirname(res["subset_dir"])))
     expected = res["checksum_list"].pop("expected")
-    lev_path = os.path.join(e1_levels.output_dir(derived_root, subset_id), "record.json")
+    lev_path = os.path.join(runfiles.recs_dir(derived_root, "e1-levels", subset_id), "record.json")
     lev_sha = corpus.sha256_of(lev_path)
     with open(lev_path, encoding="utf-8") as fp:
         lev_rec = json.load(fp)
     e1.check_levels(decl, lev_rec, lev_sha)
-    e0 = gt.read_published(derived_root, subset_id)
+    e0 = runfiles.read_ground_truth(derived_root, subset_id)
     if e0["record_sha256"] != decl["levels"]["e0_record_sha256"]:
         raise ValueError("the E0 record is not the one the declaration names")
     tag = subset_id.replace("/", "_")

@@ -62,7 +62,7 @@ def _passes(result):
 
 def run(repo_root, subset_id, derived_root, log=print):
     started = time.time()
-    data = gt.read_published(derived_root, subset_id)
+    data = runfiles.read_ground_truth(derived_root, subset_id)
     res = matching.resolve(repo_root, subset_id)
     verified = matching.verify_manifests_first(
         repo_root, os.path.dirname(os.path.dirname(res["subset_dir"])))

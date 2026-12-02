@@ -27,8 +27,7 @@ import numpy as np
 from implementation.common import corpus, declarations, matching, pool, runfiles, stats
 from implementation.descriptor import descriptor
 from implementation.extraction import extraction, templates
-from implementation.studies.e1 import e1_copies, e1_levels
-from implementation.studies.ground_truth import ground_truth as gt
+from implementation.studies.e1 import e1_copies
 
 DECLARATION = "experiments/E1-known-transforms.toml"
 MODULE = "implementation/studies/e1/e1.py"
@@ -551,12 +550,12 @@ def run(repo_root, subset_id, derived_root, log=print):
     verified = matching.verify_manifests_first(
         repo_root, os.path.dirname(os.path.dirname(res["subset_dir"])))
     expected = res["checksum_list"].pop("expected")
-    lev_path = os.path.join(e1_levels.output_dir(derived_root, subset_id), "record.json")
+    lev_path = os.path.join(runfiles.recs_dir(derived_root, "e1-levels", subset_id), "record.json")
     lev_sha = corpus.sha256_of(lev_path)
     with open(lev_path, encoding="utf-8") as fp:
         lev_rec = json.load(fp)
     check_levels(decl, lev_rec, lev_sha)
-    e0 = gt.read_published(derived_root, subset_id)
+    e0 = runfiles.read_ground_truth(derived_root, subset_id)
     if e0["record_sha256"] != decl["levels"]["e0_record_sha256"]:
         raise ValueError("the E0 record is not the one the declaration names")
     loaded = {e: templates.load_input(derived_root, subset_id, e) for e in templates.EXTRACTORS}

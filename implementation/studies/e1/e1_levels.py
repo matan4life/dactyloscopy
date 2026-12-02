@@ -26,7 +26,6 @@ import numpy as np
 
 from implementation.common import corpus, matching, rigid, runfiles
 from implementation.extraction import extraction, templates
-from implementation.studies.ground_truth import ground_truth as gt
 
 MODULE = "implementation/studies/e1/e1_levels.py"
 SUBSETS = ("fvc2002/DB1_B",)
@@ -45,10 +44,6 @@ RULES = {
                         "absolute value, and the maximum",
     "percentiles": "numpy.percentile, linear interpolation",
 }
-
-
-def output_dir(derived_root, subset_id):
-    return os.path.join(derived_root, "recs", "e1-levels", subset_id.replace("/", "_"))
 
 
 def unmatched_share(zone, matched):
@@ -145,7 +140,7 @@ def run(repo_root, subset_id, derived_root, log=print):
     verified = matching.verify_manifests_first(
         repo_root, os.path.dirname(os.path.dirname(res["subset_dir"])))
     expected = res["checksum_list"].pop("expected")
-    e0 = gt.read_published(derived_root, subset_id)
+    e0 = runfiles.read_ground_truth(derived_root, subset_id)
     loaded = {e: templates.load_input(derived_root, subset_id, e)
               for e in templates.EXTRACTORS}
     inputs = {e: loaded[e][2] for e in templates.EXTRACTORS}
@@ -168,7 +163,7 @@ def run(repo_root, subset_id, derived_root, log=print):
 
     code, provisional = extraction.provenance()
     code["modules"] = {m: corpus.sha256_of(os.path.join(repo_root, m)) for m in (MODULE,)}
-    gt_dir = gt.output_dir(derived_root, subset_id)
+    gt_dir = runfiles.recs_dir(derived_root, "gt", subset_id)
     e0_ref = {"directory": os.path.relpath(gt_dir, derived_root).replace(os.sep, "/"),
               "record_sha256": e0["record_sha256"],
               "pairs_sha256": corpus.sha256_of(os.path.join(gt_dir, "pairs.json")),
@@ -188,6 +183,6 @@ def run(repo_root, subset_id, derived_root, log=print):
               "manifests_verified_before_run": verified,
               "inputs": inputs, "code": code, "e0": e0_ref, "rules": RULES,
               "levels": lev, "pairs": rows}
-    out = output_dir(derived_root, subset_id)
+    out = runfiles.recs_dir(derived_root, "e1-levels", subset_id)
     outcome = settle(out, record)
     return outcome, out, record

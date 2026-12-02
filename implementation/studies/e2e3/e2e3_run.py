@@ -34,7 +34,7 @@ from implementation.common import corpus, declarations, pool, rigid, runfiles, s
 from implementation.descriptor import baseline, descriptor
 from implementation.extraction import extraction, templates
 from implementation.studies.development import diagnosis
-from implementation.studies.e1 import e1, e1_copies, e1_levels, e1_real
+from implementation.studies.e1 import e1, e1_copies, e1_real
 from implementation.studies.e2e3 import e2e3, e4
 
 MODULE = "implementation/studies/e2e3/e2e3_run.py"
@@ -689,7 +689,8 @@ def run(repo_root, derived_root, subset_id=SUBSET, log=print):
     sources = declarations.check_sources(decl, repo_root, derived_root, SOURCES)
     lev = declarations.read_source(decl, repo_root, derived_root, "levels_record")
     decl_e1, _ = declarations.read(repo_root, E1_DECLARATION)
-    lev_sha = corpus.sha256_of(os.path.join(e1_levels.output_dir(derived_root, CHECK_SUBSET),
+    lev_sha = corpus.sha256_of(os.path.join(runfiles.recs_dir(derived_root, "e1-levels",
+                                                              CHECK_SUBSET),
                                             "record.json"))
     e1.check_levels(decl_e1, lev, lev_sha)
     decl_e1["levels"] = dict(decl_e1["levels"], joint_rows=lev["pairs"])
