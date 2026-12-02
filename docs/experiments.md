@@ -233,6 +233,19 @@ run experiments. The rules of an experiment are in its declaration under
 - Outputs: `derived/recs/development/<subset>/` and
   `runs/<date>-<subset>-development-<rev7>/results.json`.
 
+## `make tuning` (E2E3-DB1A, step 0)
+
+- Code: `implementation/library/tuning.py`. `e2e3.py` reads the declaration
+  `experiments/E2E3-DB1A.toml` and checks the sha256 of each record that
+  [sources] names.
+- It runs on fvc2002/DB1_B only, after the owner approves the declaration.
+- The side `all` goes to the kernel as an infinite side: the region then
+  holds every minutia.
+- Check: the settings that Part A A4 also ran give its rows again. A
+  difference is a stop.
+- Outputs: `derived/recs/tuning/<subset>/` and
+  `runs/<date>-<subset>-tuning-<rev7>/results.json`, with the chosen setting.
+
 ## `make gt-backends`
 
 - Code: `implementation/library/gt_backends.py`. It feeds nothing.
