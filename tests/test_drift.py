@@ -209,3 +209,17 @@ def test_the_overlap_formulas_and_the_checks():
     assert c["S5_highest"] and c["S1_S2_lowest"]
     n = [x for x in dc.p12(rows) if x["setting"] == "S1" and x["extractor"] == "mindtct"][0]
     assert n["spearman_drift_m_a"] < 0 and n["bins"][0]["pairs"] == 2
+
+
+def test_the_declaration_of_part_2_parses_and_guards_the_run():
+    import pytest
+    import tomllib
+    with open(drift.DECLARATION_7B, "rb") as fp:
+        decl = tomllib.load(fp)
+    p = decl["predictions"]
+    assert [k for k in p if k.startswith("P") and p[k]["status"] == "withdrawn"] == [
+        "P3", "P9", "P10"]
+    assert sum(1 for k in p if k.startswith("P") and p[k]["status"] == "active") == 15
+    if decl["declaration"]["status"] != "approved":
+        with pytest.raises(ValueError, match="not 'approved'"):
+            drift.run_controlled(".", "/nowhere", step1d=True)
