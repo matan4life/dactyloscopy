@@ -11,7 +11,7 @@
 id = "RECS7-part2-DB1A"
 version = 1
 date = "2026-12-02"
-status = "draft"
+status = "approved"
 brief = "RECS-7B, 2026-12-02"
 history = [
   "Step 1 on DB1_B, after the result: 06b1b34, 81e6385, ee6ba3c. P3, P9 and P10 are withdrawn because DB1_B contradicts them; their B values stay beside them.",
