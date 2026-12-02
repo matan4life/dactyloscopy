@@ -95,9 +95,10 @@ the method.
 
 ## Parameters
 
-The manuscript recommends B = 160 px, σ₁ = 9 px, σ₂ = 48° and
-R_threshold = 0.3 (section 4). The variants use the same values unless a
-declaration says otherwise.
+No value comes from the manuscript. B = 160 px, σ₁ = 9 px, σ₂ = 48° and
+R_threshold = 0.3 came from an earlier draft with another descriptor (owner,
+2026-12-02). E1 and `experiments/E2E3-DB1A.toml` ran with them. Each
+declaration chooses its own values.
 
 ## Variants
 

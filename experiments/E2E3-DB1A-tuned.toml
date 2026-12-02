@@ -1,0 +1,123 @@
+# E2E3-DB1A-tuned: the second run on fvc2002/DB1_A. Every parameter of every
+# method is chosen on fvc2002/DB1_B by a rule fixed here, then one run on
+# fvc2002/DB1_A tests the chosen settings.
+# Source: the owner and the chat assistant, 2026-12-02, after the first run.
+# Every run record carries the sha256 of this file. The code refuses to run
+# unless status is "approved". Only the owner changes status.
+#
+# Origin of each value:
+#   measured     a committed make target measured it; [sources] names the record
+#   derived      it follows from another value
+#   convention   chosen
+#   reading      the plan leaves it open; this file reads it so, and the owner confirms it
+
+[declaration]
+id = "E2E3-DB1A-tuned"
+version = 1
+date = "2026-12-02"
+status = "draft"
+history = [
+  "The first run (efa0413, experiments/E2E3-DB1A.toml) used B = 160 px, sigma1 = 9 px, sigma2 = 48 deg and R_threshold = 0.3 as values of the manuscript. They came from an earlier draft with another descriptor, numpy code with errors, another optimisation, tuned on DB1_B only (owner, 2026-12-02). That run says nothing about the method.",
+  "fvc2002/DB1_A was read once by the first run. This run is declared after it; the article says so.",
+]
+
+[sources]
+levels_record = "derived/recs/e1-levels/fvc2002_DB1_B/record.json"
+levels_record_sha256 = "9a57efd97da0c79c9db48ffa05015aa81ce82ce2340a6558a9bb8a4f3893e029"
+e0_record_DB1_B = "derived/recs/gt/fvc2002_DB1_B/record.json"
+e0_record_DB1_B_sha256 = "e0e5d02d58421fb7ee2cd1a03d5b808c67f3323ce3ab36ea9717746edc051789"
+e0_record_DB1_A = "derived/recs/gt/fvc2002_DB1_A/record.json"
+e0_record_DB1_A_sha256 = "5ed79e5a1db4aaefcb06c802386f190dff56cf237a0aa559504248b0d9659e62"
+
+[methods]
+descriptor = "docs/descriptor.md, computed by the Rust kernel of make rust-descriptor"
+variants = [
+  ["square", "from_x_axis"],
+  ["square", "around_centre"],
+  ["square", "from_minutia_direction"],
+  ["disk", "from_x_axis"],
+  ["disk", "around_centre"],
+  ["disk", "from_minutia_direction"],
+]
+model = ["square", "from_x_axis"]   # Q+A1, the model of the article
+baseline = "docs/descriptor.md, section Baseline: region and centre as Q+A1, k distances to the nearest region neighbours"
+match_ratio_threshold = "none: the threshold came from the earlier draft; no step uses it"   # reading
+oracle_centre = "c_b = T(c_a), T the transform of the pair in the frozen E0 run"
+
+# Step 0: fvc2002/DB1_B only, the 269 main-set pairs, both extractors.
+[step0]
+subset = "fvc2002/DB1_B"
+square_side_px = [100.0, 130.0, 160.0, 190.0, 220.0, 250.0, 280.0, 310.0, "all"]   # convention; "all": the region holds every minutia; for the disk, r = side / sqrt(pi)
+sigma1_factors = [0.25, 0.35, 0.5, 0.75, 1.0, 1.5, 2.0]   # convention, times s_d; the best of the first grid lay at 0.5, its lowest edge
+s_d = "sqrt(2) x sigma_pos_px of the levels record"       # derived: 3.54 px
+sigma2_deg = [12.0, 24.0, 36.0, 48.0, 60.0, 90.0, 180.0]  # convention; 180 accepts every angle difference
+baseline_k = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]      # convention
+rule = "for each method, the setting with the highest hit@20 without the oracle centre, mean of the two extractors; a tie takes the first setting in the order of the lists: side, sigma1, sigma2, or side, k"   # reading: hit@20 is the task of the descriptor
+edge = "a setting on an edge of the grid is still taken; the record names the edge"
+same_region = "with side all, square and disk are the same region; the record says when two variants choose the same setting"
+
+# Step 0, E4: the pre-filter setting, chosen on fvc2002/DB1_B.
+[step0.prefilter]
+method = "Q+A1"
+settings = "for each side of the grid, the (sigma1, sigma2) of Q+A1 with the highest hit@20 at that side, by the rule above"
+K = [1, 5, 10, 20, 50, 100, "all"]
+measure = "the success and the times of E4 of experiments/E2E3-DB1A.toml [e4], on the 269 main-set pairs"
+rule = "the (side, K) with the highest success, mean of the two extractors, among those whose median total time is below the median exhaustive time for both extractors; a tie takes the smaller side, then the smaller K; none when no (side, K) is faster"   # reading
+
+# Step 0, predictions: written by step 0 from DB1_B and committed before step 1.
+[step0.predictions]
+rule = "for each comparison of [step1.comparisons]: 'above 0' when the DB1_B interval lies above 0, 'below 0' when it lies below 0, and 'no prediction' otherwise"
+fixed = [
+  "P1: hit@20 of tuned Q+A1 is above chance on DB1_A",
+  "E4: when the pre-filter setting pays off on DB1_B, it pays off on DB1_A; otherwise no prediction. Pays off: the interval of its success minus the exhaustive success does not lie below 0, and its median total time is below the exhaustive one, for both extractors",
+]
+holm = "for a comparison under Holm, a prediction holds when Holm rejects and the sign is the predicted one"
+times = "the pre-filter choice and the E4 prediction rest on times; they go to the times block of the record, outside the compared result"
+commit = "commit the record of step 0, with the settings and the predictions, before step 1"
+
+# Step 1: fvc2002/DB1_A, one run.
+[step1]
+subset = "fvc2002/DB1_A"
+pairs = "the 2560 main-set pairs; the 143 pairs with a ground truth outside it reported apart; the 96 without one counted only"
+impostors = "the 4950 pairs of index_a.MFA"
+arms = [
+  "the six variants at their own settings, without and with the oracle centre",
+  "the baseline at its own setting, without and with the oracle centre",
+  "impostors: max match_ratio of each variant, the smallest score of the baseline, at their settings",
+  "E4 on the main set: filters tuned Q+A1, the pre-filter setting, the pre-filter setting with the oracle centre, the tuned baseline, random K at the pre-filter region; the exhaustive search; the timing pass of experiments/E2E3-DB1A.toml [e4]",
+]
+strata = ["terciles of N*", "direct pairs alone", "tau = 5 px", "tau = 12 px"]
+
+[step1.comparisons]
+model_minus_baseline = ["hit@20", "hit@1", "E4 success at K = 20"]   # E4 success is the same task for both settings
+oracle_gain = "hit@20 and hit@1 of each variant and of the baseline"
+variants_minus_model = "hit@20 and hit@1 of each of the 5 other variants, Holm at 0.05 over 10 per measure"
+separation_model_minus_baseline = "auc@1 of max match_ratio minus auc@1 of minus the smallest baseline score"
+
+[e4]
+measure = "the E0 search restricted to the candidates (rust/prefilter); success when ground_truth.apart puts the kept transform at most the E0 position tolerance from the ground-truth transform; a candidate with a minutia outside the alignment set gives no hypothesis, keeps its place in K and is counted"
+tolerance_DB1_A = { mindtct = [7.475004266828078, 18.143922477259327], iso-extract = [7.475004266828078, 12.815257595345287] }   # measured: E0 record of DB1_A, [position_px, direction_deg]
+tolerance_DB1_B = { mindtct = [7.510345421947667, 18.019593388738684], iso-extract = [7.510345421947667, 12.792874955547548] }   # measured: E0 record of DB1_B
+time = "wall time per pair, time.perf_counter_ns, one process, after one warm-up pair, after all other work of the step"
+
+[statistics]
+hit = "hit@K: rank <= K; a pair with G = 0 is a miss"
+K = [1, 20, 100]
+chance = "1 - C(N - G, K) / C(N, K), with N = n_a x n_b; reported with every hit@K, because N and G change with the region"
+intervals = "cluster bootstrap by finger, 2000 draws; impostor pairs of the fingers f and g weigh the multiplicity of f times that of g"
+seed = 20261201
+streams = { bootstrap = 1, e4_random = 2 }
+p_value = "two-sided, from the bootstrap distribution: min(1, 2 x the share of draws on the far side of 0)"
+per_extractor = "a prediction holds when it holds for both extractors"
+failed = "a result against a prediction is reported and never corrected"
+
+[output]
+step0_derived = "derived/recs/tuned/fvc2002_DB1_B/"
+step0_tracked = "runs/<date>-fvc2002_DB1_B-tuned-<rev7>/results.json"
+step1_derived = "derived/recs/tuned/fvc2002_DB1_A/"
+step1_tracked = "runs/<date>-fvc2002_DB1_A-tuned-<rev7>/results.json"
+
+[stop]
+a3_gate = "the gate of E1 [real_pairs] fails on the DB1_A main set"
+step0 = "step 1 reads settings or predictions that step 0 did not commit"
+results = "never: a result against a prediction is not a stop"
