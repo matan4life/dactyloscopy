@@ -246,6 +246,22 @@ run experiments. The rules of an experiment are in its declaration under
 - Outputs: `derived/recs/tuning/<subset>/` and
   `runs/<date>-<subset>-tuning-<rev7>/results.json`, with the chosen setting.
 
+## `make rust-prefilter` and `make e4-gate` (E2E3-DB1A, step 0b)
+
+- `rust/prefilter/src/lib.rs` is the E0 search restricted to a list of
+  candidate pairs. Its helpers are those of `rust/src/lib.rs`, copied
+  without change. It is a crate of its own, so the E0 kernel hashes stay.
+- `implementation/library/prefilter.py` loads it. Its numpy reference runs
+  the code of `alignment.py` on the list. Tests check both bit for bit, and
+  check that the exhaustive list gives `alignment.search`.
+- `implementation/library/e4.py` holds the filters, the candidate lists and
+  the success test of E4, and runs step 0b.
+- Step 0b: on the main-set pairs of fvc2002/DB1_B, the exhaustive list must
+  give the E0 best transform bit for bit and its match count. A difference
+  is a stop.
+- Outputs: `derived/recs/e4-gate/<subset>/` and
+  `runs/<date>-<subset>-e4-gate-<rev7>/results.json`.
+
 ## `make gt-backends`
 
 - Code: `implementation/library/gt_backends.py`. It feeds nothing.

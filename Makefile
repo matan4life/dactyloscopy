@@ -23,7 +23,7 @@ DATA_MOUNTS := -v "$(LABDATA_HOST)/raw:/data/raw:ro" -v "$(LABDATA_HOST)/derived
 REPO_MOUNT := -v "$(REPO):/work"
 
 .DEFAULT_GOAL := help
-.PHONY: help image shell test check-tools verify extract compare-extractors ground-truth gt-audit gt-backends gt-diagnose gt-pilot rust rust-descriptor descriptor-backends descriptor-pilot e1-levels e1 e1-real development tuning
+.PHONY: help image shell test check-tools verify extract compare-extractors ground-truth gt-audit gt-backends gt-diagnose gt-pilot rust rust-descriptor rust-prefilter descriptor-backends descriptor-pilot e1-levels e1 e1-real development tuning e4-gate
 
 help: ## List the targets
 	@echo "Targets:"
@@ -66,7 +66,7 @@ shell: ## Interactive session in the container, with the data mounted
 # longer the expected state and is not swallowed. It would mean the mount, the
 # working directory or the suite itself is wrong, and that is a failure worth
 # stopping on rather than a message.
-test: rust rust-descriptor ## Build the kernels, then run pytest in the container; needs no data
+test: rust rust-descriptor rust-prefilter ## Build the kernels, then run pytest in the container; needs no data
 	$(DOCKER) run --rm $(REPO_MOUNT) -w /work "$(IMAGE)" python -m pytest tests
 
 # LABDATA is optional here. Without it, verify prints the corpus checks as not
@@ -136,6 +136,14 @@ rust-descriptor: ## Build the descriptor kernel into build/
 	  && mkdir -p /work/build \
 	  && cp /work/rust/target/release/libdescriptor.so /work/build/libdescriptor.so \
 	  && { echo "image $(RUST_IMAGE)"; rustc -V; cargo -V; } > /work/build/descriptor-TOOLCHAIN'
+
+# The E4 search kernel is a crate of its own, for the same reason.
+rust-prefilter: ## Build the E4 search kernel into build/
+	$(DOCKER) run --rm $(REPO_MOUNT) -w /work/rust/prefilter -e CARGO_TARGET_DIR=/work/rust/target \
+	  "$(RUST_IMAGE)" sh -c 'cargo build --release --locked --offline \
+	  && mkdir -p /work/build \
+	  && cp /work/rust/target/release/libprefilter.so /work/build/libprefilter.so \
+	  && { echo "image $(RUST_IMAGE)"; rustc -V; cargo -V; } > /work/build/prefilter-TOOLCHAIN'
 
 extract: ## Extract SUBSET with EXTRACTOR and keep the templates under LABDATA/derived/minutiae
 	@if [ -z "$(LABDATA)" ] || [ -z "$(SUBSET)" ]; then \
@@ -273,6 +281,18 @@ tuning: ## Run step 0 of experiments/E2E3-DB1A.toml: the extended grid on fvc200
 	fi
 	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
 	  $(PROVENANCE) "$(IMAGE)" python3 scripts/tuning.py
+
+e4-gate: ## Run step 0b of experiments/E2E3-DB1A.toml: the E4 search against E0 on fvc2002/DB1_B
+	@if [ -z "$(LABDATA)" ]; then \
+	  echo "LABDATA is required, for example:"; \
+	  echo ""; \
+	  echo "  make e4-gate LABDATA=/path/to/labdata"; \
+	  echo ""; \
+	  echo "It runs on fvc2002/DB1_B only, after the owner approves the declaration."; \
+	  exit 1; \
+	fi
+	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
+	  $(PROVENANCE) "$(IMAGE)" python3 scripts/e4_gate.py
 
 gt-audit: ## Draw the E0 audit overlays of SUBSET under LABDATA/derived/recs/audit
 	@if [ -z "$(LABDATA)" ] || [ -z "$(SUBSET)" ]; then \
