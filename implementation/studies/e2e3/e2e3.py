@@ -11,7 +11,6 @@ from implementation.common import corpus, matching, runfiles
 from implementation.extraction import templates
 
 DECLARATION = "experiments/E2E3-DB1A.toml"
-MODEL = ("square", "from_x_axis")
 E0_SOURCE = {"fvc2002/DB1_B": "e0_record_DB1_B", "fvc2002/DB1_A": "e0_record_DB1_A"}
 
 

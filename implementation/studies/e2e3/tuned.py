@@ -22,11 +22,11 @@ import time
 
 import numpy as np
 
-from implementation.alignment import alignment, prefilter
+from implementation.alignment import alignment, prefilter, transforms
 from implementation.common import corpus, declarations, pool, rigid, runfiles, stats
 from implementation.descriptor import baseline, descriptor, truth
 from implementation.extraction import extraction, templates
-from implementation.studies.e2e3 import e2e3, e4
+from implementation.studies.e2e3 import e2e3
 from implementation.studies.e2e3 import e2e3_run as run1
 
 DECLARATION = "experiments/E2E3-DB1A-tuned.toml"
@@ -304,10 +304,11 @@ def _e4_rows(k, specs, labels_of):
     for ei, e in enumerate(templates.EXTRACTORS):
         A, B = _JOB["images"][a][e]["all"], _JOB["images"][b][e]["all"]
         Aal, Bal = _JOB["images"][a][e]["align"], _JOB["images"][b][e]["align"]
-        ma, mb = e4.align_map(_JOB["images"], a, e), e4.align_map(_JOB["images"], b, e)
+        ma, mb = prefilter.align_map(_JOB["images"], a, e), prefilter.align_map(_JOB["images"], b,
+                                                                                e)
         tol = _JOB["tol"][e]
         ex = alignment.search(Aal, Bal, *tol)
-        ok, d = e4.success(_JOB["images"], a, b, ex["T"], rec["transform"], tol[0])
+        ok, d = transforms.success(_JOB["images"], a, b, ex["T"], rec["transform"], tol[0])
         rows.append(dict(head, extractor=e, filter="exhaustive", list="all",
                          candidates=ex["hypotheses"], skipped=0, hypotheses=ex["hypotheses"],
                          n=ex["n"], success=ok, apart_px=d))
@@ -315,9 +316,10 @@ def _e4_rows(k, specs, labels_of):
         for name, spec in specs.items():
             aa, ab = ranked(spec, A, B, rec["transform"], key)
             for label, K in labels_of(name):
-                ci, cj, skipped = e4.candidates(aa, ab, K, ma, mb)
+                ci, cj, skipped = prefilter.candidates(aa, ab, K, ma, mb)
                 out = prefilter.search(Aal, Bal, *tol, ci, cj)
-                ok, d = e4.success(_JOB["images"], a, b, out["T"], rec["transform"], tol[0])
+                ok, d = transforms.success(_JOB["images"], a, b, out["T"], rec["transform"],
+                                           tol[0])
                 rows.append(dict(head, extractor=e, filter=name, list=label,
                                  candidates=len(ci) + skipped, skipped=skipped,
                                  hypotheses=out["hypotheses"], n=out["n"], success=ok,
@@ -332,7 +334,8 @@ def _e4_times(k, specs, labels_of, keep):
     for ei, e in enumerate(templates.EXTRACTORS):
         A, B = _JOB["images"][a][e]["all"], _JOB["images"][b][e]["all"]
         Aal, Bal = _JOB["images"][a][e]["align"], _JOB["images"][b][e]["align"]
-        ma, mb = e4.align_map(_JOB["images"], a, e), e4.align_map(_JOB["images"], b, e)
+        ma, mb = prefilter.align_map(_JOB["images"], a, e), prefilter.align_map(_JOB["images"], b,
+                                                                                e)
         tol = _JOB["tol"][e]
         t0 = clock()
         alignment.search(Aal, Bal, *tol)
@@ -346,7 +349,7 @@ def _e4_times(k, specs, labels_of, keep):
             t_f = clock() - t0
             for label, K in labels_of(name):
                 t0 = clock()
-                ci, cj, _ = e4.candidates(aa, ab, K, ma, mb)
+                ci, cj, _ = prefilter.candidates(aa, ab, K, ma, mb)
                 prefilter.search(Aal, Bal, *tol, ci, cj)
                 t_v = clock() - t0
                 keep.append({"pair": k, "extractor": e, "filter": name, "list": label,
@@ -354,7 +357,7 @@ def _e4_times(k, specs, labels_of, keep):
 
 
 def _labels(k_list):
-    return [(e4.k_label(K), K) for K in k_list]
+    return [(prefilter.k_label(K), K) for K in k_list]
 
 
 def _e4_task(k):
@@ -429,7 +432,7 @@ def evaluate(data, S, pre, decl, tol, log):
     variants = [tuple(v) for v in decl["methods"]["variants"]]
     e0, images, fingers = data["e0"], data["images"], data["fingers"]
     idx = stats.draws(stat["seed"], stat["streams"]["bootstrap"], fingers)
-    k_list = e4.k_values({"K": decl["step0"]["prefilter"]["K"]})
+    k_list = prefilter.k_values({"K": decl["step0"]["prefilter"]["K"]})
     with_gt = [k for k, r in enumerate(e0["pairs"]) if r.get("provenance")]
     main = data["main"]
     specs = filter_specs(S, pre)
@@ -486,7 +489,7 @@ def evaluate(data, S, pre, decl, tol, log):
     tm = {"cells": [dict(filter=n, list=l, extractor=e, **v)
                     for (n, l, e), v in sorted(med.items())]}
     if pre is not None:
-        tm["prefilter_pays_off"] = pays_off(cells, med, "prefilter", e4.k_label(pre["K"]))
+        tm["prefilter_pays_off"] = pays_off(cells, med, "prefilter", prefilter.k_label(pre["K"]))
     return res, rows, imp_rows, e4_rows, times, tm
 
 
@@ -559,7 +562,7 @@ def choose_prefilter(s_cells, s_med, sides, k_list, per_side):
     for n_side, s in enumerate(sides):
         name = "side %s" % s
         for n_k, K in enumerate(k_list):
-            label = e4.k_label(K)
+            label = prefilter.k_label(K)
             succ = float(np.mean([s_cells[(name, label, e)]["success"]["mean"]
                                   for e in templates.EXTRACTORS]))
             faster = all(s_med[(name, label, e)]["total_ns"]["median"]
@@ -591,7 +594,7 @@ def run_step0(repo_root, derived_root, log=print):
     lev = declarations.read_source(decl, repo_root, derived_root, "levels_record")
     data = e2e3.load_subset(repo_root, derived_root, SUBSET_B, decl, log)
     e0, fingers = data["e0"], data["fingers"]
-    tol = e4.gate_tolerances(decl, e0["record"], TOLERANCES[SUBSET_B])
+    tol = prefilter.gate_tolerances(decl, e0["record"], TOLERANCES[SUBSET_B])
     sd = e2e3.s_d(lev)
     stat = decl["statistics"]
     idx = stats.draws(stat["seed"], stat["streams"]["bootstrap"], fingers)
@@ -643,7 +646,7 @@ def run_step0(repo_root, derived_root, log=print):
     for s in [side_key(x) for x in step0["square_side_px"]]:
         f, s2 = per_side[s]["setting"][1], per_side[s]["setting"][2]
         side_specs["side %s" % s] = ("descriptor", e2e3.side_value(s), f * sd, float(s2), False)
-    k_list = e4.k_values({"K": step0["prefilter"]["K"]})
+    k_list = prefilter.k_values({"K": step0["prefilter"]["K"]})
     _JOB.update(records=e0["pairs"], images=data["images"], tol=tol, seed=stat["seed"],
                 e4_stream=stat["streams"]["e4_random"], specs=side_specs, k_list=k_list)
     side_rows = []
@@ -731,7 +734,7 @@ def run_step1(repo_root, derived_root, log=print):
     sources = declarations.check_sources(decl, repo_root, derived_root, SOURCES)
     lev = declarations.read_source(decl, repo_root, derived_root, "levels_record")
     data = e2e3.load_subset(repo_root, derived_root, SUBSET_A, decl, log)
-    tol = e4.gate_tolerances(decl, data["e0"]["record"], TOLERANCES[SUBSET_A])
+    tol = prefilter.gate_tolerances(decl, data["e0"]["record"], TOLERANCES[SUBSET_A])
     r0, t0 = rec0["result"], rec0["times"]
     S = settings_from(r0["chosen"], r0["s_d_px"])
     pre = t0["prefilter"]

@@ -5,8 +5,9 @@ import json
 import numpy as np
 import pytest
 
+from implementation.alignment import prefilter
 from implementation.common import declarations, stats
-from implementation.studies.e2e3 import e4, tuned
+from implementation.studies.e2e3 import tuned
 from tests.studies.e2e3.test_e2e3 import VARIANTS, _world
 
 STEP0 = {"square_side_px": [160.0, "all"], "sigma1_factors": [0.5, 1.0],
@@ -109,7 +110,7 @@ def test_step_1_needs_the_committed_record_of_step_0(tmp_path):
     assert rec["declaration"] == ref
     with pytest.raises(ValueError, match="not clean"):
         tuned.committed_step0(str(tmp_path), ref, {"dirty": True}, True)
-    assert e4.k_label(None) == "all" and np.isfinite(1.0)
+    assert prefilter.k_label(None) == "all" and np.isfinite(1.0)
 
 
 def test_the_prefilter_choice_takes_the_best_of_the_faster():

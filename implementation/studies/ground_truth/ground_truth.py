@@ -32,14 +32,13 @@ import time
 
 import numpy as np
 
-from implementation.alignment import alignment, kernels
+from implementation.alignment import alignment, kernels, transforms
 from implementation.common import corpus, declarations, matching, pool, rigid, runfiles
 from implementation.extraction import extraction, templates
 from implementation.studies.ground_truth import finger_map
 
 DECLARATION = "experiments/E0-ground-truth.toml"
 SERIAL_VAR = "GT_SERIAL"
-KEEP = 30        # hypotheses kept per genuine search for the distinct ones
 RAYLEIGH_MEDIAN = float(np.sqrt(2.0 * np.log(2.0)))  # median / sigma, 2-D distance
 MAD_TO_SIGMA = 1.4826                                # sigma / MAD, normal
 MODULES = (
@@ -60,17 +59,9 @@ MODULES = (
 
 
 # ---------------------------------------------------------- the tolerances
-def tolerances(tol):
-    """A tolerance for each extractor, {e: (position, direction)}, from such
-    a dict or from one (position, direction) pair for both."""
-    if isinstance(tol, dict):
-        return {e: (float(tol[e][0]), float(tol[e][1])) for e in templates.EXTRACTORS}
-    return {e: (float(tol[0]), float(tol[1])) for e in templates.EXTRACTORS}
-
-
 def position_of(tol):
     """The position tolerance, one value for both extractors."""
-    vals = {p for p, _ in tolerances(tol).values()}
+    vals = {p for p, _ in transforms.tolerances(tol).values()}
     if len(vals) != 1:
         raise ValueError("the position tolerance differs between extractors")
     return vals.pop()
@@ -92,7 +83,7 @@ def _search_one(task):
 def search_all(images, pairs, tol, keep=0, full=True):
     """`alignment.search` for every pair and extractor, keyed (k, e)."""
     _JOB.clear()
-    _JOB.update(images=images, pairs=pairs, tol=tolerances(tol), keep=keep,
+    _JOB.update(images=images, pairs=pairs, tol=transforms.tolerances(tol), keep=keep,
                 full=full)
     tasks = [(k, e) for k in range(len(pairs)) for e in templates.EXTRACTORS]
     try:
@@ -117,13 +108,6 @@ def histogram(counts):
     return {str(int(v)): int(c) for v, c in zip(vals, n)}
 
 
-def zone(images, a, b, T):
-    """The minutiae of a, both extractors, whose image under T lies in the
-    foreground of b."""
-    P = np.vstack([images[a][e]["all"].p for e in templates.EXTRACTORS])
-    return P[templates.in_foreground(images[b], rigid.apply(T, P))]
-
-
 def overlap_share(images, a, b, T):
     P = templates.foreground_points(images[a])
     if not len(P):
@@ -139,7 +123,7 @@ def _disp(T1, T2, P):
 
 
 def _match_both(images, a, b, T, tol):
-    tol = tolerances(tol)
+    tol = transforms.tolerances(tol)
     sets = {e: rigid.match(T, images[a][e]["align"], images[b][e]["align"], *tol[e])
             for e in templates.EXTRACTORS}
     pa = np.vstack([images[a][e]["align"].p[sets[e][:, 0]] for e in templates.EXTRACTORS])
@@ -162,7 +146,7 @@ def disagrees(images, a, b, T2, T1, tol, kmin=None):
     either transform. `kmin` is not used; version 3 used it."""
     limit = position_of(tol)
     for T in (T1, T2):
-        pts = zone(images, a, b, T)
+        pts = transforms.zone(images, a, b, T)
         if len(pts) and float(np.median(rigid.displacement(T1, T2, pts))) > limit:
             return True
     return False
@@ -254,7 +238,7 @@ def finger_steps(images, pairs, ks, gen, kmin, tol, taus, tau_keys):
         reliable = [e for e in templates.EXTRACTORS if cls[e] == "reliable"]
         if len(reliable) == 2:
             info["agreement"] = _disp(g["mindtct"]["T"], g["iso-extract"]["T"],
-                                      zone(images, a, b, g["mindtct"]["T"]))
+                                      transforms.zone(images, a, b, g["mindtct"]["T"]))
         if reliable:
             e0 = max(reliable, key=lambda e: (g[e]["n"], -templates.EXTRACTORS.index(e)))
             T, pa, qb = joint(images, a, b, g[e0]["T"], tol)
@@ -281,7 +265,7 @@ def finger_steps(images, pairs, ks, gen, kmin, tol, taus, tau_keys):
                 comps, i["a"], i["b"]):
             continue
         Tm = finger_map.transform(poses, i["a"], i["b"])
-        pts = zone(images, i["a"], i["b"], Tm)
+        pts = transforms.zone(images, i["a"], i["b"], Tm)
         cands = [(e, H) for e in templates.EXTRACTORS if i["class"][e] == "ambiguous"
                  for H in strong(gen[(i["k"], e)], kmin[e])]
         score = [np.median(rigid.displacement(H, Tm, pts)) if len(pts)
@@ -293,7 +277,7 @@ def finger_steps(images, pairs, ks, gen, kmin, tol, taus, tau_keys):
     if added:
         poses, comps = finger_map.fit(nodes, in_map + added, delta)
     all_map = in_map + added
-    pts = [zone(images, e["a"], e["b"], e["T"]) for e in all_map]
+    pts = [transforms.zone(images, e["a"], e["b"], e["T"]) for e in all_map]
     first = finger_map.leave_one_out(nodes, all_map, delta, pts)
     by_k = {i["k"]: i for i in edges}
     kept, kept_pts = [], []
@@ -321,7 +305,7 @@ def finger_steps(images, pairs, ks, gen, kmin, tol, taus, tau_keys):
         Tm = finger_map.transform(poses, a, b)
         info["map_transform"] = Tm
         if info["status"].startswith("map"):
-            info["edge_vs_map"] = _disp(info["T"], Tm, zone(images, a, b, info["T"]))
+            info["edge_vs_map"] = _disp(info["T"], Tm, transforms.zone(images, a, b, info["T"]))
             if not disagrees(images, a, b, Tm, info["T"], tol):
                 info.update(provenance="direct", T_gt=info["T"], reason=None)
                 continue
@@ -343,7 +327,7 @@ def finger_steps(images, pairs, ks, gen, kmin, tol, taus, tau_keys):
             A, B = images[a][e]["all"], images[b][e]["all"]
             ka, kb = kinds(images, a, e), kinds(images, b, e)
             for tau, key in zip(taus, tau_keys):
-                m = true_match(T, A, B, ka, kb, tau, tolerances(tol)[e][1])
+                m = true_match(T, A, B, ka, kb, tau, transforms.tolerances(tol)[e][1])
                 info["true_pairs"][e][key] = int(len(m))
                 lists[info["k"]][e][key] = m.tolist()
         info["overlap_share"] = overlap_share(images, a, b, T)
@@ -445,7 +429,7 @@ def evaluate(images, pairs, gen, kmin, tol, decl, seed):
             kb = kinds(images, b, e)
             for tau, key in zip(taus, tau_keys):
                 info["contamination"][e][key] = int(len(
-                    true_match(T, C, B, kc, kb, tau, tolerances(tol)[e][1])))
+                    true_match(T, C, B, kc, kb, tau, transforms.tolerances(tol)[e][1])))
 
     # step 6, the pass rule, over all fingers
     with_loo = [i for i in edges if loo.get(i["k"]) is not None]
@@ -585,17 +569,6 @@ def widths(images, pairs, gen, kmin):
     return out
 
 
-def apart(images, a, b, T1, T2):
-    """The larger, over the zones of T1 and T2, median displacement of the
-    zone minutiae between T1 and T2; 0 when both zones are empty."""
-    out = 0.0
-    for T in (T1, T2):
-        pts = zone(images, a, b, T)
-        if len(pts):
-            out = max(out, float(np.median(rigid.displacement(T1, T2, pts))))
-    return out
-
-
 def stability(images, runs, main_key, limit):
     """[stability], version 5: a pair or an impression is unstable when two
     runs in which it has a ground truth, or a place on the map, put it more
@@ -609,7 +582,7 @@ def stability(images, runs, main_key, limit):
         worst, where = 0.0, None
         for x in range(len(have)):
             for y in range(x + 1, len(have)):
-                d = apart(images, r["a"], r["b"], T[have[x]], T[have[y]])
+                d = transforms.apart(images, r["a"], r["b"], T[have[x]], T[have[y]])
                 if d > worst:
                     worst, where = d, [have[x], have[y]]
         pairs[k] = {"stable": worst <= limit, "largest_px": worst, "runs": where,
@@ -628,8 +601,8 @@ def stability(images, runs, main_key, limit):
                     t1 = runs[on_map[x]][k]["map_transform"]
                     t2 = runs[on_map[y]][k]["map_transform"]
                     if t1 and t2:
-                        disps.append(apart(images, main[k]["a"], main[k]["b"],
-                                           tuple(t1), tuple(t2)))
+                        disps.append(transforms.apart(images, main[k]["a"], main[k]["b"],
+                                                      tuple(t1), tuple(t2)))
                 if disps and float(np.median(disps)) > worst:
                     worst, where = float(np.median(disps)), [on_map[x], on_map[y]]
         impressions[v] = {"stable": worst <= limit, "largest_px": worst, "runs": where,
@@ -675,7 +648,7 @@ def build(images, pairs, impostors, decl, seed, log=print):
                for e in templates.EXTRACTORS}
         log("  k %g: %s" % (k, {e: tuple(round(v, 3) for v in tol[e])
                                 for e in templates.EXTRACTORS}))
-        gen = search_all(images, pairs, tol, keep=KEEP)
+        gen = search_all(images, pairs, tol, keep=alignment.KEEP)
         log("    genuine searches done")
         imp = search_all(images, impostors, tol, full=False)
         log("    impostor searches done")

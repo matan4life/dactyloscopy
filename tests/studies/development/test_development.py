@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from implementation.common import declarations, rigid, stats
+from implementation.descriptor import filters
 from implementation.studies.development import development
 from implementation.studies.e1 import e1
 
@@ -124,7 +125,8 @@ def test_the_tables_take_the_rows_of_the_tasks():
         development._JOB.clear()
     fingers = ["1"]
     idx = stats.draws(1, 1, fingers, B=50)
-    model = [r for r in g["rows"] if not r["oracle"] and (r["region"], r["angle"]) == development.MODEL]
+    model = [r for r in g["rows"] if not r["oracle"] and (r["region"],
+                                                          r["angle"]) == filters.MODEL]
     a2 = development.a2_tables(g["baseline"], model, fingers, idx)
     e_top = {(0, e, o): v for (e, o), v in g["e_top"].items()}
     e_wrong = {(0, e, o): v for (e, o), v in g["e_wrong"].items()}

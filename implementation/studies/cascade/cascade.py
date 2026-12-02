@@ -25,9 +25,10 @@ import time
 
 import numpy as np
 
+from implementation.alignment import prefilter
 from implementation.common import corpus, declarations, pool, runfiles, stats
 from implementation.extraction import extraction, templates
-from implementation.studies.e2e3 import e2e3, e4
+from implementation.studies.e2e3 import e2e3
 
 DECLARATION = "experiments/CASCADE-DB1A.toml"
 MODULE = "implementation/studies/cascade/cascade.py"
@@ -50,7 +51,7 @@ _JOB = {}
 
 
 def k_labels(decl):
-    return [e4.k_label(None if K == "all" else K) for K in decl["filters"]["K"]]
+    return [prefilter.k_label(None if K == "all" else K) for K in decl["filters"]["K"]]
 
 
 # ------------------------------------------------------------ sources

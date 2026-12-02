@@ -138,7 +138,7 @@ def test_the_true_pairs_are_true(world):
 def _pass_two(world):
     tol = {e: (v["position_px"], v["direction_deg"])
            for e, v in world["result"]["tolerance"].items()}
-    gen = gt.search_all(world["images"], world["pairs"], tol, keep=gt.KEEP)
+    gen = gt.search_all(world["images"], world["pairs"], tol, keep=alignment.KEEP)
     return tol, gen
 
 

@@ -5,7 +5,7 @@ import math
 import numpy as np
 
 from implementation.common import declarations, rigid, stats
-from implementation.descriptor import descriptor
+from implementation.descriptor import descriptor, filters
 from implementation.studies.e2e3 import e2e3, tuning
 
 STEP0 = {"square_side_px": [160.0, 190.0, "all"], "sigma1_factors": [0.5, 1.0, 2.0],
@@ -23,7 +23,7 @@ def test_the_declaration_parses_and_names_its_sources():
 def test_a_side_of_all_holds_every_minutia():
     rng = np.random.default_rng(3)
     m = rigid.Minutiae(np.round(rng.uniform(0, 400, (30, 2))), np.round(rng.uniform(0, 360, 30)))
-    d = descriptor.describe(m, *e2e3.MODEL, e2e3.side_value("all"))
+    d = descriptor.describe(m, *filters.MODEL, e2e3.side_value("all"))
     assert len(d["region_minutiae"]) == 30
     assert e2e3.side_value(160.0) == 160.0 and math.isinf(e2e3.side_value("all"))
 

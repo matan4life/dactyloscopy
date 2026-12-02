@@ -29,13 +29,13 @@ import time
 
 import numpy as np
 
-from implementation.alignment import alignment, prefilter
+from implementation.alignment import alignment, prefilter, transforms
 from implementation.common import corpus, declarations, pool, rigid, runfiles, stats
-from implementation.descriptor import baseline, descriptor, truth
+from implementation.descriptor import baseline, descriptor, filters, truth
 from implementation.extraction import extraction, templates
 from implementation.studies.development import diagnosis
 from implementation.studies.e1 import e1, e1_copies
-from implementation.studies.e2e3 import e2e3, e4
+from implementation.studies.e2e3 import e2e3
 
 MODULE = "implementation/studies/e2e3/e2e3_run.py"
 MODULES = ("implementation/descriptor/baseline.py", "implementation/descriptor/descriptor.py",
@@ -77,7 +77,7 @@ def method_of(region, angle):
     return "%s, %s" % (region, angle)
 
 
-MODEL_METHOD = method_of(*e2e3.MODEL)
+MODEL_METHOD = method_of(*filters.MODEL)
 
 
 # ------------------------------------------------------------ step 0 and 0b
@@ -149,7 +149,7 @@ def _genuine_task(k):
                                      n_R_threshold=int((R >= thr).sum()), min_score=None))
                 if not oracle and angle == "from_minutia_direction":
                     a3[(e, region)] = truth.a3_differences(da, db, tr["delta"])
-                if (region, angle) == e2e3.MODEL:
+                if (region, angle) == filters.MODEL:
                     t = set(tr["delta"])
                     wrong = np.array([(int(i), int(j)) not in t for i, j in zip(aa, ab)], bool)
                     ev = truth.place_error(A, B, aa[wrong], ab[wrong], out["centre_a"],
@@ -164,10 +164,10 @@ def _genuine_task(k):
                 if not oracle and (region, angle) == tuple(_JOB["variants"][0]):
                     drift[e] = float(np.hypot(*(oc - db["centre"])))
         # the baseline and place alone: region and centre of Q+A1
-        da = descriptor.describe(A, *e2e3.MODEL, side)
+        da = descriptor.describe(A, *filters.MODEL, side)
         for oracle in (False, True):
             cb = oc if oracle else None
-            db = descriptor.describe(B, *e2e3.MODEL, side, centre=cb)
+            db = descriptor.describe(B, *filters.MODEL, side, centre=cb)
             o = baseline.order(da, db, _JOB["baseline_k"])
             tr = trues(da, db, o["anchor_pairs_defined"])
             for tau in TAUS:
@@ -190,9 +190,9 @@ def _genuine_task(k):
                                  truth.rank_in(po, tr[tau]), max_R=None, n_R_threshold=None,
                                  min_score=None))
         # tuned Q+A1, without the oracle centre
-        dta = descriptor.describe(A, *e2e3.MODEL, t_side)
-        dtb = descriptor.describe(B, *e2e3.MODEL, t_side)
-        out = descriptor.compare(A, B, *e2e3.MODEL, t_side, t_s1, t_s2)
+        dta = descriptor.describe(A, *filters.MODEL, t_side)
+        dtb = descriptor.describe(B, *filters.MODEL, t_side)
+        out = descriptor.compare(A, B, *filters.MODEL, t_side, t_s1, t_s2)
         tr = trues(dta, dtb, out["anchor_pairs_defined"])
         for tau in TAUS:
             rows.append(_row(head, e, "tuned", False, tau, dta, dtb, tr[tau],
@@ -219,8 +219,8 @@ def _impostor_task(q):
                              anchor_pairs_defined=out["anchor_pairs_defined"],
                              max_R=float(R.max()) if len(R) else None,
                              n_R_threshold=int((R >= thr).sum()), min_score=None))
-        o = baseline.order(descriptor.describe(A, *e2e3.MODEL, side),
-                           descriptor.describe(B, *e2e3.MODEL, side), _JOB["baseline_k"])
+        o = baseline.order(descriptor.describe(A, *filters.MODEL, side),
+                           descriptor.describe(B, *filters.MODEL, side), _JOB["baseline_k"])
         rows.append(dict(head, extractor=e, method="baseline",
                          anchor_pairs_defined=o["anchor_pairs_defined"], max_R=None,
                          n_R_threshold=None,
@@ -287,20 +287,22 @@ def _e4_task(k):
     for ei, e in enumerate(templates.EXTRACTORS):
         A, B = _JOB["images"][a][e]["all"], _JOB["images"][b][e]["all"]
         Aal, Bal = _JOB["images"][a][e]["align"], _JOB["images"][b][e]["align"]
-        ma, mb = e4.align_map(_JOB["images"], a, e), e4.align_map(_JOB["images"], b, e)
+        ma, mb = prefilter.align_map(_JOB["images"], a, e), prefilter.align_map(_JOB["images"], b,
+                                                                                e)
         tol = _JOB["tol"][e]
         ex = alignment.search(Aal, Bal, *tol)
-        ok, d = e4.success(_JOB["images"], a, b, ex["T"], rec["transform"], tol[0])
+        ok, d = transforms.success(_JOB["images"], a, b, ex["T"], rec["transform"], tol[0])
         rows.append(dict(head, extractor=e, filter="exhaustive", list="all",
                          candidates=ex["hypotheses"], skipped=0, hypotheses=ex["hypotheses"],
                          n=ex["n"], success=ok, apart_px=d))
         ctx = _e4_context(k, ei)
-        for name in e4.FILTERS:
-            rk = e4.ranked(name, A, B, ctx)
-            for label, ci, cj, skipped in e4.lists_of(rk, _JOB["k_list"], _JOB["threshold"],
-                                                      ma, mb):
+        for name in filters.FILTERS:
+            rk = filters.ranked(name, A, B, ctx)
+            for label, ci, cj, skipped in prefilter.lists_of(rk, _JOB["k_list"], _JOB["threshold"],
+                                                             ma, mb):
                 out = prefilter.search(Aal, Bal, *tol, ci, cj)
-                ok, d = e4.success(_JOB["images"], a, b, out["T"], rec["transform"], tol[0])
+                ok, d = transforms.success(_JOB["images"], a, b, out["T"], rec["transform"],
+                                           tol[0])
                 n_list = len(ci) + skipped
                 rows.append(dict(head, extractor=e, filter=name, list=label, candidates=n_list,
                                  skipped=skipped, hypotheses=out["hypotheses"], n=out["n"],
@@ -316,7 +318,8 @@ def _timed_pair(k, keep):
     for ei, e in enumerate(templates.EXTRACTORS):
         A, B = _JOB["images"][a][e]["all"], _JOB["images"][b][e]["all"]
         Aal, Bal = _JOB["images"][a][e]["align"], _JOB["images"][b][e]["align"]
-        ma, mb = e4.align_map(_JOB["images"], a, e), e4.align_map(_JOB["images"], b, e)
+        ma, mb = prefilter.align_map(_JOB["images"], a, e), prefilter.align_map(_JOB["images"], b,
+                                                                                e)
         tol = _JOB["tol"][e]
         t0 = clock()
         alignment.search(Aal, Bal, *tol)
@@ -324,11 +327,11 @@ def _timed_pair(k, keep):
         keep.append({"pair": k, "a": a, "b": b, "extractor": e, "filter": "exhaustive",
                      "list": "all", "filter_ns": 0, "verify_ns": t_ex, "total_ns": t_ex})
         ctx = _e4_context(k, ei)
-        for name in e4.FILTERS:
+        for name in filters.FILTERS:
             t0 = clock()
-            rk = e4.ranked(name, A, B, ctx)
+            rk = filters.ranked(name, A, B, ctx)
             t_f = clock() - t0
-            labels = [(e4.k_label(K), K, None) for K in _JOB["k_list"]]
+            labels = [(prefilter.k_label(K), K, None) for K in _JOB["k_list"]]
             if rk["match_ratio"] is not None:
                 labels.append(("threshold", None, _JOB["threshold"]))
             for label, K, thr in labels:
@@ -337,7 +340,7 @@ def _timed_pair(k, keep):
                 if thr is not None:
                     m = np.asarray(rk["match_ratio"]) >= thr
                     aa, ab = np.asarray(aa)[m], np.asarray(ab)[m]
-                ci, cj, _ = e4.candidates(aa, ab, K, ma, mb)
+                ci, cj, _ = prefilter.candidates(aa, ab, K, ma, mb)
                 prefilter.search(Aal, Bal, *tol, ci, cj)
                 t_v = clock() - t0
                 keep.append({"pair": k, "a": a, "b": b, "extractor": e, "filter": name,
@@ -584,12 +587,12 @@ def time_tables(times, e4_cells, k_list):
     med = {(c["filter"], c["list"], c["extractor"]): c["total_ns"]["median"] for c in cells}
     succ = {(c["filter"], c["list"], c["extractor"]): c for c in e4_cells}
     payoff = []
-    for name in e4.FILTERS:
+    for name in filters.FILTERS:
         for e in templates.EXTRACTORS:
             ex = med[("exhaustive", "all", e)]
             chosen = None
             for K in k_list:
-                label = e4.k_label(K)
+                label = prefilter.k_label(K)
                 d = succ[(name, label, e)]["minus_exhaustive"]
                 if d["hi"] >= 0.0 and med[(name, label, e)] < ex:
                     chosen = label
@@ -684,7 +687,7 @@ def run(repo_root, derived_root, subset_id=SUBSET, log=print):
     decl_e1["levels"] = dict(decl_e1["levels"], joint_rows=lev["pairs"])
     data = e2e3.load_subset(repo_root, derived_root, subset_id, decl, log)
     e0, images, names, fingers = data["e0"], data["images"], data["names"], data["fingers"]
-    tol = e4.gate_tolerances(decl, e0["record"], TOLERANCE_KEY[subset_id])
+    tol = prefilter.gate_tolerances(decl, e0["record"], TOLERANCE_KEY[subset_id])
     d = decl["descriptor"]
     published = (float(d["square_side_px"]), float(d["distance_tolerance_px"]),
                  float(d["angle_tolerance_deg"]))
@@ -696,7 +699,7 @@ def run(repo_root, derived_root, subset_id=SUBSET, log=print):
     stat = decl["statistics"]
     seed = int(stat["seed"])
     idx = stats.draws(seed, stat["streams"]["bootstrap"], fingers)
-    k_list = e4.k_values(decl["e4"])
+    k_list = prefilter.k_values(decl["e4"])
     with_gt = [k for k, r in enumerate(e0["pairs"]) if r.get("provenance")]
     main = data["main"]
     log("%d pairs, %d with a ground truth, %d in the main set, %d impostor pairs"

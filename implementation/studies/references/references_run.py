@@ -24,11 +24,12 @@ from fractions import Fraction
 
 import numpy as np
 
+from implementation.alignment import prefilter, transforms
 from implementation.common import corpus, declarations, pool, runfiles, stats
 from implementation.descriptor import truth
 from implementation.extraction import extraction, templates
 from implementation.references import references
-from implementation.studies.e2e3 import e2e3, e4
+from implementation.studies.e2e3 import e2e3
 
 MODULES = (
     "implementation/references/references.py",
@@ -66,7 +67,7 @@ def _task(k):
             for K in HOUGH_K:
                 out = references.hyp_search(Aal, Bal, *tol, peaks["phi"][:K], peaks["tx"][:K],
                                             peaks["ty"][:K])
-                ok, d = e4.success(images, a, b, out["T"], rec["transform"], tol[0])
+                ok, d = transforms.success(images, a, b, out["T"], rec["transform"], tol[0])
                 hough.append(dict(head, extractor=e, m=m, K=K, peaks=len(peaks["phi"][:K]),
                                   n=out["n"], success=ok, apart_px=d))
     return jy, hough
@@ -147,7 +148,7 @@ def run_step0(repo_root, derived_root, log=print):
                                                                   "e0_record_DB1_B"))
     data = e2e3.load_subset(repo_root, derived_root, SUBSET, decl, log)
     levels = declarations.read_source(decl, repo_root, derived_root, "levels_record")["levels"]
-    tol = e4.gate_tolerances(decl, data["e0"]["record"], "tolerance_DB1_B")
+    tol = prefilter.gate_tolerances(decl, data["e0"]["record"], "tolerance_DB1_B")
     fingers = data["fingers"]
     stat = decl["statistics"]
     idx = stats.draws(stat["seed"], stat["streams"]["bootstrap"], fingers)

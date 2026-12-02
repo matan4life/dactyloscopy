@@ -25,13 +25,13 @@ import time
 
 import numpy as np
 
-from implementation.alignment import alignment, prefilter
+from implementation.alignment import alignment, prefilter, transforms
 from implementation.common import corpus, declarations, pool, runfiles, stats
-from implementation.descriptor import descriptor, truth
+from implementation.descriptor import descriptor, filters, truth
 from implementation.extraction import extraction, templates
 from implementation.references import references
 from implementation.studies.cascade import cascade
-from implementation.studies.e2e3 import e2e3, e4
+from implementation.studies.e2e3 import e2e3
 from implementation.studies.e2e3 import tuned
 
 DECLARATION = "experiments/REFERENCES-DB1A.toml"
@@ -127,9 +127,10 @@ def _lists(name, ctx, e, A, B, Aal, Bal, ma, mb, k_list):
     if name == "jiang_yau":
         order = references.jy_rank(A, B, *references.weights(ctx["levels"], e, ctx["c"]))
     else:
-        order = e4.ranked("published", A, B, {"published": ctx["manuscript"]})
-    return [(e4.k_label(K), "pairs", e4.candidates(order["anchor_a"], order["anchor_b"], K,
-                                                   ma, mb)) for K in k_list]
+        order = filters.ranked("published", A, B, {"published": ctx["manuscript"]})
+    return [(prefilter.k_label(K), "pairs", prefilter.candidates(order["anchor_a"],
+                                                                 order["anchor_b"], K,
+                                                                 ma, mb)) for K in k_list]
 
 
 def _verify(kind, payload, Aal, Bal, tol):
@@ -148,7 +149,7 @@ def _task(k):
     for e in templates.EXTRACTORS:
         A, B = images[a][e]["all"], images[b][e]["all"]
         Aal, Bal = images[a][e]["align"], images[b][e]["align"]
-        ma, mb = e4.align_map(images, a, e), e4.align_map(images, b, e)
+        ma, mb = prefilter.align_map(images, a, e), prefilter.align_map(images, b, e)
         tol = ctx["tol"][e]
         true = truth.true_anchors(_JOB["lists"][str(k)][e]["delta"], range(len(A.t)),
                                   range(len(B.t)))
@@ -156,7 +157,7 @@ def _task(k):
         ranks.append(dict(head, extractor=e, n_a=len(A.t), n_b=len(B.t), G=len(true),
                           rank=truth.rank_in(order, true)))
         ex = alignment.search(Aal, Bal, *tol)
-        ok, d = e4.success(images, a, b, ex["T"], rec["transform"], tol[0])
+        ok, d = transforms.success(images, a, b, ex["T"], rec["transform"], tol[0])
         rows.append(dict(head, extractor=e, filter="exhaustive", list="all",
                          candidates=ex["hypotheses"], skipped=0, n=ex["n"], success=ok,
                          apart_px=d))
@@ -164,7 +165,7 @@ def _task(k):
             for label, kind, payload in _lists(name, ctx, e, A, B, Aal, Bal, ma, mb,
                                                ctx["k_list"]):
                 out, n_list, skipped = _verify(kind, payload, Aal, Bal, tol)
-                ok, d = e4.success(images, a, b, out["T"], rec["transform"], tol[0])
+                ok, d = transforms.success(images, a, b, out["T"], rec["transform"], tol[0])
                 rows.append(dict(head, extractor=e, filter=name, list=label, candidates=n_list,
                                  skipped=skipped, n=out["n"], success=ok, apart_px=d))
     return ranks, rows
@@ -178,7 +179,7 @@ def _timed_pair(k, keep):
     for e in templates.EXTRACTORS:
         A, B = images[a][e]["all"], images[b][e]["all"]
         Aal, Bal = images[a][e]["align"], images[b][e]["align"]
-        ma, mb = e4.align_map(images, a, e), e4.align_map(images, b, e)
+        ma, mb = prefilter.align_map(images, a, e), prefilter.align_map(images, b, e)
         tol = ctx["tol"][e]
         t0 = clock()
         alignment.search(Aal, Bal, *tol)
@@ -204,14 +205,15 @@ def _timed_pair(k, keep):
                 order = references.jy_rank(A, B, *references.weights(ctx["levels"], e,
                                                                      ctx["c"]))
             else:
-                order = e4.ranked("published", A, B, {"published": ctx["manuscript"]})
+                order = filters.ranked("published", A, B, {"published": ctx["manuscript"]})
             t_f = clock() - t0
             for K in ctx["k_list"]:
                 t0 = clock()
-                ci, cj, _ = e4.candidates(order["anchor_a"], order["anchor_b"], K, ma, mb)
+                ci, cj, _ = prefilter.candidates(order["anchor_a"], order["anchor_b"], K, ma, mb)
                 prefilter.search(Aal, Bal, *tol, ci, cj)
                 t_v = clock() - t0
-                keep.append({"pair": k, "extractor": e, "filter": name, "list": e4.k_label(K),
+                keep.append({"pair": k, "extractor": e, "filter": name,
+                             "list": prefilter.k_label(K),
                              "filter_ns": t_f, "verify_ns": t_v, "total_ns": t_f + t_v})
 
 
@@ -366,7 +368,7 @@ def run(repo_root, derived_root, subset_id, log=print):
     kmin = k_min(e0rec)
     ctx = {"c": c, "m": m, "levels": levels, "tol": tolerances(e0rec),
            "manuscript": tuple(float(v) for v in decl["methods"]["manuscript_setting"]),
-           "k_list": e4.k_values({"K": decl["step1"]["K"]}),
+           "k_list": prefilter.k_values({"K": decl["step1"]["K"]}),
            "hough_k": [int(K) for K in decl["step1"]["hough_K"]]}
     comp = comparator_ranks(decl, repo_root, derived_root, subset_id, main)
 

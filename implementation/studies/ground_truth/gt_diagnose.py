@@ -39,7 +39,7 @@ from PIL import Image, ImageDraw
 
 from collections import Counter
 
-from implementation.alignment import alignment
+from implementation.alignment import alignment, transforms
 from implementation.common import corpus, declarations, runfiles
 from implementation.extraction import templates
 from implementation.studies.ground_truth import ground_truth as gt
@@ -134,9 +134,9 @@ def alternatives_vs_ridge(gray, images, data):
     for kk, items in sorted(by_k.items()):
         ks = sorted({k for _, k in items})
         any_key = items[0][0]
-        tol = gt.tolerances({e: (v["position_px"], v["direction_deg"])
-                             for e, v in grid[any_key]["tolerance"].items()})
-        found = gt.search_all(images, [pairs[k] for k in ks], tol, keep=gt.KEEP)
+        tol = transforms.tolerances({e: (v["position_px"], v["direction_deg"])
+                                     for e, v in grid[any_key]["tolerance"].items()})
+        found = gt.search_all(images, [pairs[k] for k in ks], tol, keep=alignment.KEEP)
         local = {k: i for i, k in enumerate(ks)}
         for key, k in items:
             a, b = pairs[k]
@@ -150,7 +150,7 @@ def alternatives_vs_ridge(gray, images, data):
             e0 = max(reliable, key=lambda e: (g[e]["n"], -templates.EXTRACTORS.index(e)))
             T, _, _ = gt.joint(images, a, b, g[e0]["T"], tol)
             against = [H for e in templates.EXTRACTORS for H in gt.strong(g[e], kmin[e])]
-            gaps = [gt.apart(images, a, b, T, tuple(H)) for H in against
+            gaps = [transforms.apart(images, a, b, T, tuple(H)) for H in against
                     if gt.disagrees(images, a, b, tuple(H), T, tol)]
             if not gaps:
                 continue
@@ -188,8 +188,8 @@ def _main_key(res):
 
 
 def _position_tolerance(res):
-    return gt.position_of(gt.tolerances({e: (v["position_px"], v["direction_deg"])
-                                         for e, v in res["tolerance"].items()}))
+    return gt.position_of(transforms.tolerances({e: (v["position_px"], v["direction_deg"])
+                                                 for e, v in res["tolerance"].items()}))
 
 
 def versus_attempt_3(images, data, derived_root, subset_id):
@@ -223,8 +223,8 @@ def versus_attempt_3(images, data, derived_root, subset_id):
                "evidence": r["evidence"], "tercile": r["tercile"]}
         if r["transform"]:
             T = tuple(r["transform"])
-            to_image = gt.apart(images, a, b, T, tuple(T_image)) if T_image else None
-            to_main = gt.apart(images, a, b, T, tuple(T_main)) if T_main else None
+            to_image = transforms.apart(images, a, b, T, tuple(T_image)) if T_image else None
+            to_main = transforms.apart(images, a, b, T, tuple(T_main)) if T_main else None
             near_image = to_image is not None and to_image <= limit
             near_main = to_main is not None and to_main <= limit
             row.update(apart_from_the_image_choice_px=to_image,
@@ -386,11 +386,11 @@ def unstable(images, data):
         row = {"a": a, "b": b, "largest_px": item["largest_px"], "runs": {}}
         for key in item["runs"]:
             p = gp[key][k]
-            tol = gt.tolerances({e: (v["position_px"], v["direction_deg"])
-                                 for e, v in grid[key]["tolerance"].items()})
+            tol = transforms.tolerances({e: (v["position_px"], v["direction_deg"])
+                                         for e, v in grid[key]["tolerance"].items()})
             kmin = grid[key]["k_min"]
             best = {e: p["per_extractor"][e]["best_transform"] for e in templates.EXTRACTORS}
-            zone_pts = gt.zone(images, a, b, tuple(p["transform"] or best["mindtct"]))
+            zone_pts = transforms.zone(images, a, b, tuple(p["transform"] or best["mindtct"]))
             entry = {"edge_status": p["edge_status"], "provenance": p["provenance"],
                      "edge_from": p["edge_from"], "k_min": kmin,
                      "per_extractor": {e: {f: p["per_extractor"][e][f]
@@ -436,8 +436,8 @@ def position_only(images, data, decl):
     """Point 3: true pairs and contamination by position only, beside the
     rule of the run."""
     res = data["record"]["result"]
-    tol = gt.tolerances({e: (v["position_px"], v["direction_deg"])
-                         for e, v in res["tolerance"].items()})
+    tol = transforms.tolerances({e: (v["position_px"], v["direction_deg"])
+                                 for e, v in res["tolerance"].items()})
     position = gt.position_of(tol)
     taus = [position] + [float(v) for v in decl["true_pairs"]["tau_px_sensitivity"]]
     keys = ["delta"] + ["%g" % v for v in taus[1:]]

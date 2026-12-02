@@ -13,12 +13,26 @@ The output goes to `derived/recs/backends/<subset>/record.json`.
 import os
 import time
 
-from implementation.alignment import alignment, kernels
+from implementation.alignment import alignment, kernels, transforms
 from implementation.common import corpus, matching, pool, runfiles
 from implementation.extraction import extraction, templates
-from implementation.studies.ground_truth import ground_truth as gt
 
 MODULE = "implementation/alignment/gt_backends.py"
+MODULES = (
+    MODULE,
+    "implementation/alignment/alignment.py",
+    "implementation/alignment/kernels.py",
+    "implementation/alignment/transforms.py",
+    "implementation/common/corpus.py",
+    "implementation/common/matching.py",
+    "implementation/common/manifest_verify.py",
+    "implementation/common/pool.py",
+    "implementation/common/rigid.py",
+    "implementation/common/runfiles.py",
+    "implementation/extraction/extraction.py",
+    "implementation/extraction/iso_xyt.py",
+    "implementation/extraction/templates.py",
+)
 SERIAL_VAR = "GT_BACKENDS_SERIAL"
 EXAMPLES = 10     # differing searches kept in the record, at most
 _JOB = {}
@@ -82,10 +96,10 @@ def run(repo_root, subset_id, derived_root, log=print):
                          "this comparison covers only a run that used all")
     passes = []
     for label, tol in _passes(result):
-        for kind, todo, keep in (("genuine", pairs, gt.KEEP), ("impostor", impostors, 0)):
+        for kind, todo, keep in (("genuine", pairs, alignment.KEEP), ("impostor", impostors, 0)):
             t0 = time.time()
             _JOB.clear()
-            _JOB.update(images=images, pairs=todo, tol=gt.tolerances(tol), keep=keep)
+            _JOB.update(images=images, pairs=todo, tol=transforms.tolerances(tol), keep=keep)
             tasks = [(k, e) for k in range(len(todo)) for e in templates.EXTRACTORS]
             differ = []
             try:
@@ -105,7 +119,7 @@ def run(repo_root, subset_id, derived_root, log=print):
                                                           len(differ)))
     code, provisional = extraction.provenance()
     code["modules"] = {m: corpus.sha256_of(os.path.join(repo_root, m))
-                       for m in gt.MODULES + (MODULE,)}
+                       for m in MODULES}
     code["kernels"] = kernels.info()
     record = {"record": {"kind": "E0 search, two implementations",
                          "provisional": provisional},

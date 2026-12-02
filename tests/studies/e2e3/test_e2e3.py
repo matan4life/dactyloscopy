@@ -7,7 +7,8 @@ import numpy as np
 import pytest
 
 from implementation.common import matching, rigid, stats
-from implementation.studies.e2e3 import e2e3_run, e4
+from implementation.descriptor import filters
+from implementation.studies.e2e3 import e2e3_run
 
 PUBLISHED = (160.0, 9.0, 48.0)
 VARIANTS = [("square", "from_x_axis"), ("square", "around_centre"),
@@ -172,4 +173,4 @@ def test_step_1_needs_the_committed_records_of_steps_0_and_0b(tmp_path):
         e2e3_run.committed(str(tmp_path), ref, "tuning", {"dirty": True}, True)
     with pytest.raises(ValueError, match="one record"):
         e2e3_run.committed(str(tmp_path), {"sha256": "other"}, "tuning", {"dirty": False}, True)
-    assert e4.FILTERS[0] == "published"
+    assert filters.FILTERS[0] == "published"

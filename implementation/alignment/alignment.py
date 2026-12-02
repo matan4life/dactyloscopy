@@ -38,6 +38,7 @@ from implementation.common import rigid
 BACKEND = os.environ.get("GT_BACKEND", "rust")
 CHUNK = 64
 EPS = 1e-6       # deg: the margin of the direction prefilter over rounding
+KEEP = 30        # hypotheses kept per genuine search for the distinct ones
 
 
 def _segments(keys):

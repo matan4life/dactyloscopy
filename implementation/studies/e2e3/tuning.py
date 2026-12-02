@@ -24,7 +24,7 @@ import time
 import numpy as np
 
 from implementation.common import corpus, declarations, pool, runfiles, stats
-from implementation.descriptor import descriptor, truth
+from implementation.descriptor import descriptor, filters, truth
 from implementation.extraction import extraction, templates
 from implementation.studies.e2e3 import e2e3
 
@@ -78,13 +78,13 @@ def _task(k):
         lst = _JOB["lists"][str(k)][e]["delta"]
         for side in _JOB["sides"]:
             s = e2e3.side_value(side)
-            da = descriptor.describe(A, *e2e3.MODEL, s)
-            db = descriptor.describe(B, *e2e3.MODEL, s)
+            da = descriptor.describe(A, *filters.MODEL, s)
+            db = descriptor.describe(B, *filters.MODEL, s)
             true = truth.true_in_regions(lst, da, db)
             for side_, f, s1, s2 in _JOB["settings"]:
                 if side_ != side:
                     continue
-                out = descriptor.compare(A, B, *e2e3.MODEL, s, s1, s2)
+                out = descriptor.compare(A, B, *filters.MODEL, s, s1, s2)
                 rows.append(dict(head, extractor=e, side_px=side, sigma1_factor=f,
                                  sigma1_px=s1, sigma2_deg=s2,
                                  n_a=len(da["region_minutiae"]), n_b=len(db["region_minutiae"]),

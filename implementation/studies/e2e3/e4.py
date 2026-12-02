@@ -4,7 +4,7 @@ the rigid alignment of E0, and step 0b, its gate on fvc2002/DB1_B.
 A filter ranks the anchor pairs of the regions of two impressions. Its
 first K anchor pairs are the candidates of `prefilter.search`, the E0
 search restricted to a list. The kept transform succeeds when
-`ground_truth.apart`, the E0 stability measure, puts it at most the E0
+`transforms.apart`, the E0 stability measure, puts it at most the E0
 position tolerance from the ground-truth transform.
 
 Indices: a filter gives indices into the full list of an impression (`all`);
@@ -23,11 +23,9 @@ import time
 import numpy as np
 
 from implementation.alignment import prefilter
-from implementation.common import corpus, declarations, pool, rigid, runfiles
-from implementation.descriptor import baseline, descriptor, truth
+from implementation.common import corpus, declarations, pool, runfiles
 from implementation.extraction import extraction, templates
 from implementation.studies.e2e3 import e2e3
-from implementation.studies.ground_truth import ground_truth as gt
 
 MODULE = "implementation/studies/e2e3/e4.py"
 MODULES = ("implementation/alignment/alignment.py", "implementation/alignment/prefilter.py",
@@ -35,104 +33,7 @@ MODULES = ("implementation/alignment/alignment.py", "implementation/alignment/pr
 GATE_SUBSET = "fvc2002/DB1_B"
 GATE_SERIAL_VAR = "E4_GATE_SERIAL"
 GATE_SOURCES = ("e0_record_DB1_B",)
-FILTERS = ("published", "tuned", "oracle", "baseline", "place", "random")
-THRESHOLD_FILTERS = ("published", "tuned", "oracle")
 _JOB = {}
-
-
-# ------------------------------------------------------------ indices
-def align_map(images, name, e):
-    """For each minutia of the full list, its index in the alignment set,
-    or -1."""
-    kinds = images[name][e]["kind"]
-    if e == "iso-extract":
-        keep = np.array([k in templates.TYPED for k in kinds], bool)
-    else:
-        keep = np.ones(len(kinds), bool)
-    out = np.full(len(kinds), -1, np.int64)
-    out[keep] = np.arange(int(keep.sum()))
-    if int(keep.sum()) != len(images[name][e]["align"].t):
-        raise ValueError("%s %s: the alignment set is not the typed minutiae" % (name, e))
-    return out
-
-
-def candidates(anchor_a, anchor_b, K, map_a, map_b):
-    """The first K anchor pairs as alignment indices: (ci, cj, skipped).
-    K None takes every anchor pair."""
-    aa = np.asarray(anchor_a, np.int64)
-    ab = np.asarray(anchor_b, np.int64)
-    if K is not None:
-        aa, ab = aa[:K], ab[:K]
-    ci, cj = map_a[aa], map_b[ab]
-    ok = (ci >= 0) & (cj >= 0)
-    return ci[ok], cj[ok], int((~ok).sum())
-
-
-def k_label(K):
-    return "all" if K is None else str(K)
-
-
-def k_values(e4):
-    return [None if k == "all" else int(k) for k in e4["K"]]
-
-
-# ------------------------------------------------------------ filters
-def ranked(name, A, B, ctx):
-    """The ranked anchor pairs of one filter, full-list indices:
-    {anchor_a, anchor_b, match_ratio (None if the filter has none)}."""
-    side, tol_d, tol_a = ctx["published"]
-    if name in ("published", "tuned", "oracle"):
-        if name == "tuned":
-            side, tol_d, tol_a = ctx["tuned"]
-        cb = None
-        if name == "oracle":
-            ca = descriptor.describe(A, *e2e3.MODEL, side)["centre"]
-            cb = rigid.apply(ctx["transform"], ca[None])[0]
-        out = descriptor.compare(A, B, *e2e3.MODEL, side, tol_d, tol_a, centre_b=cb)
-        return {"anchor_a": out["anchor_a"], "anchor_b": out["anchor_b"],
-                "match_ratio": out["match_ratio"]}
-    da = descriptor.describe(A, *e2e3.MODEL, side)
-    db = descriptor.describe(B, *e2e3.MODEL, side)
-    if name == "baseline":
-        o = baseline.order(da, db, ctx["baseline_k"])
-        return {"anchor_a": o["anchor_a"], "anchor_b": o["anchor_b"], "match_ratio": None}
-    ia = np.asarray(da["region_minutiae"], np.int64)
-    ib = np.asarray(db["region_minutiae"], np.int64)
-    if len(ia) < 2 or len(ib) < 2:
-        none = np.zeros(0, np.int64)
-        return {"anchor_a": none, "anchor_b": none.copy(), "match_ratio": None}
-    aa, ab = np.repeat(ia, len(ib)), np.tile(ib, len(ia))
-    if name == "place":
-        e = truth.place_error(A, B, aa, ab, da["centre"], db["centre"])
-        q = truth.place_order(aa, ab, e)
-    elif name == "random":
-        q = np.random.default_rng(ctx["random_key"]).permutation(len(aa))
-    else:
-        raise ValueError("unknown filter %r" % name)
-    return {"anchor_a": aa[q], "anchor_b": ab[q], "match_ratio": None}
-
-
-def lists_of(rk, K_list, thr, map_a, map_b):
-    """The candidate lists of one ranking: one for each K and, when the
-    filter has match_ratio, the threshold mode. [(label, ci, cj, skipped)]."""
-    out = []
-    for K in K_list:
-        ci, cj, skipped = candidates(rk["anchor_a"], rk["anchor_b"], K, map_a, map_b)
-        out.append((k_label(K), ci, cj, skipped))
-    if rk["match_ratio"] is not None:
-        keep = np.asarray(rk["match_ratio"]) >= thr
-        ci, cj, skipped = candidates(np.asarray(rk["anchor_a"])[keep],
-                                     np.asarray(rk["anchor_b"])[keep], None, map_a, map_b)
-        out.append(("threshold", ci, cj, skipped))
-    return out
-
-
-def success(images, a, b, T, T_gt, limit):
-    """(succeeded, apart in px); no transform fails."""
-    if T is None:
-        return False, None
-    d = gt.apart(images, a, b, tuple(T), tuple(T_gt))
-    return bool(d <= limit), float(d)
 
 
 # ------------------------------------------------------------ step 0b
@@ -154,20 +55,6 @@ def _gate_task(k):
     return out
 
 
-def gate_tolerances(decl, e0_record, key):
-    """The E0 tolerances of the record, checked against the declaration."""
-    want = decl["e4"][key]
-    got = e0_record["result"]["tolerance"]
-    out = {}
-    for e in templates.EXTRACTORS:
-        t = (float(got[e]["position_px"]), float(got[e]["direction_deg"]))
-        if list(t) != [float(v) for v in want[e]]:
-            raise ValueError("%s: the E0 tolerances %s are not those of [e4] %s"
-                             % (e, t, want[e]))
-        out[e] = t
-    return out
-
-
 def run_gate(repo_root, derived_root, log=print):
     started = time.time()
     decl, decl_ref = declarations.read(repo_root, e2e3.DECLARATION)
@@ -176,7 +63,7 @@ def run_gate(repo_root, derived_root, log=print):
     sources = declarations.check_sources(decl, repo_root, derived_root, GATE_SOURCES)
     data = e2e3.load_subset(repo_root, derived_root, GATE_SUBSET, decl, log)
     e0 = data["e0"]
-    tol = gate_tolerances(decl, e0["record"], "tolerance_DB1_B")
+    tol = prefilter.gate_tolerances(decl, e0["record"], "tolerance_DB1_B")
     main = data["main"]
     _JOB.clear()
     _JOB.update(records=e0["pairs"], images=data["images"], tol=tol)

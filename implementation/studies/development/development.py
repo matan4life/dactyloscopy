@@ -33,7 +33,7 @@ import time
 import numpy as np
 
 from implementation.common import corpus, declarations, matching, pool, rigid, runfiles, stats
-from implementation.descriptor import baseline, descriptor, truth
+from implementation.descriptor import baseline, descriptor, filters, truth
 from implementation.extraction import extraction, templates
 from implementation.studies.development import diagnosis
 from implementation.studies.e1 import e1, e1_copies, e1_real
@@ -54,7 +54,6 @@ E0_SUBSETS = ("fvc2002/DB1_B", "fvc2002/DB1_A")
 E0_FILES = ("true_pairs.json", "pairs.json", "grid_pairs.json")
 SERIAL_VAR = "DEVELOPMENT_SERIAL"
 BRIEF = "RECS-4, 2026-12-01, Part A"
-MODEL = ("square", "from_x_axis")
 TOP = 20                                         # A5: the top 20
 KS = (1, 20, 100)                                # A1: hit@1, hit@20, hit@100
 GRID_SIDES_PX = (100.0, 130.0, 160.0, 190.0, 220.0)   # A4: convention
@@ -163,7 +162,7 @@ def _genuine_task(k):
                                  G=len(true), rank=truth.rank(aa, ab, true),
                                  max_R=float(R.max()) if len(R) else None,
                                  n_R_threshold=int((R >= thr).sum())))
-                if (region, angle) == MODEL:
+                if (region, angle) == filters.MODEL:
                     t = set(true)
                     wrong = np.array([(int(i), int(j)) not in t for i, j in zip(aa, ab)], bool)
                     ev = truth.place_error(A, B, aa[wrong], ab[wrong], out["centre_a"],
@@ -177,8 +176,8 @@ def _genuine_task(k):
                 if not oracle and (region, angle) == tuple(_JOB["variants"][0]):
                     drift[e] = float(np.hypot(*(oc - db["centre"])))
         # A2: the baseline, region and centre of the model
-        da = descriptor.describe(A, *MODEL, side)
-        db = descriptor.describe(B, *MODEL, side)
+        da = descriptor.describe(A, *filters.MODEL, side)
+        db = descriptor.describe(B, *filters.MODEL, side)
         true = truth.true_in_regions(lst, da, db)
         for kk in baseline.K_VALUES:
             o = baseline.order(da, db, kk)
@@ -188,12 +187,12 @@ def _genuine_task(k):
                                   min_score=float(o["score"][0]) if len(o["score"]) else None))
         # A4: the grid of the model
         for s in _JOB["grid"]["sides"]:
-            dga = descriptor.describe(A, *MODEL, s)
-            dgb = descriptor.describe(B, *MODEL, s)
+            dga = descriptor.describe(A, *filters.MODEL, s)
+            dgb = descriptor.describe(B, *filters.MODEL, s)
             true = truth.true_in_regions(lst, dga, dgb)
             for s1 in _JOB["grid"]["sigma1"]:
                 for s2 in _JOB["grid"]["sigma2"]:
-                    out = descriptor.compare(A, B, *MODEL, s, s1, s2)
+                    out = descriptor.compare(A, B, *filters.MODEL, s, s1, s2)
                     grid_rows.append(dict(head, extractor=e, side_px=s, sigma1_px=s1,
                                           sigma2_deg=s2, n_a=len(dga["region_minutiae"]),
                                           n_b=len(dgb["region_minutiae"]), G=len(true),
@@ -216,8 +215,8 @@ def _impostor_task(q):
                          "k": None, "anchor_pairs_defined": out["anchor_pairs_defined"],
                          "max_R": float(R.max()) if len(R) else None,
                          "n_R_threshold": int((R >= thr).sum()), "min_score": None})
-        da = descriptor.describe(A, *MODEL, side)
-        db = descriptor.describe(B, *MODEL, side)
+        da = descriptor.describe(A, *filters.MODEL, side)
+        db = descriptor.describe(B, *filters.MODEL, side)
         for kk in baseline.K_VALUES:
             o = baseline.order(da, db, kk)
             rows.append({"a": a, "b": b, "extractor": e, "method": "baseline", "k": kk,
@@ -254,7 +253,7 @@ def rotation_copies(images, names, decl, side):
     for ni, name in enumerate(names):
         for ei, e in enumerate(templates.EXTRACTORS):
             a = images[name][e]["all"]
-            centre = descriptor.describe(a, *MODEL, side)["centre"]
+            centre = descriptor.describe(a, *filters.MODEL, side)["centre"]
             perm = e1_copies.generator(seed, stream, ni, ei, "identity", 0, 0).permutation(len(a.t))
             got = []
             for cond, level, value in conds:
@@ -534,7 +533,7 @@ def check_rotations(rows, trials):
 
 def check_grid(grid_rows, rows, published):
     want = {(r["pair"], r["extractor"]): (r["n_a"], r["n_b"], r["G"], r["rank"])
-            for r in rows if not r["oracle"] and (r["region"], r["angle"]) == MODEL}
+            for r in rows if not r["oracle"] and (r["region"], r["angle"]) == filters.MODEL}
     got = {(r["pair"], r["extractor"]): (r["n_a"], r["n_b"], r["G"], r["rank"])
            for r in grid_rows if (r["side_px"], r["sigma1_px"], r["sigma2_deg"]) == published}
     return sum(1 for k in want if got.get(k) != want[k])
@@ -649,7 +648,8 @@ def run(repo_root, subset_id, derived_root, log=print):
             stops.append("%s: %d" % (name, n))
 
     log("statistics")
-    model_rows = [r for r in rows if not r["oracle"] and (r["region"], r["angle"]) == MODEL]
+    model_rows = [r for r in rows if not r["oracle"] and (r["region"],
+                                                          r["angle"]) == filters.MODEL]
     a2 = a2_tables(base_rows, model_rows, fingers, idx)
     result = {
         "A0": answers,

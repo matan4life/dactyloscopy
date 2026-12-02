@@ -8,6 +8,9 @@ smaller RMS, then the lower i, then the lower j) is refined until its match
 set is stable, at most 3 passes. With every pair of the two sets as the list,
 the result is that of `alignment.search`.
 
+`align_map`, `candidates` and `lists_of` make the lists from a ranking of
+anchor pairs, one list for each K.
+
 Two backends: "rust" runs `implementation/alignment/kernel_prefilter/src/lib.rs`, built by
 `make rust-prefilter` into `build/libprefilter.so`; "numpy" runs the numpy
 code of `alignment.py` on the list and is the reference. Tests check that
@@ -22,6 +25,7 @@ import numpy as np
 
 from implementation.alignment import alignment
 from implementation.common import rigid
+from implementation.extraction import templates
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 LIBRARY = os.path.join("build", "libprefilter.so")
@@ -147,3 +151,68 @@ def info():
     return {"library": LIBRARY, "library_sha256": _sha(os.path.join(REPO, LIBRARY)),
             "toolchain": toolchain,
             "sources": {s: _sha(os.path.join(REPO, s)) for s in SOURCES}}
+
+
+# ------------------------------------------------------------ the candidate lists
+def align_map(images, name, e):
+    """For each minutia of the full list, its index in the alignment set,
+    or -1."""
+    kinds = images[name][e]["kind"]
+    if e == "iso-extract":
+        keep = np.array([k in templates.TYPED for k in kinds], bool)
+    else:
+        keep = np.ones(len(kinds), bool)
+    out = np.full(len(kinds), -1, np.int64)
+    out[keep] = np.arange(int(keep.sum()))
+    if int(keep.sum()) != len(images[name][e]["align"].t):
+        raise ValueError("%s %s: the alignment set is not the typed minutiae" % (name, e))
+    return out
+
+
+def candidates(anchor_a, anchor_b, K, map_a, map_b):
+    """The first K anchor pairs as alignment indices: (ci, cj, skipped).
+    K None takes every anchor pair."""
+    aa = np.asarray(anchor_a, np.int64)
+    ab = np.asarray(anchor_b, np.int64)
+    if K is not None:
+        aa, ab = aa[:K], ab[:K]
+    ci, cj = map_a[aa], map_b[ab]
+    ok = (ci >= 0) & (cj >= 0)
+    return ci[ok], cj[ok], int((~ok).sum())
+
+
+def k_label(K):
+    return "all" if K is None else str(K)
+
+
+def k_values(e4):
+    return [None if k == "all" else int(k) for k in e4["K"]]
+
+
+def lists_of(rk, K_list, thr, map_a, map_b):
+    """The candidate lists of one ranking: one for each K and, when the
+    filter has match_ratio, the threshold mode. [(label, ci, cj, skipped)]."""
+    out = []
+    for K in K_list:
+        ci, cj, skipped = candidates(rk["anchor_a"], rk["anchor_b"], K, map_a, map_b)
+        out.append((k_label(K), ci, cj, skipped))
+    if rk["match_ratio"] is not None:
+        keep = np.asarray(rk["match_ratio"]) >= thr
+        ci, cj, skipped = candidates(np.asarray(rk["anchor_a"])[keep],
+                                     np.asarray(rk["anchor_b"])[keep], None, map_a, map_b)
+        out.append(("threshold", ci, cj, skipped))
+    return out
+
+
+def gate_tolerances(decl, e0_record, key):
+    """The E0 tolerances of the record, checked against the declaration."""
+    want = decl["e4"][key]
+    got = e0_record["result"]["tolerance"]
+    out = {}
+    for e in templates.EXTRACTORS:
+        t = (float(got[e]["position_px"]), float(got[e]["direction_deg"]))
+        if list(t) != [float(v) for v in want[e]]:
+            raise ValueError("%s: the E0 tolerances %s are not those of [e4] %s"
+                             % (e, t, want[e]))
+        out[e] = t
+    return out
