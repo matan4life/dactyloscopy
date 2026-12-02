@@ -425,3 +425,14 @@ run experiments. The rules of an experiment are in its declaration under
   carries them under `conventions`.
 - The separation is `auc@1` of `MAN-metrics.v1`, used as a statistic, not as
   a registered result.
+
+## `make rerun-all`, `make snapshot` and `make snapshot-compare` (refactoring)
+
+- `make rerun-all SESSION=...` runs `scripts/rerun_all.sh`: every target that
+  writes a record, one after the other. It moves the new run directories out
+  of `runs/` into `derived/snapshots/<session>/`, with the logs and a status
+  table, so that the tree stays clean.
+- `make snapshot NAME=...` hashes `derived/`: the `result` block of each
+  `record.json` and the bytes of every other file.
+- `make snapshot-compare A=... B=...` lists what differs; it exits 1 when
+  anything does. A refactor must change none of them.

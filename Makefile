@@ -23,7 +23,7 @@ DATA_MOUNTS := -v "$(LABDATA_HOST)/raw:/data/raw:ro" -v "$(LABDATA_HOST)/derived
 REPO_MOUNT := -v "$(REPO):/work"
 
 .DEFAULT_GOAL := help
-.PHONY: help image shell test check-tools verify extract compare-extractors ground-truth gt-audit gt-backends gt-diagnose gt-pilot rust rust-descriptor rust-prefilter rust-references descriptor-backends descriptor-pilot e1-levels e1 e1-real development tuning e4-gate e2e3 e2e3-check tuned-step0 tuned-step1 tolerance-area cascade cascade-check reference-backends references-step0 references-check references-step1 drift-terms drift-controlled drift-extracts drift-collapse drift-decompose drift-controlled-ext drift-step1 drift-checks drift-part2 drift-verdicts
+.PHONY: help image shell test check-tools verify extract compare-extractors ground-truth gt-audit gt-backends gt-diagnose gt-pilot rust rust-descriptor rust-prefilter rust-references descriptor-backends descriptor-pilot e1-levels e1 e1-real development tuning e4-gate e2e3 e2e3-check tuned-step0 tuned-step1 tolerance-area cascade cascade-check reference-backends references-step0 references-check references-step1 drift-terms drift-controlled drift-extracts drift-collapse drift-decompose drift-controlled-ext drift-step1 drift-checks drift-part2 drift-verdicts rerun-all snapshot snapshot-compare
 
 help: ## List the targets
 	@echo "Targets:"
@@ -587,3 +587,35 @@ gt-pilot: ## Run the E0 image pilot of SUBSET under LABDATA/derived/recs/pilot
 	fi
 	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
 	  $(PROVENANCE) "$(IMAGE)" python3 scripts/gt_pilot.py "$(SUBSET)"
+
+rerun-all: ## Run every target that writes a record, for the snapshot SESSION before or after a refactor
+	@if [ -z "$(LABDATA)" ] || [ -z "$(SESSION)" ]; then \
+	  echo "LABDATA and SESSION are both required, for example:"; \
+	  echo ""; \
+	  echo "  make rerun-all LABDATA=/path/to/labdata SESSION=before-layout"; \
+	  echo ""; \
+	  echo "Then make snapshot NAME=before-layout. Logs go to LABDATA/derived/snapshots."; \
+	  exit 1; \
+	fi
+	LABDATA="$(LABDATA)" bash scripts/rerun_all.sh "$(SESSION)"
+
+snapshot: ## Take the snapshot NAME of LABDATA/derived: result blocks and file contents
+	@if [ -z "$(LABDATA)" ] || [ -z "$(NAME)" ]; then \
+	  echo "LABDATA and NAME are both required, for example:"; \
+	  echo ""; \
+	  echo "  make snapshot LABDATA=/path/to/labdata NAME=before-layout"; \
+	  exit 1; \
+	fi
+	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
+	  "$(IMAGE)" python3 scripts/snapshot.py take "$(NAME)"
+
+snapshot-compare: ## Compare the snapshots A and B; exit 1 when they differ
+	@if [ -z "$(LABDATA)" ] || [ -z "$(A)" ] || [ -z "$(B)" ]; then \
+	  echo "LABDATA, A and B are required, for example:"; \
+	  echo ""; \
+	  echo "  make snapshot-compare LABDATA=/path/to/labdata A=before-layout B=after-layout"; \
+	  exit 1; \
+	fi
+	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
+	  "$(IMAGE)" python3 scripts/snapshot.py compare "$(A)" "$(B)"
+
