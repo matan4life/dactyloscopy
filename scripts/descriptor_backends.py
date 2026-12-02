@@ -6,14 +6,14 @@ Usage: python3 scripts/descriptor_backends.py <subset>
 Run it through `make descriptor-backends`, after `make extract` with both
 extractors. The record goes to
 `$LABDATA/derived/recs/descriptor-backends/<subset>/record.json`; see
-`implementation/library/descriptor_backends.py`. Exit 0 when no comparison
+`implementation/descriptor/descriptor_backends.py`. Exit 0 when no comparison
 differs, 1 when one does, 2 on usage.
 """
 import os
 import sys
 import time
 
-from implementation.library import descriptor_backends
+from implementation.descriptor import descriptor_backends
 
 
 def main(argv):

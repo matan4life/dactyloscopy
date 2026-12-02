@@ -4,13 +4,13 @@ Usage: python3 scripts/compare_extractors.py <subset>
 
 Run it through `make compare-extractors`, after `make extract` for both
 extractors. The record goes to `$LABDATA/derived/checks/`; see
-`implementation/library/cross_extractor.py`. Exit 0 when the gate passes and
+`implementation/extraction/cross_extractor.py`. Exit 0 when the gate passes and
 the record is published or reproduced, 1 otherwise, 2 on usage.
 """
 import os
 import sys
 
-from implementation.library import cross_extractor as cx
+from implementation.extraction import cross_extractor as cx
 
 
 def main(argv):

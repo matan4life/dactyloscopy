@@ -3,14 +3,14 @@
 Usage: python3 scripts/tuning.py
 
 Run it through `make tuning`, after the owner approves the declaration. See
-`implementation/library/tuning.py`. Exit 0; 1 on a stop condition or when
+`implementation/studies/e2e3/tuning.py`. Exit 0; 1 on a stop condition or when
 the result differs from the kept one; 2 on usage.
 """
 import os
 import sys
 import time
 
-from implementation.library import tuning
+from implementation.studies.e2e3 import tuning
 
 
 def main(argv):

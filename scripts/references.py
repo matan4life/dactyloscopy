@@ -6,14 +6,14 @@ Usage: python3 scripts/references.py step0
 
 Run it through `make references-step0`, `make references-check`
 (fvc2002/DB1_B) or `make references-step1` (fvc2002/DB1_A). See
-`implementation/library/references_run.py` and `references_step1.py`.
+`implementation/studies/references/references_run.py` and `references_step1.py`.
 Exit 0; 1 when the result differs from the kept one; 2 on usage.
 """
 import os
 import sys
 import time
 
-from implementation.library import references_run, references_step1
+from implementation.studies.references import references_run, references_step1
 
 
 def main(argv):

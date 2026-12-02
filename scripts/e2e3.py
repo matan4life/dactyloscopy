@@ -4,14 +4,14 @@ Usage: python3 scripts/e2e3.py <subset>
 
 <subset> is fvc2002/DB1_A for the run, or fvc2002/DB1_B for the check of
 the code. Run it through `make e2e3` or `make e2e3-check`, after step 0 and
-step 0b are committed. See `implementation/library/e2e3_run.py`. Exit 0; 1
+step 0b are committed. See `implementation/studies/e2e3/e2e3_run.py`. Exit 0; 1
 on a stop condition or when the result differs from the kept one; 2 on usage.
 """
 import os
 import sys
 import time
 
-from implementation.library import e2e3_run
+from implementation.studies.e2e3 import e2e3_run
 
 
 def main(argv):

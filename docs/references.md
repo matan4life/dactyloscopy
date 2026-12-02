@@ -63,6 +63,6 @@ translation, as in E0.
 
 ## Implementation
 
-The Rust kernels are in `rust/references/`. The numpy references are in
-`implementation/library/references.py`. `make reference-backends` compares them on
+The Rust kernels are in `implementation/references/kernel/`. The numpy references are in
+`implementation/references/references.py`. `make reference-backends` compares them on
 fvc2002/DB1_B. See `docs/experiments.md`.

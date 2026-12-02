@@ -4,14 +4,14 @@ references on fvc2002/DB1_B.
 Usage: python3 scripts/reference_backends.py fvc2002/DB1_B
 
 Run it through `make reference-backends`. See
-`implementation/library/references_backends.py`. Exit 0 when every output
+`implementation/references/references_backends.py`. Exit 0 when every output
 agrees; 1 when one differs; 2 on usage.
 """
 import os
 import sys
 import time
 
-from implementation.library import references_backends
+from implementation.references import references_backends
 
 
 def main(argv):

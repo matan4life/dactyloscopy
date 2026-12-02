@@ -5,13 +5,13 @@ Usage: python3 scripts/gt_diagnose.py <subset>
 
 Run it through `make gt-diagnose`, after `make ground-truth`. The outputs go
 to `$LABDATA/derived/recs/diagnose/<subset>/`; see
-`implementation/library/gt_diagnose.py`. It decides nothing.
+`implementation/studies/ground_truth/gt_diagnose.py`. It decides nothing.
 """
 import json
 import os
 import sys
 
-from implementation.library import gt_diagnose
+from implementation.studies.ground_truth import gt_diagnose
 
 
 def _round(x):

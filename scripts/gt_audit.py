@@ -4,12 +4,12 @@ Usage: python3 scripts/gt_audit.py <subset>
 
 Run it through `make gt-audit`, after `make ground-truth`. The overlays go
 to `$LABDATA/derived/recs/audit/<subset>/`; see
-`implementation/library/gt_audit.py`.
+`implementation/studies/ground_truth/gt_audit.py`.
 """
 import os
 import sys
 
-from implementation.library import gt_audit
+from implementation.studies.ground_truth import gt_audit
 
 
 def main(argv):

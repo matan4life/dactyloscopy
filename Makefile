@@ -122,35 +122,35 @@ GT_BACKEND ?= rust
 RUST_IMAGE := rust:slim-bookworm@sha256:bb875b0f8ce726053e259034848c471840e96bfe591fd52556178ae9a05e6126
 
 rust: ## Build the Rust kernels into build/
-	$(DOCKER) run --rm $(REPO_MOUNT) -w /work/rust -e CARGO_TARGET_DIR=/work/rust/target \
+	$(DOCKER) run --rm $(REPO_MOUNT) -w /work/implementation/alignment/kernel -e CARGO_TARGET_DIR=/work/build/target \
 	  "$(RUST_IMAGE)" sh -c 'cargo build --release --locked --offline \
 	  && mkdir -p /work/build \
-	  && cp target/release/libgt_kernels.so /work/build/libgt_kernels.so \
+	  && cp /work/build/target/release/libgt_kernels.so /work/build/libgt_kernels.so \
 	  && { echo "image $(RUST_IMAGE)"; rustc -V; cargo -V; } > /work/build/TOOLCHAIN'
 
 # The descriptor kernel is a crate of its own, so that its changes leave the
 # E0 kernel and the hashes in the E0 records as they are.
 rust-descriptor: ## Build the descriptor kernel into build/
-	$(DOCKER) run --rm $(REPO_MOUNT) -w /work/rust/descriptor -e CARGO_TARGET_DIR=/work/rust/target \
+	$(DOCKER) run --rm $(REPO_MOUNT) -w /work/implementation/descriptor/kernel -e CARGO_TARGET_DIR=/work/build/target \
 	  "$(RUST_IMAGE)" sh -c 'cargo build --release --locked --offline \
 	  && mkdir -p /work/build \
-	  && cp /work/rust/target/release/libdescriptor.so /work/build/libdescriptor.so \
+	  && cp /work/build/target/release/libdescriptor.so /work/build/libdescriptor.so \
 	  && { echo "image $(RUST_IMAGE)"; rustc -V; cargo -V; } > /work/build/descriptor-TOOLCHAIN'
 
 # The E4 search kernel is a crate of its own, for the same reason.
 rust-prefilter: ## Build the E4 search kernel into build/
-	$(DOCKER) run --rm $(REPO_MOUNT) -w /work/rust/prefilter -e CARGO_TARGET_DIR=/work/rust/target \
+	$(DOCKER) run --rm $(REPO_MOUNT) -w /work/implementation/alignment/kernel_prefilter -e CARGO_TARGET_DIR=/work/build/target \
 	  "$(RUST_IMAGE)" sh -c 'cargo build --release --locked --offline \
 	  && mkdir -p /work/build \
-	  && cp /work/rust/target/release/libprefilter.so /work/build/libprefilter.so \
+	  && cp /work/build/target/release/libprefilter.so /work/build/libprefilter.so \
 	  && { echo "image $(RUST_IMAGE)"; rustc -V; cargo -V; } > /work/build/prefilter-TOOLCHAIN'
 
 # The kernels of the two reference methods are a crate of their own, too.
 rust-references: ## Build the Jiang-Yau and Hough kernels into build/
-	$(DOCKER) run --rm $(REPO_MOUNT) -w /work/rust/references -e CARGO_TARGET_DIR=/work/rust/target \
+	$(DOCKER) run --rm $(REPO_MOUNT) -w /work/implementation/references/kernel -e CARGO_TARGET_DIR=/work/build/target \
 	  "$(RUST_IMAGE)" sh -c 'cargo build --release --locked --offline \
 	  && mkdir -p /work/build \
-	  && cp /work/rust/target/release/libreferences.so /work/build/libreferences.so \
+	  && cp /work/build/target/release/libreferences.so /work/build/libreferences.so \
 	  && { echo "image $(RUST_IMAGE)"; rustc -V; cargo -V; } > /work/build/references-TOOLCHAIN'
 
 extract: ## Extract SUBSET with EXTRACTOR and keep the templates under LABDATA/derived/minutiae

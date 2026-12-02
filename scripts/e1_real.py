@@ -3,14 +3,14 @@
 Usage: python3 scripts/e1_real.py <subset>
 
 Run it through `make e1-real`, after `make e1`. See
-`implementation/library/e1_real.py`. Exit 0; 1 on a stop condition or when
+`implementation/studies/e1/e1_real.py`. Exit 0; 1 on a stop condition or when
 the result differs from the kept one; 2 on usage.
 """
 import os
 import sys
 import time
 
-from implementation.library import e1_real
+from implementation.studies.e1 import e1_real
 
 
 def main(argv):

@@ -3,14 +3,14 @@
 Usage: python3 scripts/tolerance_area.py
 
 Run it through `make tolerance-area`. See
-`implementation/library/tolerance_area.py`. Exit 0; 1 when the result
+`implementation/studies/e2e3/tolerance_area.py`. Exit 0; 1 when the result
 differs from the kept one; 2 on usage.
 """
 import os
 import sys
 import time
 
-from implementation.library import tolerance_area
+from implementation.studies.e2e3 import tolerance_area
 
 
 def main(argv):

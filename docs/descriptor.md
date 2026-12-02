@@ -45,7 +45,7 @@ manuscript appears only as a reference to its formula.
 The minutiae of one impression: position (x_k, y_k) in pixels and direction
 θ_k in degrees, k = 0 … n − 1. They are the full list (`all`) that
 `ground_truth.load_images` reads, in the frame of
-`implementation/library/rigid.py`. Their indices are the indices of the E0
+`implementation/common/rigid.py`. Their indices are the indices of the E0
 true pairs. The descriptor converts θ_k to radians as θ_k · (π / 180).
 
 ## Definition
@@ -110,7 +110,7 @@ the distances and the comparison.
 
 The baseline uses the information of the descriptor without angles. Nothing
 in it is learned. Source: Brief RECS-4, step A2. Code:
-`implementation/library/baseline.py`, numpy only.
+`implementation/descriptor/baseline.py`, numpy only.
 
 | step | definition |
 |---|---|

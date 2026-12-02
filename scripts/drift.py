@@ -17,15 +17,15 @@ SUBSET=...`, `make drift-controlled`, `make drift-extracts`, `make
 drift-collapse`, `make drift-decompose`, `make drift-controlled-ext`,
 `make drift-step1`, `make drift-checks`, `make drift-part2 SUBSET=...` or
 `make drift-verdicts SUBSET=...`.
-See `implementation/library/drift.py` and the drift_* modules beside it.
+See `implementation/studies/drift/drift.py` and the drift_* modules beside it.
 Exit 0; 1 when the result differs from the kept one; 2 on usage.
 """
 import os
 import sys
 import time
 
-from implementation.library import (drift, drift_checks, drift_collapse, drift_decompose,
-                                    drift_extracts, drift_step1, drift_verdicts)
+from implementation.studies.drift import (drift, drift_checks, drift_collapse, drift_decompose,
+                                          drift_extracts, drift_step1, drift_verdicts)
 
 
 def main(argv):

@@ -5,14 +5,14 @@ Usage: python3 scripts/e1_levels.py <subset>
 
 Run it through `make e1-levels`, after `make ground-truth` on the subset.
 The record goes to `$LABDATA/derived/recs/e1-levels/<subset>/record.json`;
-see `implementation/library/e1_levels.py`. Exit 0, 1 when the result differs
+see `implementation/studies/e1/e1_levels.py`. Exit 0, 1 when the result differs
 from the kept one, or 2 on usage.
 """
 import os
 import sys
 import time
 
-from implementation.library import e1_levels
+from implementation.studies.e1 import e1_levels
 
 
 def main(argv):

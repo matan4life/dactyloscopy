@@ -3,7 +3,7 @@
 Usage: python3 scripts/e1.py <subset>
 
 Run it through `make e1`, after `make e1-levels` and the approval of
-`experiments/E1-known-transforms.toml`. See `implementation/library/e1.py`.
+`experiments/E1-known-transforms.toml`. See `implementation/studies/e1/e1.py`.
 Exit 0; 1 on a stop condition or when the result differs from the kept one;
 2 on usage.
 """
@@ -11,7 +11,7 @@ import os
 import sys
 import time
 
-from implementation.library import e1
+from implementation.studies.e1 import e1
 
 
 def main(argv):

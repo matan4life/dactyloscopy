@@ -5,14 +5,14 @@ Usage: python3 scripts/descriptor_pilot.py <subset>
 Run it through `make descriptor-pilot`, after `make extract` with both
 extractors, on a machine that runs nothing else. The record goes to
 `$LABDATA/derived/recs/descriptor-pilot/<subset>/record.json`; see
-`implementation/library/descriptor_pilot.py`. Exit 0, or 1 when the estimate
+`implementation/studies/development/descriptor_pilot.py`. Exit 0, or 1 when the estimate
 for fvc2002/DB1_A exceeds the limit of the brief, or 2 on usage.
 """
 import os
 import sys
 import time
 
-from implementation.library import descriptor_pilot
+from implementation.studies.development import descriptor_pilot
 
 
 def main(argv):

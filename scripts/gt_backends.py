@@ -5,14 +5,14 @@ Usage: python3 scripts/gt_backends.py <subset>
 
 Run it through `make gt-backends`, after `make ground-truth`. The record
 goes to `$LABDATA/derived/recs/backends/<subset>/record.json`; see
-`implementation/library/gt_backends.py`. Exit 0 when no search differs, 1
+`implementation/alignment/gt_backends.py`. Exit 0 when no search differs, 1
 when one does, 2 on usage.
 """
 import os
 import sys
 import time
 
-from implementation.library import gt_backends
+from implementation.alignment import gt_backends
 
 
 def main(argv):

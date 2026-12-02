@@ -4,13 +4,13 @@ Usage: python3 scripts/gt_pilot.py <subset>
 
 Run it through `make gt-pilot`, after `make ground-truth`. The record goes
 to `$LABDATA/derived/recs/pilot/<subset>/`; see
-`implementation/library/gt_pilot.py`. The pilot feeds nothing.
+`implementation/studies/ground_truth/gt_pilot.py`. The pilot feeds nothing.
 """
 import json
 import os
 import sys
 
-from implementation.library import gt_pilot
+from implementation.studies.ground_truth import gt_pilot
 
 
 def main(argv):

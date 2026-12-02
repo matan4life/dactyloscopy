@@ -2,7 +2,7 @@
 corpus."""
 import numpy as np
 
-from implementation.library import rigid
+from implementation.common import rigid
 
 
 def ridges(size=384):

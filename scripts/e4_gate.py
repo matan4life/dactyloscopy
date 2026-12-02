@@ -4,14 +4,14 @@ on fvc2002/DB1_B.
 Usage: python3 scripts/e4_gate.py
 
 Run it through `make e4-gate`, after the owner approves the declaration. See
-`implementation/library/e4.py`. Exit 0; 1 on a stop condition or when the
+`implementation/studies/e2e3/e4.py`. Exit 0; 1 on a stop condition or when the
 result differs from the kept one; 2 on usage.
 """
 import os
 import sys
 import time
 
-from implementation.library import e4
+from implementation.studies.e2e3 import e4
 
 
 def main(argv):

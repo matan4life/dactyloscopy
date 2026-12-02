@@ -3,14 +3,14 @@
 Usage: python3 scripts/cascade.py <subset>
 
 Run it through `make cascade` (fvc2002/DB1_A) or `make cascade-check`
-(fvc2002/DB1_B). See `implementation/library/cascade.py`. Exit 0; 1 when
+(fvc2002/DB1_B). See `implementation/studies/cascade/cascade.py`. Exit 0; 1 when
 the result differs from the kept one; 2 on usage.
 """
 import os
 import sys
 import time
 
-from implementation.library import cascade
+from implementation.studies.cascade import cascade
 
 
 def main(argv):

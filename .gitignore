@@ -58,4 +58,3 @@ desktop.ini
 
 # === Build output of the Rust kernels (make rust) ===
 /build/
-/rust/target/

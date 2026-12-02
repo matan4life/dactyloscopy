@@ -4,7 +4,7 @@ Usage: python3 scripts/ground_truth.py <subset>
 
 Run it through `make ground-truth`, after `make extract` for both
 extractors. The rules are in `experiments/E0-ground-truth.toml`; the code is
-`implementation/library/ground_truth.py`. The outputs go to
+`implementation/studies/ground_truth/ground_truth.py`. The outputs go to
 `$LABDATA/derived/recs/gt/<subset>/`. Exit 0 when the result is published or
 reproduced and no stop condition holds, 3 when a stop condition holds, 1
 when the result differs from the kept one, 2 on usage.
@@ -12,7 +12,7 @@ when the result differs from the kept one, 2 on usage.
 import os
 import sys
 
-from implementation.library import ground_truth as gt
+from implementation.studies.ground_truth import ground_truth as gt
 
 
 def _line(label, value):

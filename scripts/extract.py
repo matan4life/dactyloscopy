@@ -4,13 +4,13 @@ Usage: python3 scripts/extract.py <subset> <extractor>
 
 Run it through `make extract`. The templates go to
 `$LABDATA/derived/minutiae/<subset>_<extractor>/`; see
-`implementation/library/extraction.py`. Exit 0 when the templates are
+`implementation/extraction/extraction.py`. Exit 0 when the templates are
 published or reproduced byte for byte, 1 when a gate fails, 2 on usage.
 """
 import os
 import sys
 
-from implementation.library import extraction
+from implementation.extraction import extraction
 
 
 def main(argv):

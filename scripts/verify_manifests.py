@@ -4,7 +4,7 @@ report what it did not verify. Run inside the container: `make verify`, or
 `make verify LABDATA=<root>` to include the corpus.
 
 This script produces no number that any result depends on. It is the command
-form of implementation/library/manifest_verify.py, which is where the
+form of implementation/common/manifest_verify.py, which is where the
 mechanism lives; a run imports that module rather than calling this, which is
 what quality/REF-013 decision 3 and quality/REF-014 decision 5 between them
 require.
@@ -31,7 +31,7 @@ import sys
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 
-from implementation.library.manifest_verify import summarise, verify
+from implementation.common.manifest_verify import summarise, verify
 
 
 def main(argv=None):

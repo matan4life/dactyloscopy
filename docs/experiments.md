@@ -25,7 +25,7 @@ run experiments. The rules of an experiment are in its declaration under
 
 ## `make extract`
 
-- Code: `implementation/library/extraction.py`.
+- Code: `implementation/extraction/extraction.py`.
 - Reads every image of a subset, checks it against the checksum list, and
   runs one extractor.
 - Keeps every `mindtct` output except `.brw`, or the `iso-extract` `.ist`
@@ -36,7 +36,7 @@ run experiments. The rules of an experiment are in its declaration under
 
 ## `make compare-extractors`
 
-- Code: `implementation/library/cross_extractor.py`.
+- Code: `implementation/extraction/cross_extractor.py`.
 - Compares the two extractors on each image, with no transform.
 - Checks the templates against their `SHA256SUMS` before it reads them.
 - Gate: the median nearest distance and the median angle difference.
@@ -103,8 +103,9 @@ run experiments. The rules of an experiment are in its declaration under
 
 ## `make rust`: the compiled kernels
 
-- Source: `rust/` (`Cargo.toml`, `Cargo.lock`, `src/lib.rs`). The crate has
-  no dependency. Loader: `implementation/library/kernels.py`, by ctypes.
+- Source: `implementation/alignment/kernel/` (`Cargo.toml`, `Cargo.lock`,
+  `src/lib.rs`). The crate has no dependency. Loader:
+  `implementation/alignment/kernels.py`, by ctypes.
 - The build runs in the official Rust image, pinned by digest in the
   Makefile, with `--locked --offline`. The output goes to `build/`, which git
   ignores. `build/TOOLCHAIN` names the image, `rustc` and `cargo`.
@@ -126,9 +127,9 @@ run experiments. The rules of an experiment are in its declaration under
 
 ## `make rust-descriptor`: the descriptor kernel
 
-- Source: `rust/descriptor/`, a crate of its own. A change to it leaves the
+- Source: `implementation/descriptor/kernel/`, a crate of its own. A change to it leaves the
   E0 kernel and the hashes in the E0 records as they are. Loader:
-  `implementation/library/descriptor.py`, by ctypes.
+  `implementation/descriptor/descriptor.py`, by ctypes.
 - The definition is `docs/descriptor.md`. The kernel follows its steps and
   names; the module docstring of `lib.rs` gives the arithmetic.
 - The build is the build of `make rust`. The output is
@@ -145,9 +146,9 @@ run experiments. The rules of an experiment are in its declaration under
 
 ## `make descriptor-backends`
 
-- Code: `implementation/library/descriptor_numpy.py`, a check implementation
+- Code: `implementation/descriptor/descriptor_numpy.py`, a check implementation
   of `docs/descriptor.md` in numpy, and
-  `implementation/library/descriptor_backends.py`. No experiment reads the
+  `implementation/descriptor/descriptor_backends.py`. No experiment reads the
   check implementation. The comparison feeds nothing.
 - It runs on fvc2002/DB1_B only, by decision of the owner on 2026-12-01. No
   other subset is computed with numpy.
@@ -164,7 +165,7 @@ run experiments. The rules of an experiment are in its declaration under
 
 ## `make descriptor-pilot`
 
-- Code: `implementation/library/descriptor_pilot.py`. It runs on
+- Code: `implementation/studies/development/descriptor_pilot.py`. It runs on
   fvc2002/DB1_B only and feeds nothing.
 - Comparisons: the pairs of `make descriptor-backends`, both extractors, two
   variants: (`square`, `from_x_axis`) and (`disk`, `from_minutia_direction`).
@@ -179,7 +180,7 @@ run experiments. The rules of an experiment are in its declaration under
 
 ## `make e1-levels` (E1, step 1)
 
-- Code: `implementation/library/e1_levels.py`. Its docstring defines each
+- Code: `implementation/studies/e1/e1_levels.py`. Its docstring defines each
   level, and the record carries the definitions under `rules`.
 - Reads the published E0 run of fvc2002/DB1_B, main set. It runs no search
   and draws nothing. DB1_A is not read.
@@ -194,8 +195,8 @@ run experiments. The rules of an experiment are in its declaration under
 
 - Declaration: `experiments/E1-known-transforms.toml`. The code refuses a
   declaration whose status is not `approved`.
-- Code: `implementation/library/e1_copies.py` makes the copies;
-  `implementation/library/e1.py` runs the trials and checks the
+- Code: `implementation/studies/e1/e1_copies.py` makes the copies;
+  `implementation/studies/e1/e1.py` runs the trials and checks the
   predictions.
 - The code stops when the levels or the E0 record differ from those that
   the declaration names, or when the templates differ from those of E0.
@@ -210,7 +211,7 @@ run experiments. The rules of an experiment are in its declaration under
 
 ## `make e1-real` (E1, step 6)
 
-- Code: `implementation/library/e1_real.py`. It runs after `make e1` and
+- Code: `implementation/studies/e1/e1_real.py`. It runs after `make e1` and
   reads its trials for P7.
 - The gate on `from_minutia_direction` comes first. Each pair with a ground
   truth runs as one task, both extractors.
@@ -219,7 +220,7 @@ run experiments. The rules of an experiment are in its declaration under
 
 ## `make development` (Brief RECS-4, Part A)
 
-- Code: `implementation/library/development.py` runs A0 to A6.
+- Code: `implementation/studies/development/development.py` runs A0 to A6.
   `baseline.py` holds the baseline. `diagnosis.py` holds A5 and A6.
 - It runs after `make e1-real` and reads E0, the E1 levels, the E1 trials
   and step 6. It reads no minutiae of fvc2002/DB1_A. A0 reads only the
@@ -235,7 +236,7 @@ run experiments. The rules of an experiment are in its declaration under
 
 ## `make tuning` (E2E3-DB1A, step 0)
 
-- Code: `implementation/library/tuning.py`. `e2e3.py` reads the declaration
+- Code: `implementation/studies/e2e3/tuning.py`. `e2e3.py` reads the declaration
   `experiments/E2E3-DB1A.toml` and checks the sha256 of each record that
   [sources] names.
 - It runs on fvc2002/DB1_B only, after the owner approves the declaration.
@@ -248,13 +249,13 @@ run experiments. The rules of an experiment are in its declaration under
 
 ## `make rust-prefilter` and `make e4-gate` (E2E3-DB1A, step 0b)
 
-- `rust/prefilter/src/lib.rs` is the E0 search restricted to a list of
-  candidate pairs. Its helpers are those of `rust/src/lib.rs`, copied
+- `implementation/alignment/kernel_prefilter/src/lib.rs` is the E0 search restricted to a list of
+  candidate pairs. Its helpers are those of `implementation/alignment/kernel/src/lib.rs`, copied
   without change. It is a crate of its own, so the E0 kernel hashes stay.
-- `implementation/library/prefilter.py` loads it. Its numpy reference runs
+- `implementation/alignment/prefilter.py` loads it. Its numpy reference runs
   the code of `alignment.py` on the list. Tests check both bit for bit, and
   check that the exhaustive list gives `alignment.search`.
-- `implementation/library/e4.py` holds the filters, the candidate lists and
+- `implementation/studies/e2e3/e4.py` holds the filters, the candidate lists and
   the success test of E4, and runs step 0b.
 - Step 0b: on the main-set pairs of fvc2002/DB1_B, the exhaustive list must
   give the E0 best transform bit for bit and its match count. A difference
@@ -264,7 +265,7 @@ run experiments. The rules of an experiment are in its declaration under
 
 ## `make e2e3` and `make e2e3-check` (E2E3-DB1A, step 1)
 
-- Code: `implementation/library/e2e3_run.py` runs the arms;
+- Code: `implementation/studies/e2e3/e2e3_run.py` runs the arms;
   `e2e3_stats.py` holds the bootstrap, the AUC by finger, Holm and McNemar.
 - `make e2e3` runs on fvc2002/DB1_A once. It refuses a dirty tree, and it
   needs the records of step 0 and step 0b under this declaration.
@@ -281,7 +282,7 @@ run experiments. The rules of an experiment are in its declaration under
 
 ## `make tuned-step0` and `make tuned-step1` (E2E3-DB1A-tuned)
 
-- Code: `implementation/library/tuned.py`. It reuses the arms and the tables
+- Code: `implementation/studies/e2e3/tuned.py`. It reuses the arms and the tables
   of `e2e3_run.py` and the E4 search of `prefilter.py`.
 - Step 0 on fvc2002/DB1_B: the grid of each variant and of the baseline,
   the setting of each method, the pre-filter (side, K), and the arms of step
@@ -296,7 +297,7 @@ run experiments. The rules of an experiment are in its declaration under
 
 ## `make tolerance-area` (after the result)
 
-- Code: `implementation/library/tolerance_area.py`. It runs on
+- Code: `implementation/studies/e2e3/tolerance_area.py`. It runs on
   fvc2002/DB1_B only and tunes nothing.
 - It reads the three grids of DB1_B: Part A A4, step 0 of the first run
   and step 0 of the tuned run. Each grid must digest to the sha256 in its
@@ -309,7 +310,7 @@ run experiments. The rules of an experiment are in its declaration under
 
 ## `make cascade` and `make cascade-check` (CASCADE-DB1A)
 
-- Code: `implementation/library/cascade.py`. It reads the E4 rows and times
+- Code: `implementation/studies/cascade/cascade.py`. It reads the E4 rows and times
   that the two runs recorded, and computes no E4 search again.
 - Each csv.gz must digest to the sha256 in its run record. Step 1 stops and
   lists each filter, K and extractor that lacks a row.
@@ -323,8 +324,8 @@ run experiments. The rules of an experiment are in its declaration under
 
 ## `make reference-backends` and `make references-step0` (Brief RECS-6)
 
-- Definitions: `docs/references.md`. Code: `implementation/library/references.py`
-  (the Rust kernels of `rust/references/` and their numpy references).
+- Definitions: `docs/references.md`. Code: `implementation/references/references.py`
+  (the Rust kernels of `implementation/references/kernel/` and their numpy references).
 - `make reference-backends` runs both backends on every genuine and impostor
   pair of fvc2002/DB1_B and compares each output by `repr`. It feeds nothing.
 - `make references-step0` chooses c and m on fvc2002/DB1_B by the rules of
@@ -336,7 +337,7 @@ run experiments. The rules of an experiment are in its declaration under
 
 ## `make references-check` and `make references-step1` (REFERENCES-DB1A)
 
-- Code: `implementation/library/references_step1.py`. It reads c and m from
+- Code: `implementation/studies/references/references_step1.py`. It reads c and m from
   the committed step 0 record, and the ranks of the descriptor variants from
   the recorded `genuine.csv.gz` of runs 1 and 2.
 - `make references-check` runs on fvc2002/DB1_B before approval. Its record
@@ -350,7 +351,7 @@ run experiments. The rules of an experiment are in its declaration under
 
 ## `make drift-terms` and `make drift-controlled` (Brief RECS-7)
 
-- Code: `implementation/library/drift.py`. It measures and fits nothing.
+- Code: `implementation/studies/drift/drift.py`. It measures and fits nothing.
 - `make drift-terms SUBSET=...` records the terms of the centroid drift of
   each main-set pair: the measured drift, the foreground term, the sampling
   term and the causes. On fvc2002/DB1_A it reads no descriptor output.
@@ -392,7 +393,7 @@ run experiments. The rules of an experiment are in its declaration under
 
 ## `make gt-backends`
 
-- Code: `implementation/library/gt_backends.py`. It feeds nothing.
+- Code: `implementation/alignment/gt_backends.py`. It feeds nothing.
 - Runs every search of the published run of a subset under both
   implementations, in one process, and compares the results whole. Every
   float is compared by `repr`.
@@ -403,14 +404,14 @@ run experiments. The rules of an experiment are in its declaration under
 
 ## `make gt-diagnose` (E0)
 
-- Code: `implementation/library/gt_diagnose.py`. It decides nothing.
+- Code: `implementation/studies/ground_truth/gt_diagnose.py`. It decides nothing.
 - Its points are listed in the module docstring. Point 6 reads the outputs
   of attempt 3. Point 9 draws its subsets with the seed of the declaration,
   stream 2.
 
 ## `make gt-audit` (E0, step 10)
 
-- Code: `implementation/library/gt_audit.py`.
+- Code: `implementation/studies/ground_truth/gt_audit.py`.
 - Draws the overlays of step 10 under `derived/recs/audit/<subset>/`, with
   the list in `audit.json`.
 - A pair without a ground truth is drawn under the best direct transform at
@@ -418,7 +419,7 @@ run experiments. The rules of an experiment are in its declaration under
 
 ## `make gt-pilot` (E0, step 11)
 
-- Code: `implementation/library/gt_pilot.py`. It feeds nothing.
+- Code: `implementation/studies/ground_truth/gt_pilot.py`. It feeds nothing.
 - Correlates band-passed images over the overlap zone, and patches around
   true pairs and second neighbours.
 - Its conventions are the constants at the top of the module. The record

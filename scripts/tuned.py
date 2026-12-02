@@ -4,14 +4,14 @@ fvc2002/DB1_A.
 Usage: python3 scripts/tuned.py step0|step1
 
 Run it through `make tuned-step0` or `make tuned-step1`, after the owner
-approves the declaration. See `implementation/library/tuned.py`. Exit 0; 1
+approves the declaration. See `implementation/studies/e2e3/tuned.py`. Exit 0; 1
 on a stop condition or when the result differs from the kept one; 2 on usage.
 """
 import os
 import sys
 import time
 
-from implementation.library import tuned
+from implementation.studies.e2e3 import tuned
 
 
 def main(argv):

@@ -3,14 +3,14 @@
 Usage: python3 scripts/development.py <subset>
 
 Run it through `make development`, after `make e1-real`. See
-`implementation/library/development.py`. Exit 0; 1 on a stop condition or
+`implementation/studies/development/development.py`. Exit 0; 1 on a stop condition or
 when the result differs from the kept one; 2 on usage.
 """
 import os
 import sys
 import time
 
-from implementation.library import development
+from implementation.studies.development import development
 
 
 def main(argv):
