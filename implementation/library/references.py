@@ -26,8 +26,10 @@ LIBRARY = os.path.join("build", "libreferences.so")
 TOOLCHAIN = os.path.join("build", "references-TOOLCHAIN")
 SOURCES = ("rust/references/Cargo.toml", "rust/references/Cargo.lock",
            "rust/references/src/lib.rs")
-C_GRID = (0.25, 0.5, 1.0, 2.0, 4.0)      # Brief RECS-6, Step 0
-M_GRID = (0.5, 1.0, 2.0)                 # Brief RECS-6, Step 0
+# Brief RECS-6, Step 0; the lowest value of each grid was added once by its
+# decisions after Step 0, because the first choice lay on the lower edge
+C_GRID = (0.125, 0.25, 0.5, 1.0, 2.0, 4.0)
+M_GRID = (0.25, 0.5, 1.0, 2.0)
 
 _lib = None
 _ptr = ctypes.c_void_p

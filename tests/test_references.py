@@ -109,7 +109,7 @@ def test_the_choice_rules_of_step_0():
     out = rr.choose_c(cells)
     assert out["c"] == 0.5 and out["tied"] == [0.5, 2.0] and out["edge"] is None
     cells = [{"m": m, "K": K, "success_mean": s} for m, K, s in (
-        (0.5, 1, 0.7), (1.0, 1, 0.6), (2.0, 1, 0.7), (1.0, 5, 0.99))]
-    assert rr.choose_m(cells)["m"] == 0.5 and rr.choose_m(cells)["edge"] == "lowest"
+        (0.25, 1, 0.7), (1.0, 1, 0.6), (2.0, 1, 0.7), (1.0, 5, 0.99))]
+    assert rr.choose_m(cells)["m"] == 0.25 and rr.choose_m(cells)["edge"] == "lowest"
     cells[1]["success_mean"] = 0.7
     assert rr.choose_m(cells)["m"] == 1.0

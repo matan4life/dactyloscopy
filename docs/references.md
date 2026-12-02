@@ -38,7 +38,7 @@ Inputs: the full minutia list of each impression, as for the descriptor. Angles 
 | angle difference | c(x, y) = abs(wrap(x - y)), circular | convention: [JY-P] writes an absolute difference |
 | dissimilarity | Delta(k, l) = w_d ((abs(d_k1 - d_l1)) + (abs(d_k2 - d_l2))) + w_a ((c(theta_k1, theta_l1) + c(phi_k1, phi_l1)) + (c(theta_k2, theta_l2) + c(phi_k2, phi_l2))), evaluated in this order | [JY] weighted difference; order: convention |
 | weights | w_d = 1 / s_d with s_d = sqrt(2) sigma_pos; w_a = c / (sqrt(2) sigma_dir) of the extractor; sigma_pos and sigma_dir from the E1 levels record of fvc2002/DB1_B | Brief RECS-6; [JY-P] leaves W free |
-| c | one of 0.25, 0.5, 1, 2, 4, chosen on fvc2002/DB1_B | Brief RECS-6 |
+| c | one of 0.125, 0.25, 0.5, 1, 2, 4, chosen on fvc2002/DB1_B | Brief RECS-6; 0.125 added after the first choice lay on the lower edge |
 | ranking | every pair (k, l) of the two full lists, by Delta ascending; a tie takes the lower k, then the lower l | Brief RECS-6 |
 | threshold | not used: [JY] sets the similarity to 0 above a threshold; the order by Delta is the same and has no ties at 0 | Brief RECS-6 |
 | few minutiae | an impression with fewer than three minutiae gives no ranking | convention |
@@ -54,7 +54,7 @@ translation, as in E0.
 | bins | (floor((phi + 180) / b_theta), floor(t_x / b_t), floor(t_y / b_t)) | Brief RECS-6; the offset 180: convention |
 | rotation axis | circular: ceil(360 / b_theta) bins; the last bin can be narrower | convention |
 | bin sizes | b_theta = m x the E0 direction tolerance of the extractor; b_t = m x the E0 position tolerance | Brief RECS-6 |
-| m | one of 0.5, 1, 2, chosen on fvc2002/DB1_B | Brief RECS-6 |
+| m | one of 0.25, 0.5, 1, 2, chosen on fvc2002/DB1_B | Brief RECS-6; 0.25 added after the first choice lay on the lower edge |
 | peaks | the bins with a vote, ranked by the votes of their 3 x 3 x 3 neighbourhood, descending; a tie takes the lower (rotation, x, y) bin | Brief RECS-6; bins with a vote and the tie: convention |
 | top K | the first K peaks | Brief RECS-6 |
 | hypothesis | over the votes of the neighbourhood of a peak, in the order h = i n_b + j: the circular mean of phi, atan2(sum sin, sum cos), and the mean of t | Brief RECS-6; the order: convention |
