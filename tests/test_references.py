@@ -120,3 +120,54 @@ def test_the_choice_rules_of_step_0():
     assert rr.choose_m(cells)["m"] == 0.25 and rr.choose_m(cells)["edge"] == "lowest"
     cells[1] = hg(1.0, 1, 7, 7)
     assert rr.choose_m(cells)["m"] == 1.0
+
+
+def test_step_1_tables_on_made_up_rows():
+    from implementation.library import e1, references_step1 as s1
+    fingers = ["1", "2"]
+    idx = e1.draws(1, 1, fingers, B=50)
+    jy, comp = [], {}
+    for k in range(4):
+        for e in ("mindtct", "iso-extract"):
+            head = {"pair": k, "finger": str(1 + k % 2), "extractor": e, "n_a": 10, "n_b": 10,
+                    "G": 3}
+            jy.append(dict(head, rank=1))
+            for n, _, _ in s1.COMPARATORS:
+                comp[(n, k, e)] = dict(head, rank=30 if n == "manuscript" else 2)
+    tables, comps = s1.ranking_tables(jy, comp, fingers, idx)
+    j2 = [c for c in comps if c["name"].startswith("J2")]
+    assert all(c["mean"] == 1.0 for c in j2) and len(comps) == 6
+    t = {(x["method"], x["extractor"]): x for x in tables}
+    assert t[("A3", "mindtct")]["jiang_yau_minus"]["hit@1"]["mean"] == 1.0
+    # E4 rows and times of two pairs; Jiang-Yau accepts, the manuscript falls back
+    rows, times = [], []
+    for k in range(2):
+        for e in ("mindtct", "iso-extract"):
+            h = {"pair": k, "finger": str(1 + k), "extractor": e}
+            rows.append(dict(h, filter="exhaustive", list="all", n=20, success=True,
+                             apart_px=0.1))
+            times.append(dict(h, filter="exhaustive", list="all", filter_ns=0, verify_ns=100,
+                              total_ns=100))
+            for f, label, n in (("jiang_yau", "20", 20), ("manuscript", "20", 2),
+                                ("hough", "1", 20)):
+                rows.append(dict(h, filter=f, list=label, n=n, success=True, apart_px=0.1))
+                times.append(dict(h, filter=f, list=label, filter_ns=5, verify_ns=5,
+                                  total_ns=10))
+    crows = s1.cascade_rows(rows, times)
+    kmin = {"mindtct": 15, "iso-extract": 11}
+    tc = s1.time_comparisons(crows, times, kmin, ["1", "2"], e1.draws(1, 1, ["1", "2"], B=50))
+    j4 = [c for c in tc if c["name"].startswith("J4")]
+    h1 = [c for c in tc if c["name"].startswith("H1")]
+    assert all(c["mean"] == 10 - 110 for c in j4) and all(c["mean"] == 10 - 100 for c in h1)
+    preds = s1._unkeyed(s1._keyed({("x", "mindtct"): "below 0"}))
+    assert preds == {("x", "mindtct"): "below 0"}
+
+
+def test_step_1_reads_the_committed_choice():
+    from implementation.library import references_step1 as s1
+    decl, _ = s1.read_declaration(".", approved=False)
+    assert decl["methods"]["manuscript_setting"] == [160.0, 9.0, 48.0]
+    assert decl["step1"]["hough_K"] == [1, 5, 10, 20]
+    assert s1.k_min({"result": {"k": 3.0, "alpha": 0.001, "grid": {
+        "k=3 alpha=0.001": {"k_min": {"mindtct": 15, "iso-extract": 11}}}}}) == {
+        "mindtct": 15, "iso-extract": 11}

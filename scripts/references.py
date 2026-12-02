@@ -1,20 +1,23 @@
-"""Step 0 of Brief RECS-6 on fvc2002/DB1_B: choose c and m.
+"""Brief RECS-6: step 0 on fvc2002/DB1_B (choose c and m), and step 1 of
+experiments/REFERENCES-DB1A.toml on one subset.
 
 Usage: python3 scripts/references.py step0
+       python3 scripts/references.py step1 <subset>
 
-Run it through `make references-step0`. See
-`implementation/library/references_run.py`. Exit 0; 1 when the result
-differs from the kept one; 2 on usage.
+Run it through `make references-step0`, `make references-check`
+(fvc2002/DB1_B) or `make references-step1` (fvc2002/DB1_A). See
+`implementation/library/references_run.py` and `references_step1.py`.
+Exit 0; 1 when the result differs from the kept one; 2 on usage.
 """
 import os
 import sys
 import time
 
-from implementation.library import references_run
+from implementation.library import references_run, references_step1
 
 
 def main(argv):
-    if len(argv) != 2 or argv[1] != "step0":
+    if not (argv[1:] == ["step0"] or (len(argv) == 3 and argv[1] == "step1")):
         print(__doc__)
         return 2
     labdata = os.environ.get("LABDATA")
@@ -26,8 +29,11 @@ def main(argv):
     def log(text):
         print("[%6.0f s] %s" % (time.time() - started, text), flush=True)
 
-    outcome, out, rec, tracked = references_run.run_step0(
-        os.getcwd(), os.path.join(labdata, "derived"), log=log)
+    derived = os.path.join(labdata, "derived")
+    if argv[1] == "step0":
+        outcome, out, rec, tracked = references_run.run_step0(os.getcwd(), derived, log=log)
+    else:
+        outcome, out, rec, tracked = references_step1.run(os.getcwd(), derived, argv[2], log=log)
     print("provisional: %s" % rec["record"]["provisional"])
     print("tracked: %s" % tracked)
     print("%s: %s" % (outcome, out))

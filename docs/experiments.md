@@ -334,6 +334,20 @@ run experiments. The rules of an experiment are in its declaration under
   `derived/recs/references/fvc2002_DB1_B/` and
   `runs/<date>-fvc2002_DB1_B-references-<rev7>/results.json`.
 
+## `make references-check` and `make references-step1` (REFERENCES-DB1A)
+
+- Code: `implementation/library/references_step1.py`. It reads c and m from
+  the committed step 0 record, and the ranks of the descriptor variants from
+  the recorded `genuine.csv.gz` of runs 1 and 2.
+- `make references-check` runs on fvc2002/DB1_B before approval. Its record
+  holds the direction of each prediction, by `tuned.direction`.
+- `make references-step1` runs on fvc2002/DB1_A once. It needs `approved`, a
+  clean tree and the committed check record, and checks its directions.
+- The timing pass runs last, alone. The times, the cascade, J4 and H1 go to
+  `times` of the record, outside `result`.
+- Outputs: `derived/recs/references-step1/<subset>/` and
+  `runs/<date>-<subset>-references-step1-<rev7>/results.json`.
+
 ## `make gt-backends`
 
 - Code: `implementation/library/gt_backends.py`. It feeds nothing.
