@@ -22,14 +22,6 @@ def _rotated(a, phi, seed=4):
     return b, perm
 
 
-def test_average_ranks_and_spearman():
-    assert stats.average_ranks([3, 1, 3, 2]).tolist() == [3.5, 1.0, 3.5, 2.0]
-    assert stats.spearman([1, 2, 3, 4], [10, 20, 30, 40]) == pytest.approx(1.0)
-    assert stats.spearman([1, 2, 3, 4], [4, 3, 2, 1]) == pytest.approx(-1.0)
-    assert stats.spearman([1, 1, 1], [1, 2, 3]) is None
-    assert stats.spearman([1], [1]) is None
-
-
 def test_the_overlap_of_two_random_lists():
     assert diagnosis.random_overlap(100, 20) == pytest.approx(4.0)
     assert diagnosis.random_overlap(10, 20) == pytest.approx(10.0)

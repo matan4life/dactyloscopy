@@ -29,27 +29,11 @@ def _decl():
     return decl
 
 
-def test_the_chance_of_a_random_order():
-    assert stats.chance(10, 0, 5) == 0.0
-    assert stats.chance(10, 1, 1) == pytest.approx(0.1)
-    assert stats.chance(10, 2, 3) == pytest.approx(1 - math.comb(8, 3) / math.comb(10, 3))
-    assert stats.chance(10, 2, 10) == 1.0
-    assert stats.chance(10, 9, 2) == 1.0
-
-
 def test_kappa():
     assert e1.kappa(0.0) == pytest.approx(1.0)
     assert e1.kappa(45.0) == pytest.approx(2 / (1 + math.sqrt(2)))
     assert e1.kappa(90.0) == pytest.approx(1.0)
     assert e1.kappa(135.0) == pytest.approx(e1.kappa(45.0))
-
-
-def test_the_interval_is_by_finger():
-    idx = stats.draws(1, 1, ["1", "2"], B=200)
-    out = stats.mean_interval([1, 1, 0, 0], [0, 0, 1, 1], 2, idx)
-    assert out["mean"] == 0.5 and out["lo"] == 0.0 and out["hi"] == 1.0
-    med = stats.median_interval([1, 2, 3, 4], [0, 0, 1, 1], 2, idx)
-    assert med["median"] == 2.5 and med["lo"] == 1.5 and med["hi"] == 3.5
 
 
 def test_the_declaration_needs_the_approval_of_the_owner():

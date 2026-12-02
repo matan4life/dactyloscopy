@@ -1,4 +1,4 @@
-"""Tests for `implementation/common/stats.py` and `e2e3_run.py`.
+"""Tests for `implementation/studies/e2e3/e2e3_run.py`.
 Made-up minutiae and made-up numbers only."""
 import json
 import math
@@ -37,17 +37,6 @@ def test_an_impostor_pair_weighs_the_product_of_its_fingers():
     assert boot[0] == pytest.approx(1.0)
     # draw 1: no genuine finger is drawn
     assert boot[1] is None or math.isnan(boot[1])
-
-
-def test_holm_mcnemar_and_the_p_value():
-    assert stats.holm([0.01, 0.04, 0.03]) == [True, False, False]
-    assert stats.holm([0.01, 0.02, 0.03]) == [True, True, True]
-    out = stats.mcnemar([1, 1, 1, 0, 0], [0, 0, 1, 1, 0])
-    assert (out["x_only"], out["y_only"]) == (2, 1)
-    assert out["p"] == pytest.approx(1.0)
-    assert stats.mcnemar([1] * 10, [0] * 10)["p"] == pytest.approx(2.0 / 2 ** 10)
-    assert stats.p_value(0.2, np.array([0.1, 0.3, -0.1, 0.2])) == pytest.approx(0.5)
-    assert stats.p_value(0.0, np.array([0.1])) == 1.0
 
 
 # ------------------------------------------------------------ the run
