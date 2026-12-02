@@ -3,20 +3,23 @@ displacement of the centre on fvc2002/DB1_B.
 
 Usage: python3 scripts/drift.py terms <subset>
        python3 scripts/drift.py controlled
+       python3 scripts/drift.py extracts
 
-Run it through `make drift-terms SUBSET=...` or `make drift-controlled`.
-See `implementation/library/drift.py`. Exit 0; 1 when the result differs
+Run it through `make drift-terms SUBSET=...`, `make drift-controlled` or
+`make drift-extracts`. See `implementation/library/drift.py` and
+`drift_extracts.py`. Exit 0; 1 when the result differs
 from the kept one; 2 on usage.
 """
 import os
 import sys
 import time
 
-from implementation.library import drift
+from implementation.library import drift, drift_extracts
 
 
 def main(argv):
-    if not (argv[1:] == ["controlled"] or (len(argv) == 3 and argv[1] == "terms")):
+    if not (argv[1:] in (["controlled"], ["extracts"])
+            or (len(argv) == 3 and argv[1] == "terms")):
         print(__doc__)
         return 2
     labdata = os.environ.get("LABDATA")
@@ -31,8 +34,10 @@ def main(argv):
     derived = os.path.join(labdata, "derived")
     if argv[1] == "terms":
         outcome, out, rec, tracked = drift.run_terms(os.getcwd(), derived, argv[2], log=log)
-    else:
+    elif argv[1] == "controlled":
         outcome, out, rec, tracked = drift.run_controlled(os.getcwd(), derived, log=log)
+    else:
+        outcome, out, rec, tracked = drift_extracts.run(os.getcwd(), derived, log=log)
     print("provisional: %s" % rec["record"]["provisional"])
     print("tracked: %s" % tracked)
     print("%s: %s" % (outcome, out))

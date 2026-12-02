@@ -54,3 +54,27 @@ def test_p_true_counts_without_true_pairs():
     a = _set(3)
     da = descriptor.describe(a, "square", "from_x_axis", 160.0)
     assert drift.p_true_counts(da, da, [], 9.0, 48.0) == (0, 0)
+
+
+def test_the_extracts_by_direction_and_by_natural_bin():
+    from implementation.library import drift_extracts as dx, e1
+    rows, terms = [], []
+    for k in range(4):
+        for e in ("mindtct", "iso-extract"):
+            terms.append({"pair": str(k), "extractor": e, "overlap_share": str(0.5 + 0.1 * k)})
+            head = {"pair": str(k), "finger": str(1 + k % 2), "extractor": e, "setting": "S1",
+                    "true_a": "10", "rank": "1"}
+            rows.append(dict(head, natural="True", d="", psi="", G="9", drift_px=str(20.0 * k)))
+            for d in dx.D:
+                for psi in drift.PSI:
+                    g = 8 if psi % 90 == 0 else 6
+                    rows.append(dict(head, natural="False", d=str(d), psi=str(psi), G=str(g),
+                                     drift_px=str(d)))
+    out = dx.by_direction(rows, ["1", "2"], e1.draws(1, 1, ["1", "2"], B=50))
+    cell = {(c["extractor"], c["d"], c["directions"]): c for c in out}
+    assert cell[("mindtct", 40.0, "axes")]["G_over_true_a"]["mean"] == 0.8
+    assert cell[("mindtct", 40.0, "diagonals")]["G_over_true_a"]["mean"] == 0.6
+    assert abs(cell[("mindtct", 40.0, "all eight")]["G_over_true_a"]["mean"] - 0.7) < 1e-12
+    nb = dx.natural_bins(rows, terms)[0]["bins"]
+    first = [b for b in nb if b["pairs"]][0]
+    assert first["true_a_mean"] == 10.0 and first["overlap_share_mean"] == 0.5
