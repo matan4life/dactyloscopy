@@ -1,0 +1,43 @@
+"""Brief RECS-7: the drift terms of one subset, or the controlled
+displacement of the centre on fvc2002/DB1_B.
+
+Usage: python3 scripts/drift.py terms <subset>
+       python3 scripts/drift.py controlled
+
+Run it through `make drift-terms SUBSET=...` or `make drift-controlled`.
+See `implementation/library/drift.py`. Exit 0; 1 when the result differs
+from the kept one; 2 on usage.
+"""
+import os
+import sys
+import time
+
+from implementation.library import drift
+
+
+def main(argv):
+    if not (argv[1:] == ["controlled"] or (len(argv) == 3 and argv[1] == "terms")):
+        print(__doc__)
+        return 2
+    labdata = os.environ.get("LABDATA")
+    if not labdata:
+        print("LABDATA is not set.")
+        return 2
+    started = time.time()
+
+    def log(text):
+        print("[%6.0f s] %s" % (time.time() - started, text), flush=True)
+
+    derived = os.path.join(labdata, "derived")
+    if argv[1] == "terms":
+        outcome, out, rec, tracked = drift.run_terms(os.getcwd(), derived, argv[2], log=log)
+    else:
+        outcome, out, rec, tracked = drift.run_controlled(os.getcwd(), derived, log=log)
+    print("provisional: %s" % rec["record"]["provisional"])
+    print("tracked: %s" % tracked)
+    print("%s: %s" % (outcome, out))
+    return 1 if outcome == "differs" else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

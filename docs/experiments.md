@@ -348,6 +348,19 @@ run experiments. The rules of an experiment are in its declaration under
 - Outputs: `derived/recs/references-step1/<subset>/` and
   `runs/<date>-<subset>-references-step1-<rev7>/results.json`.
 
+## `make drift-terms` and `make drift-controlled` (Brief RECS-7)
+
+- Code: `implementation/library/drift.py`. It measures and fits nothing.
+- `make drift-terms SUBSET=...` records the terms of the centroid drift of
+  each main-set pair: the measured drift, the foreground term, the sampling
+  term and the causes. On fvc2002/DB1_A it reads no descriptor output.
+- `make drift-controlled` runs on fvc2002/DB1_B only. It moves the centre of
+  b to T(c_a) + d u(psi) for five settings, and records the inputs of the
+  formulas for each comparison, and the same on the natural drift.
+- Outputs: `derived/recs/drift-terms/<subset>/`,
+  `derived/recs/drift-controlled/fvc2002_DB1_B/` and the matching
+  `runs/<date>-<subset>-drift-*-<rev7>/results.json`.
+
 ## `make gt-backends`
 
 - Code: `implementation/library/gt_backends.py`. It feeds nothing.
