@@ -51,6 +51,8 @@ from implementation.library.e2e3_run import _rank
 from implementation.library.tolerance_area import candidate_counts
 
 MODULE = "implementation/library/drift.py"
+NO_DECLARATION = ("none: a measurement after the result; the sources, the seed and the "
+                  "tolerances are read from the file in read_from")
 SUBSETS = ("fvc2002/DB1_B", "fvc2002/DB1_A")
 CONTROLLED = "fvc2002/DB1_B"
 SERIAL_VAR = "DRIFT_SERIAL"
@@ -207,7 +209,8 @@ def _write(repo_root, derived_root, subset_id, kind, label, decl_ref, data, sour
                               for name, (fields, rows) in files.items()}
     record = {"record": {"kind": label, "created": datetime.date.today().isoformat(),
                          "provisional": provisional},
-              "declaration": decl_ref, "brief": "RECS-7", "dataset": data["dataset"],
+              "declaration": None, "declaration_note": NO_DECLARATION, "read_from": decl_ref,
+              "brief": "RECS-7", "dataset": data["dataset"],
               "manifests_verified_before_run": data["verified"], "inputs": data["inputs"],
               "code": code, "sources_sha256": sources, "result": result,
               "wall_seconds": time.time() - started}
@@ -218,7 +221,8 @@ def _write(repo_root, derived_root, subset_id, kind, label, decl_ref, data, sour
     d = os.path.join(repo_root, "runs", rid)
     path = os.path.join(d, "results.json")
     tracked = {"run_id": rid, "dataset_id": subset_id, "set": record["dataset"]["set"],
-               "protocol_id": "Brief RECS-7: %s" % label, "declaration": decl_ref,
+               "protocol_id": "Brief RECS-7: %s" % label,
+               "declaration": None, "declaration_note": NO_DECLARATION, "read_from": decl_ref,
                "metric_id": None, "statistics": "means with cluster intervals by finger; "
                                                 "not a registered metric",
                "code_revision": code["revision"], "dirty": code["dirty"],

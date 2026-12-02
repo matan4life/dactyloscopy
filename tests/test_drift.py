@@ -96,3 +96,24 @@ def test_the_margin_and_the_collapse_bins():
     assert got == {0.25: 0.0, 0.75: 0.25, 1.25: 1.0}
     # 0.25 at 0.75 and 1.0 at 1.25: 0.5 is reached a third of the way
     assert abs(dc.half_point(b) - (0.75 + 0.5 / 3)) < 1e-12
+
+
+def test_the_decomposition_distributions_and_one_comparison():
+    from implementation.library import drift_decompose as dd
+    b = dd.binom(10, 0.3)
+    assert abs(b.sum() - 1.0) < 1e-12 and abs((np.arange(11) * b).sum() - 3.0) < 1e-12
+    assert list(dd.cap(np.array([0.1, 0.2, 0.3, 0.4]), 1)) == [0.1, 0.9]
+    pm, F = dd.max_of(np.array([0.5, 0.5]), 2)
+    assert np.allclose(pm, [0.25, 0.75]) and F[-1] == 1.0
+    assert dd.p_pair(np.array([0.0, 1.0]), np.array([1.0])) == (1.0, 1.0)
+    assert dd.p_pair(np.array([1.0]), np.array([1.0])) == (0.0, 1.0)
+    r = {"pair": "0", "finger": "1", "extractor": "mindtct", "setting": "S1",
+         "natural": "False", "d": "0.0", "psi": "0.0", "n_a": "5", "n_b": "5", "G": "3",
+         "rank": "1", "R_true": "0.5", "R_wrong": "0.0", "ptrue_inside": "6",
+         "ptrue_total": "6", "prand_mean": "0.0"}
+    out = dd.one(r)
+    assert out["mt_obs"] == 2 and out["mw_obs"] == 0 and out["mt_mean"] == 2.0
+    assert out["mw_mean"] == 0.0 and out["P_lo"] == out["P_hi"] == 1.0 and out["hit1"]
+    r.update(G="0", R_true="")
+    out = dd.one(r)
+    assert out["P_lo"] is None and out["mt_mean"] is None and out["mw_mean"] == 0.0

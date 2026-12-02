@@ -37,6 +37,8 @@ from implementation.library import ground_truth as gt
 from implementation.library import tuned
 
 MODULE = "implementation/library/drift_collapse.py"
+NO_DECLARATION = ("none: a measurement after the result; the sources, the seed and the "
+                  "tolerances are read from the file in read_from")
 SUBSET = "fvc2002/DB1_B"
 SOURCE = ("runs/20261202-fvc2002_DB1_B-drift-controlled-ed36417/results.json",
           "drift-controlled", "comparisons.csv.gz")
@@ -191,7 +193,8 @@ def run(repo_root, derived_root, log=print):
     record = {"record": {"kind": "drift collapse check",
                          "created": datetime.date.today().isoformat(),
                          "provisional": bool(provisional)},
-              "declaration": decl_ref, "brief": "RECS-7", "code": code, "sources": sources,
+              "declaration": None, "declaration_note": NO_DECLARATION, "read_from": decl_ref,
+              "brief": "RECS-7", "code": code, "sources": sources,
               "manifests_verified_before_run": verified, "result": result,
               "wall_seconds": time.time() - started}
     gt._dump(os.path.join(partial, "record.json"), record)
@@ -202,7 +205,8 @@ def run(repo_root, derived_root, log=print):
     path = os.path.join(d, "results.json")
     tracked = {"run_id": rid, "dataset_id": SUBSET, "set": src["set"],
                "protocol_id": "Brief RECS-7: the collapse check of link 3, after the result",
-               "declaration": decl_ref, "metric_id": None,
+               "declaration": None, "declaration_note": NO_DECLARATION, "read_from": decl_ref,
+               "metric_id": None,
                "statistics": "hit@1 in bins; not a registered metric",
                "code_revision": code["revision"], "dirty": code["dirty"],
                "provisional": bool(provisional), "seed": None,

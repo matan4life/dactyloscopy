@@ -366,6 +366,13 @@ run experiments. The rules of an experiment are in its declaration under
 - `make drift-collapse` (`drift_collapse.py`) reads the recorded comparisons,
   computes the margin M of link 3 of the theory note for each, and gives
   hit@1 in bins of M and of M - z_N. It fits nothing.
+- `make drift-decompose` (`drift_decompose.py`) checks the two halves of
+  that model on the same comparisons: the best wrong and the best true count
+  against their predicted maxima, and hit@1 against P_lo and P_hi.
+- These runs have no declaration. Their records give `declaration: null`
+  and name in `read_from` the file whose sources and seed they read. The
+  records committed before 2026-12-02 evening name that file as
+  `declaration`.
 
 ## `make gt-backends`
 

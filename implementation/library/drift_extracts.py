@@ -27,6 +27,8 @@ from implementation.library import ground_truth as gt
 from implementation.library import tuned
 
 MODULE = "implementation/library/drift_extracts.py"
+NO_DECLARATION = ("none: a measurement after the result; the sources, the seed and the "
+                  "tolerances are read from the file in read_from")
 SUBSET = "fvc2002/DB1_B"
 # name, the run record, the directory under derived/recs, the file
 SOURCES = (("controlled", "runs/20261202-fvc2002_DB1_B-drift-controlled-ed36417/results.json",
@@ -137,7 +139,8 @@ def run(repo_root, derived_root, log=print):
     os.makedirs(partial, exist_ok=True)
     record = {"record": {"kind": "drift extracts", "created": datetime.date.today().isoformat(),
                          "provisional": bool(provisional)},
-              "declaration": decl_ref, "brief": "RECS-7", "code": code, "sources": digests,
+              "declaration": None, "declaration_note": NO_DECLARATION, "read_from": decl_ref,
+              "brief": "RECS-7", "code": code, "sources": digests,
               "manifests_verified_before_run": verified,
               "result": result, "wall_seconds": time.time() - started}
     gt._dump(os.path.join(partial, "record.json"), record)
@@ -148,7 +151,8 @@ def run(repo_root, derived_root, log=print):
     path = os.path.join(d, "results.json")
     tracked = {"run_id": rid, "dataset_id": SUBSET, "set": src["set"],
                "protocol_id": "Brief RECS-7: extracts from recorded runs",
-               "declaration": decl_ref, "metric_id": None,
+               "declaration": None, "declaration_note": NO_DECLARATION, "read_from": decl_ref,
+               "metric_id": None,
                "statistics": "means with cluster intervals by finger; not a registered metric",
                "code_revision": code["revision"], "dirty": code["dirty"],
                "provisional": bool(provisional), "seed": stat["seed"],
