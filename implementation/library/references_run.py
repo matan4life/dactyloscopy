@@ -20,6 +20,7 @@ import datetime
 import math
 import os
 import time
+from fractions import Fraction
 
 import numpy as np
 
@@ -82,10 +83,10 @@ def jy_cells(rows, fingers, idx):
             x = {"pairs": len(rs), "G0": sum(r["G"] == 0 for r in rs)}
             for K in HIT_K:
                 x["hit@%d" % K] = _mean(rs, st.hit(K), fingers, idx)
+                x["hits@%d" % K] = int(sum(st.hit(K)(r) for r in rs))
                 x["chance@%d" % K] = float(np.mean(e1.chances(rs, K)))
             cell["extractors"][e] = x
-        cell["hit@20_mean"] = float(np.mean([cell["extractors"][e]["hit@20"]["mean"]
-                                             for e in gt.EXTRACTORS]))
+        cell["hit@20_mean"] = float(exact_mean(cell, "hits@20"))
         out.append(cell)
     return out
 
@@ -98,30 +99,39 @@ def hough_cells(rows, fingers, idx):
             for e in gt.EXTRACTORS:
                 rs = sorted((r for r in rows if r["m"] == m and r["K"] == K
                              and r["extractor"] == e), key=lambda r: r["pair"])
-                cell["extractors"][e] = {"pairs": len(rs), "success": _mean(
+                cell["extractors"][e] = {"pairs": len(rs), "successes": sum(
+                    bool(r["success"]) for r in rs), "success": _mean(
                     rs, lambda r: 1.0 if r["success"] else 0.0, fingers, idx)}
-            cell["success_mean"] = float(np.mean([cell["extractors"][e]["success"]["mean"]
-                                                  for e in gt.EXTRACTORS]))
+            cell["success_mean"] = float(exact_mean(cell, "successes"))
             out.append(cell)
     return out
 
 
+def exact_mean(cell, key):
+    """The mean over the extractors of count / pairs, as an exact fraction,
+    so that equal shares tie exactly."""
+    xs = cell["extractors"].values()
+    return sum(Fraction(int(x[key]), int(x["pairs"])) for x in xs) / len(xs)
+
+
 def choose_c(cells):
-    best = max(c["hit@20_mean"] for c in cells)
-    tied = [c["c"] for c in cells if c["hit@20_mean"] == best]
+    exact = [exact_mean(c, "hits@20") for c in cells]
+    best = max(exact)
+    tied = [c["c"] for c, v in zip(cells, exact) if v == best]
     c = min(tied, key=lambda x: (abs(math.log(x)), x))
     grid = references.C_GRID
-    return {"c": c, "hit@20_mean": best, "tied": tied,
+    return {"c": c, "hit@20_mean": float(best), "tied": tied,
             "edge": "lowest" if c == grid[0] else "highest" if c == grid[-1] else None}
 
 
 def choose_m(cells):
     top = [c for c in cells if c["K"] == 1]
-    best = max(c["success_mean"] for c in top)
-    tied = [c["m"] for c in top if c["success_mean"] == best]
+    exact = [exact_mean(c, "successes") for c in top]
+    best = max(exact)
+    tied = [c["m"] for c, v in zip(top, exact) if v == best]
     m = 1.0 if 1.0 in tied else min(tied)
     grid = references.M_GRID
-    return {"m": m, "success_mean": best, "tied": tied,
+    return {"m": m, "success_mean": float(best), "tied": tied,
             "edge": "lowest" if m == grid[0] else "highest" if m == grid[-1] else None}
 
 

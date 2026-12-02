@@ -104,12 +104,19 @@ def test_small_sets_and_bad_bins():
 
 def test_the_choice_rules_of_step_0():
     from implementation.library import references_run as rr
-    cells = [{"c": c, "hit@20_mean": h} for c, h in ((0.25, 0.5), (0.5, 0.9), (1.0, 0.8),
-                                                     (2.0, 0.9), (4.0, 0.1))]
+
+    def jy(c, m, i):
+        return {"c": c, "extractors": {"mindtct": {"hits@20": m, "pairs": 269},
+                                       "iso-extract": {"hits@20": i, "pairs": 269}}}
+    # 267 + 264 and 266 + 265: the same share, whose float means differ
+    cells = [jy(0.125, 264, 267), jy(0.25, 265, 266), jy(0.5, 262, 266), jy(4.0, 1, 2)]
     out = rr.choose_c(cells)
-    assert out["c"] == 0.5 and out["tied"] == [0.5, 2.0] and out["edge"] is None
-    cells = [{"m": m, "K": K, "success_mean": s} for m, K, s in (
-        (0.25, 1, 0.7), (1.0, 1, 0.6), (2.0, 1, 0.7), (1.0, 5, 0.99))]
+    assert out["tied"] == [0.125, 0.25] and out["c"] == 0.25 and out["edge"] is None
+
+    def hg(m, K, a, b):
+        return {"m": m, "K": K, "extractors": {"mindtct": {"successes": a, "pairs": 10},
+                                               "iso-extract": {"successes": b, "pairs": 10}}}
+    cells = [hg(0.25, 1, 7, 7), hg(1.0, 1, 6, 6), hg(2.0, 1, 8, 6), hg(1.0, 5, 10, 10)]
     assert rr.choose_m(cells)["m"] == 0.25 and rr.choose_m(cells)["edge"] == "lowest"
-    cells[1]["success_mean"] = 0.7
+    cells[1] = hg(1.0, 1, 7, 7)
     assert rr.choose_m(cells)["m"] == 1.0
