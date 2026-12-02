@@ -262,6 +262,23 @@ run experiments. The rules of an experiment are in its declaration under
 - Outputs: `derived/recs/e4-gate/<subset>/` and
   `runs/<date>-<subset>-e4-gate-<rev7>/results.json`.
 
+## `make e2e3` and `make e2e3-check` (E2E3-DB1A, step 1)
+
+- Code: `implementation/library/e2e3_run.py` runs the arms;
+  `e2e3_stats.py` holds the bootstrap, the AUC by finger, Holm and McNemar.
+- `make e2e3` runs on fvc2002/DB1_A once. It refuses a dirty tree, and it
+  needs the records of step 0 and step 0b under this declaration.
+- `make e2e3-check` runs the same code on fvc2002/DB1_B, to check the code
+  before DB1_A. Its outputs go to `derived/recs/e2e3-check/`, and it writes
+  no tracked file.
+- The synthetic copies come from `e1_copies` with the seed, the levels and
+  the trial of E1; `e1._task` runs each trial.
+- The timing pass of E4 runs last, alone, in one process. The times go to
+  `times.csv.gz` and to `times` of the record, outside `result`, so a rerun
+  does not compare them.
+- Outputs: `derived/recs/e2e3/<subset>/` and
+  `runs/<date>-<subset>-E2E3-<rev7>/results.json`.
+
 ## `make gt-backends`
 
 - Code: `implementation/library/gt_backends.py`. It feeds nothing.

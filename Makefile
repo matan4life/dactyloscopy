@@ -23,7 +23,7 @@ DATA_MOUNTS := -v "$(LABDATA_HOST)/raw:/data/raw:ro" -v "$(LABDATA_HOST)/derived
 REPO_MOUNT := -v "$(REPO):/work"
 
 .DEFAULT_GOAL := help
-.PHONY: help image shell test check-tools verify extract compare-extractors ground-truth gt-audit gt-backends gt-diagnose gt-pilot rust rust-descriptor rust-prefilter descriptor-backends descriptor-pilot e1-levels e1 e1-real development tuning e4-gate
+.PHONY: help image shell test check-tools verify extract compare-extractors ground-truth gt-audit gt-backends gt-diagnose gt-pilot rust rust-descriptor rust-prefilter descriptor-backends descriptor-pilot e1-levels e1 e1-real development tuning e4-gate e2e3 e2e3-check
 
 help: ## List the targets
 	@echo "Targets:"
@@ -293,6 +293,30 @@ e4-gate: ## Run step 0b of experiments/E2E3-DB1A.toml: the E4 search against E0 
 	fi
 	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
 	  $(PROVENANCE) "$(IMAGE)" python3 scripts/e4_gate.py
+
+e2e3: ## Run step 1 of experiments/E2E3-DB1A.toml: E2, E3 and E4 on fvc2002/DB1_A, once
+	@if [ -z "$(LABDATA)" ]; then \
+	  echo "LABDATA is required, for example:"; \
+	  echo ""; \
+	  echo "  make e2e3 LABDATA=/path/to/labdata"; \
+	  echo ""; \
+	  echo "It runs from a clean tree, after step 0 and step 0b are committed."; \
+	  exit 1; \
+	fi
+	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
+	  $(PROVENANCE) "$(IMAGE)" python3 scripts/e2e3.py fvc2002/DB1_A
+
+e2e3-check: ## Check the code of step 1 on fvc2002/DB1_B; no tracked file
+	@if [ -z "$(LABDATA)" ]; then \
+	  echo "LABDATA is required, for example:"; \
+	  echo ""; \
+	  echo "  make e2e3-check LABDATA=/path/to/labdata"; \
+	  echo ""; \
+	  echo "It runs after step 0 and step 0b, and writes under derived/recs/e2e3-check."; \
+	  exit 1; \
+	fi
+	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
+	  $(PROVENANCE) "$(IMAGE)" python3 scripts/e2e3.py fvc2002/DB1_B
 
 gt-audit: ## Draw the E0 audit overlays of SUBSET under LABDATA/derived/recs/audit
 	@if [ -z "$(LABDATA)" ] || [ -z "$(SUBSET)" ]; then \
