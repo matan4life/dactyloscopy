@@ -31,16 +31,14 @@ import datetime
 import gzip
 import hashlib
 import json
-import math
 import os
 import time
 
 import numpy as np
 
 from implementation.common import corpus, declarations, pool, runfiles, stats
-from implementation.descriptor import descriptor
+from implementation.descriptor import descriptor, truth
 from implementation.extraction import extraction, templates
-from implementation.studies.e1 import e1_real
 from implementation.studies.e2e3 import e2e3
 from implementation.studies.e2e3 import tuned
 
@@ -140,28 +138,6 @@ def table(cs):
 
 
 # ------------------------------------------------------------ 2. candidates
-def candidate_counts(da, db, s1, s2_deg):
-    """C[i, j]: for anchor pair (i, j), the mean over the neighbours k of i
-    of the number of neighbours l of j inside both windows; positions in
-    the regions. A neighbour pair whose angle does not exist is outside."""
-    Da, Db = da["distances"], db["distances"]
-    Aa, Ab = da["angles"], db["angles"]
-    na, nb = len(Da), len(Db)
-    rad = s2_deg * (math.pi / 180.0)
-    C = np.zeros((na, nb))
-    if na < 2 or nb < 2:
-        return C
-    offb = ~np.eye(nb, dtype=bool)
-    for i in range(na):
-        ks = np.array([k for k in range(na) if k != i])
-        dD = np.abs(Da[i, ks][:, None, None] - Db[None, :, :])
-        d = np.abs(Aa[i, ks][:, None, None] - Ab[None, :, :])
-        dA = np.minimum(d, 2.0 * math.pi - d)
-        ok = (dD <= s1) & (dA <= rad) & offb[None, :, :]
-        C[i] = ok.sum(axis=2).mean(axis=0)
-    return C
-
-
 def _task(k):
     rec = _JOB["records"][k]
     a, b = rec["a"], rec["b"]
@@ -177,12 +153,12 @@ def _task(k):
                     continue
                 pa = {int(i): q for q, i in enumerate(da["region_minutiae"])}
                 pb = {int(j): q for q, j in enumerate(db["region_minutiae"])}
-                true = e1_real.true_anchors(lst, da["region_minutiae"], db["region_minutiae"])
+                true = truth.true_anchors(lst, da["region_minutiae"], db["region_minutiae"])
                 is_true = np.zeros((len(pa), len(pb)), bool)
                 for i, j in true:
                     is_true[pa[i], pb[j]] = True
                 for name, (s1, s2) in _JOB["windows"][angle].items():
-                    C = candidate_counts(da, db, s1, s2)
+                    C = truth.candidate_counts(da, db, s1, s2)
                     out.append({"pair": k, "finger": corpus.finger_of(a), "extractor": e,
                                 "angle": angle, "side_px": side, "windows": name,
                                 "sigma1_px": s1, "sigma2_deg": s2,

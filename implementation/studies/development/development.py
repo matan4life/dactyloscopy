@@ -33,7 +33,7 @@ import time
 import numpy as np
 
 from implementation.common import corpus, declarations, matching, pool, rigid, runfiles, stats
-from implementation.descriptor import baseline, descriptor
+from implementation.descriptor import baseline, descriptor, truth
 from implementation.extraction import extraction, templates
 from implementation.studies.development import diagnosis
 from implementation.studies.e1 import e1, e1_copies, e1_real
@@ -137,22 +137,6 @@ def a0(derived_root, decl, lev_rec):
 
 
 # ------------------------------------------------------------ the tasks
-def _rank(anchor_a, anchor_b, true):
-    """The position, from 1, of the first true anchor pair, or None."""
-    if not true or not len(anchor_a):
-        return None
-    big = np.int64(1) << 32
-    codes = np.asarray(anchor_a, np.int64) * big + np.asarray(anchor_b, np.int64)
-    hit = np.isin(codes, np.array([i * big + j for i, j in true], np.int64))
-    return int(np.argmax(hit)) + 1 if hit.any() else None
-
-
-def _true(lst, da, db):
-    if len(da["region_minutiae"]) < 2 or len(db["region_minutiae"]) < 2:
-        return []
-    return e1_real.true_anchors(lst, da["region_minutiae"], db["region_minutiae"])
-
-
 def _genuine_task(k):
     """A1, A2, A4, A5 e and f, and the genuine side of A3, for one pair."""
     rec = _JOB["records"][k]
@@ -172,18 +156,18 @@ def _genuine_task(k):
                 cb = oc if oracle else None
                 out = descriptor.compare(A, B, region, angle, side, tol_d, tol_a, centre_b=cb)
                 db = descriptor.describe(B, region, angle, side, centre=cb)
-                true = _true(lst, da, db) if out["anchor_pairs_defined"] else []
+                true = truth.true_in_regions(lst, da, db) if out["anchor_pairs_defined"] else []
                 aa, ab, R = out["anchor_a"], out["anchor_b"], out["match_ratio"]
                 rows.append(dict(head, extractor=e, region=region, angle=angle, oracle=oracle,
                                  n_a=len(da["region_minutiae"]), n_b=len(db["region_minutiae"]),
-                                 G=len(true), rank=_rank(aa, ab, true),
+                                 G=len(true), rank=truth.rank(aa, ab, true),
                                  max_R=float(R.max()) if len(R) else None,
                                  n_R_threshold=int((R >= thr).sum())))
                 if (region, angle) == MODEL:
                     t = set(true)
                     wrong = np.array([(int(i), int(j)) not in t for i, j in zip(aa, ab)], bool)
-                    ev = diagnosis.place_error(A, B, aa[wrong], ab[wrong], out["centre_a"],
-                                               out["centre_b"])
+                    ev = truth.place_error(A, B, aa[wrong], ab[wrong], out["centre_a"],
+                                           out["centre_b"])
                     e_top[(e, oracle)] = ev[:TOP]
                     e_wrong[(e, oracle)] = ev
                     place.append(dict(head, extractor=e, oracle=oracle, wrong=int(wrong.sum()),
@@ -195,25 +179,25 @@ def _genuine_task(k):
         # A2: the baseline, region and centre of the model
         da = descriptor.describe(A, *MODEL, side)
         db = descriptor.describe(B, *MODEL, side)
-        true = _true(lst, da, db)
+        true = truth.true_in_regions(lst, da, db)
         for kk in baseline.K_VALUES:
             o = baseline.order(da, db, kk)
             base_rows.append(dict(head, extractor=e, k=kk, k_used=o["k_used"],
                                   n_a=len(da["region_minutiae"]), n_b=len(db["region_minutiae"]),
-                                  G=len(true), rank=_rank(o["anchor_a"], o["anchor_b"], true),
+                                  G=len(true), rank=truth.rank(o["anchor_a"], o["anchor_b"], true),
                                   min_score=float(o["score"][0]) if len(o["score"]) else None))
         # A4: the grid of the model
         for s in _JOB["grid"]["sides"]:
             dga = descriptor.describe(A, *MODEL, s)
             dgb = descriptor.describe(B, *MODEL, s)
-            true = _true(lst, dga, dgb)
+            true = truth.true_in_regions(lst, dga, dgb)
             for s1 in _JOB["grid"]["sigma1"]:
                 for s2 in _JOB["grid"]["sigma2"]:
                     out = descriptor.compare(A, B, *MODEL, s, s1, s2)
                     grid_rows.append(dict(head, extractor=e, side_px=s, sigma1_px=s1,
                                           sigma2_deg=s2, n_a=len(dga["region_minutiae"]),
                                           n_b=len(dgb["region_minutiae"]), G=len(true),
-                                          rank=_rank(out["anchor_a"], out["anchor_b"], true)))
+                                          rank=truth.rank(out["anchor_a"], out["anchor_b"], true)))
     return {"rows": rows, "place": place, "baseline": base_rows, "grid": grid_rows,
             "drift": drift, "e_top": e_top, "e_wrong": e_wrong}
 

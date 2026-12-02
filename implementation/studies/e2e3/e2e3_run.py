@@ -31,10 +31,10 @@ import numpy as np
 
 from implementation.alignment import alignment, prefilter
 from implementation.common import corpus, declarations, pool, rigid, runfiles, stats
-from implementation.descriptor import baseline, descriptor
+from implementation.descriptor import baseline, descriptor, truth
 from implementation.extraction import extraction, templates
 from implementation.studies.development import diagnosis
-from implementation.studies.e1 import e1, e1_copies, e1_real
+from implementation.studies.e1 import e1, e1_copies
 from implementation.studies.e2e3 import e2e3, e4
 
 MODULE = "implementation/studies/e2e3/e2e3_run.py"
@@ -75,18 +75,6 @@ TIME_FIELDS = ("pair", "a", "b", "extractor", "filter", "list", "filter_ns", "ve
 
 def method_of(region, angle):
     return "%s, %s" % (region, angle)
-
-
-def _rank(order, true):
-    """The position, from 1, of the first true anchor pair in an order, or
-    None; `e1_real.rank_of` with numpy."""
-    aa, ab = order["anchor_a"], order["anchor_b"]
-    if not true or not len(aa):
-        return None
-    big = np.int64(1) << 32
-    codes = np.asarray(aa, np.int64) * big + np.asarray(ab, np.int64)
-    hit = np.isin(codes, np.array([i * big + j for i, j in true], np.int64))
-    return int(np.argmax(hit)) + 1 if hit.any() else None
 
 
 MODEL_METHOD = method_of(*e2e3.MODEL)
@@ -141,8 +129,8 @@ def _genuine_task(k):
         lists = _JOB["lists"][str(k)][e]
 
         def trues(da, db, defined=True):
-            return {tau: (e1_real.true_anchors(lists[tau], da["region_minutiae"],
-                                               db["region_minutiae"]) if defined else [])
+            return {tau: (truth.true_anchors(lists[tau], da["region_minutiae"],
+                                             db["region_minutiae"]) if defined else [])
                     for tau in TAUS}
         oc = None
         for region, angle in _JOB["variants"]:
@@ -156,16 +144,16 @@ def _genuine_task(k):
                 aa, ab, R = out["anchor_a"], out["anchor_b"], out["match_ratio"]
                 for tau in TAUS:
                     rows.append(_row(head, e, method_of(region, angle), oracle, tau, da, db,
-                                     tr[tau], _rank(out, tr[tau]),
+                                     tr[tau], truth.rank_in(out, tr[tau]),
                                      max_R=float(R.max()) if len(R) else None,
                                      n_R_threshold=int((R >= thr).sum()), min_score=None))
                 if not oracle and angle == "from_minutia_direction":
-                    a3[(e, region)] = e1_real.a3_differences(da, db, tr["delta"])
+                    a3[(e, region)] = truth.a3_differences(da, db, tr["delta"])
                 if (region, angle) == e2e3.MODEL:
                     t = set(tr["delta"])
                     wrong = np.array([(int(i), int(j)) not in t for i, j in zip(aa, ab)], bool)
-                    ev = diagnosis.place_error(A, B, aa[wrong], ab[wrong], out["centre_a"],
-                                               out["centre_b"])
+                    ev = truth.place_error(A, B, aa[wrong], ab[wrong], out["centre_a"],
+                                           out["centre_b"])
                     e_top[(e, oracle)] = ev[:TOP]
                     e_wrong[(e, oracle)] = ev
                     place.append(dict({x: head[x] for x in ("pair", "a", "b", "finger")},
@@ -184,14 +172,14 @@ def _genuine_task(k):
             tr = trues(da, db, o["anchor_pairs_defined"])
             for tau in TAUS:
                 rows.append(_row(head, e, "baseline", oracle, tau, da, db, tr[tau],
-                                 _rank(o, tr[tau]), max_R=None, n_R_threshold=None,
+                                 truth.rank_in(o, tr[tau]), max_R=None, n_R_threshold=None,
                                  min_score=float(o["score"][0]) if len(o["score"]) else None))
             ia = np.asarray(da["region_minutiae"], np.int64)
             ib = np.asarray(db["region_minutiae"], np.int64)
             if len(ia) >= 2 and len(ib) >= 2:
                 pa, pb = np.repeat(ia, len(ib)), np.tile(ib, len(ia))
-                ev = diagnosis.place_error(A, B, pa, pb, da["centre"], db["centre"])
-                q = diagnosis.place_order(pa, pb, ev)
+                ev = truth.place_error(A, B, pa, pb, da["centre"], db["centre"])
+                q = truth.place_order(pa, pb, ev)
                 po = {"anchor_a": pa[q], "anchor_b": pb[q]}
                 tr = trues(da, db)
             else:
@@ -199,7 +187,7 @@ def _genuine_task(k):
                 tr = trues(da, db, False)
             for tau in TAUS:
                 rows.append(_row(head, e, "place", oracle, tau, da, db, tr[tau],
-                                 _rank(po, tr[tau]), max_R=None, n_R_threshold=None,
+                                 truth.rank_in(po, tr[tau]), max_R=None, n_R_threshold=None,
                                  min_score=None))
         # tuned Q+A1, without the oracle centre
         dta = descriptor.describe(A, *e2e3.MODEL, t_side)
@@ -208,7 +196,7 @@ def _genuine_task(k):
         tr = trues(dta, dtb, out["anchor_pairs_defined"])
         for tau in TAUS:
             rows.append(_row(head, e, "tuned", False, tau, dta, dtb, tr[tau],
-                             _rank(out, tr[tau]),
+                             truth.rank_in(out, tr[tau]),
                              max_R=float(out["match_ratio"].max()) if len(out["match_ratio"])
                              else None, n_R_threshold=None, min_score=None))
     return {"rows": rows, "place": place, "a3": a3, "drift": drift, "e_top": e_top,

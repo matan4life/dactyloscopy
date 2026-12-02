@@ -28,7 +28,7 @@ match_ratio of the first true and of the first wrong anchor pair in the
 ranked order with the place difference e of that wrong pair, the counts of
 true neighbour pairs inside both windows (p_true), and the mean number of
 neighbours of b inside both windows per neighbour of a over the wrong anchor
-pairs (p_rand, `tolerance_area.candidate_counts`).
+pairs (p_rand, `truth.candidate_counts`).
 
 Outputs: `derived/recs/drift-terms/<subset>/`,
 `derived/recs/drift-controlled/fvc2002_DB1_B/`, and
@@ -43,13 +43,9 @@ import time
 import numpy as np
 
 from implementation.common import corpus, declarations, pool, rigid, runfiles, stats
-from implementation.descriptor import descriptor
+from implementation.descriptor import descriptor, truth
 from implementation.extraction import extraction, templates
-from implementation.studies.development import diagnosis
-from implementation.studies.e1 import e1_real
 from implementation.studies.e2e3 import e2e3
-from implementation.studies.e2e3.e2e3_run import _rank
-from implementation.studies.e2e3.tolerance_area import candidate_counts
 
 MODULE = "implementation/studies/drift/drift.py"
 NO_DECLARATION = ("none: a measurement after the result; the sources, the seed and the "
@@ -371,9 +367,9 @@ def compare_one(A, B, setting, s_d, lst, centre_b, T=None, pairs_record=False):
     out = descriptor.compare(A, B, region, angle, side, s1, s2, centre_b=centre_b)
     ra = set(int(i) for i in da["region_minutiae"])
     true_a = sum(int(i) in ra for i, _ in lst)
-    true = e1_real.true_anchors(lst, da["region_minutiae"], db["region_minutiae"])
+    true = truth.true_anchors(lst, da["region_minutiae"], db["region_minutiae"])
     row = {"n_a": len(da["region_minutiae"]), "n_b": len(db["region_minutiae"]),
-           "true_a": true_a, "G": len(true), "rank": _rank(out, true), "R_true": None,
+           "true_a": true_a, "G": len(true), "rank": truth.rank_in(out, true), "R_true": None,
            "R_wrong": None, "e_wrong": None, "ptrue_inside": 0, "ptrue_total": 0,
            "prand_mean": None, "wrong_pairs": 0}
     aa, ab, R = out["anchor_a"], out["anchor_b"], out["match_ratio"]
@@ -385,15 +381,15 @@ def compare_one(A, B, setting, s_d, lst, centre_b, T=None, pairs_record=False):
         if (~is_true).any():
             q = int(np.argmax(~is_true))
             row["R_wrong"] = float(R[q])
-            row["e_wrong"] = float(diagnosis.place_error(A, B, aa[q:q + 1], ab[q:q + 1],
-                                                         out["centre_a"], out["centre_b"])[0])
+            row["e_wrong"] = float(truth.place_error(A, B, aa[q:q + 1], ab[q:q + 1],
+                                                     out["centre_a"], out["centre_b"])[0])
         row["ptrue_inside"], row["ptrue_total"] = p_true_counts(da, db, true, s1, s2)
         pa = {int(i): x for x, i in enumerate(da["region_minutiae"])}
         pb = {int(j): x for x, j in enumerate(db["region_minutiae"])}
         mask = np.ones((len(pa), len(pb)), bool)
         for i, j in true:
             mask[pa[i], pb[j]] = False
-        C = candidate_counts(da, db, s1, s2)
+        C = truth.candidate_counts(da, db, s1, s2)
         if mask.any():
             row["prand_mean"] = float(C[mask].mean())
             row["wrong_pairs"] = int(mask.sum())

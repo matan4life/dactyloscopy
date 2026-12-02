@@ -27,14 +27,12 @@ import numpy as np
 
 from implementation.alignment import alignment, prefilter
 from implementation.common import corpus, declarations, pool, runfiles, stats
-from implementation.descriptor import descriptor
+from implementation.descriptor import descriptor, truth
 from implementation.extraction import extraction, templates
 from implementation.references import references
 from implementation.studies.cascade import cascade
-from implementation.studies.e1 import e1_real
 from implementation.studies.e2e3 import e2e3, e4
 from implementation.studies.e2e3 import tuned
-from implementation.studies.e2e3.e2e3_run import _rank
 
 DECLARATION = "experiments/REFERENCES-DB1A.toml"
 MODULES = ("implementation/references/references.py",
@@ -152,11 +150,11 @@ def _task(k):
         Aal, Bal = images[a][e]["align"], images[b][e]["align"]
         ma, mb = e4.align_map(images, a, e), e4.align_map(images, b, e)
         tol = ctx["tol"][e]
-        true = e1_real.true_anchors(_JOB["lists"][str(k)][e]["delta"], range(len(A.t)),
-                                    range(len(B.t)))
+        true = truth.true_anchors(_JOB["lists"][str(k)][e]["delta"], range(len(A.t)),
+                                  range(len(B.t)))
         order = references.jy_rank(A, B, *references.weights(ctx["levels"], e, ctx["c"]))
         ranks.append(dict(head, extractor=e, n_a=len(A.t), n_b=len(B.t), G=len(true),
-                          rank=_rank(order, true)))
+                          rank=truth.rank_in(order, true)))
         ex = alignment.search(Aal, Bal, *tol)
         ok, d = e4.success(images, a, b, ex["T"], rec["transform"], tol[0])
         rows.append(dict(head, extractor=e, filter="exhaustive", list="all",

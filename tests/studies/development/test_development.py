@@ -21,12 +21,6 @@ def _set(n=40, seed=9):
     return rigid.Minutiae(np.round(rng.uniform(0, 200, (n, 2))), np.round(rng.uniform(0, 360, n)))
 
 
-def test_the_rank_of_the_first_true_anchor_pair():
-    assert development._rank(np.array([2, 0, 0]), np.array([1, 5, 1]), [(0, 1)]) == 3
-    assert development._rank(np.array([2, 0]), np.array([1, 5]), []) is None
-    assert development._rank(np.array([2, 0]), np.array([1, 5]), [(7, 7)]) is None
-
-
 def _e0_dir(root, name, decl, body):
     d = os.path.join(root, "recs", "gt", name)
     os.makedirs(d)

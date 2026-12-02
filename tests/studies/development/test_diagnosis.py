@@ -37,14 +37,6 @@ def test_the_overlap_of_two_random_lists():
     assert diagnosis.random_overlap(0, 20) == 0.0
 
 
-def test_the_place_error_of_a_copy_is_0():
-    a = _set()
-    e = diagnosis.place_error(a, a, np.arange(5), np.arange(5), [10.0, 5.0], [10.0, 5.0])
-    assert e.tolist() == [0.0] * 5
-    q = diagnosis.place_order([2, 1, 0], [0, 0, 0], [1.0, 1.0, 0.5])
-    assert q.tolist() == [2, 1, 0]
-
-
 def test_a_rotation_trial_gives_the_counts_of_e1():
     a = _set()
     da = descriptor.describe(a, "square", "from_x_axis", PRM[0])

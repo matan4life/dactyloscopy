@@ -1,21 +1,7 @@
 """Tests for `implementation/studies/e2e3/tolerance_area.py`. Made-up minutiae and
 made-up numbers only."""
-import numpy as np
 
-from implementation.common import rigid
-from implementation.descriptor import descriptor
 from implementation.studies.e2e3 import tolerance_area
-
-
-def test_a_copy_keeps_its_partner_and_tiny_windows_keep_nothing_else():
-    rng = np.random.default_rng(4)
-    a = rigid.Minutiae(np.round(rng.uniform(0, 300, (30, 2))), np.round(rng.uniform(0, 360, 30)))
-    da = descriptor.describe(a, "square", "from_x_axis", float("inf"))
-    C = tolerance_area.candidate_counts(da, da, 1e-6, 1e-6)
-    # the identity: each neighbour k of i finds exactly its own copy
-    assert np.allclose(np.diag(C), 1.0)
-    wide = tolerance_area.candidate_counts(da, da, 1e6, 180.0)
-    assert np.allclose(wide, 29.0)   # every other minutia of b
 
 
 def test_the_table_takes_the_best_sigma1_of_each_sigma2():

@@ -24,9 +24,8 @@ import numpy as np
 
 from implementation.alignment import prefilter
 from implementation.common import corpus, declarations, pool, rigid, runfiles
-from implementation.descriptor import baseline, descriptor
+from implementation.descriptor import baseline, descriptor, truth
 from implementation.extraction import extraction, templates
-from implementation.studies.development import diagnosis
 from implementation.studies.e2e3 import e2e3
 from implementation.studies.ground_truth import ground_truth as gt
 
@@ -104,8 +103,8 @@ def ranked(name, A, B, ctx):
         return {"anchor_a": none, "anchor_b": none.copy(), "match_ratio": None}
     aa, ab = np.repeat(ia, len(ib)), np.tile(ib, len(ia))
     if name == "place":
-        e = diagnosis.place_error(A, B, aa, ab, da["centre"], db["centre"])
-        q = diagnosis.place_order(aa, ab, e)
+        e = truth.place_error(A, B, aa, ab, da["centre"], db["centre"])
+        q = truth.place_order(aa, ab, e)
     elif name == "random":
         q = np.random.default_rng(ctx["random_key"]).permutation(len(aa))
     else:

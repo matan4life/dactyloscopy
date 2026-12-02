@@ -18,14 +18,13 @@ import csv
 import datetime
 import gzip
 import json
-import math
 import os
 import time
 
 import numpy as np
 
 from implementation.common import corpus, declarations, matching, pool, rigid, runfiles, stats
-from implementation.descriptor import descriptor
+from implementation.descriptor import descriptor, truth
 from implementation.extraction import extraction, templates
 from implementation.studies.e1 import e1
 
@@ -47,35 +46,12 @@ def disputed_pairs(diagnose):
                   if r["main_set"] and r["near"] not in ("the image's choice", "both"))
 
 
-def true_anchors(pairs, region_a, region_b):
-    ra, rb = set(int(i) for i in region_a), set(int(j) for j in region_b)
-    return [(int(i), int(j)) for i, j in pairs if int(i) in ra and int(j) in rb]
-
-
 def rank_of(out, true):
     t = set(true)
     for q, (i, j) in enumerate(zip(out["anchor_a"], out["anchor_b"])):
         if (int(i), int(j)) in t:
             return q + 1
     return None
-
-
-def a3_differences(da, db, true):
-    """The turned differences, in degrees, of the from_minutia_direction
-    angle between each true anchor pair and each of its true neighbours."""
-    pa = {int(i): q for q, i in enumerate(da["region_minutiae"])}
-    pb = {int(j): q for q, j in enumerate(db["region_minutiae"])}
-    out = []
-    for i, j in true:
-        for k, l in true:
-            if k == i:
-                continue
-            x, y = da["angles"][pa[i], pa[k]], db["angles"][pb[j], pb[l]]
-            if math.isnan(x) or math.isnan(y):
-                continue
-            d = abs(x - y)
-            out.append(math.degrees(min(d, 2.0 * math.pi - d)))
-    return out
 
 
 def _task(k):
@@ -93,7 +69,8 @@ def _task(k):
             da = descriptor.describe(A, region, angle, side)
             db = descriptor.describe(B, region, angle, side)
             for tau in TAUS:
-                true = (true_anchors(lists[tau], da["region_minutiae"], db["region_minutiae"])
+                true = (truth.true_anchors(lists[tau], da["region_minutiae"],
+                                           db["region_minutiae"])
                         if out["anchor_pairs_defined"] else [])
                 rows.append({"a": a, "b": b, "finger": corpus.finger_of(a), "extractor": e,
                              "region": region, "angle": angle, "tau": tau,
@@ -104,7 +81,7 @@ def _task(k):
                              "n_b": len(db["region_minutiae"]), "G": len(true),
                              "rank": rank_of(out, true)})
                 if tau == "delta" and angle == "from_minutia_direction":
-                    a3[(e, region)] = a3_differences(da, db, true)
+                    a3[(e, region)] = truth.a3_differences(da, db, true)
             if (region, angle) == variants[0]:
                 ca = rigid.apply(rec["transform"], da["centre"][None])[0]
                 drift[e] = float(np.hypot(*(ca - db["centre"])))

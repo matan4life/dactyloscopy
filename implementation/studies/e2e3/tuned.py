@@ -24,9 +24,8 @@ import numpy as np
 
 from implementation.alignment import alignment, prefilter
 from implementation.common import corpus, declarations, pool, rigid, runfiles, stats
-from implementation.descriptor import baseline, descriptor
+from implementation.descriptor import baseline, descriptor, truth
 from implementation.extraction import extraction, templates
-from implementation.studies.e1 import e1_real
 from implementation.studies.e2e3 import e2e3, e4
 from implementation.studies.e2e3 import e2e3_run as run1
 
@@ -62,12 +61,6 @@ def method_of(region, angle):
 MODEL = method_of("square", "from_x_axis")
 
 
-def _true(lst, da, db):
-    if len(da["region_minutiae"]) < 2 or len(db["region_minutiae"]) < 2:
-        return []
-    return e1_real.true_anchors(lst, da["region_minutiae"], db["region_minutiae"])
-
-
 def side_key(side):
     return side if side == "all" else float(side)
 
@@ -97,7 +90,7 @@ def _grid_task(k):
                 s = e2e3.side_value(side)
                 da = descriptor.describe(A, region, "from_x_axis", s)
                 db = descriptor.describe(B, region, "from_x_axis", s)
-                true = _true(lst, da, db)
+                true = truth.true_in_regions(lst, da, db)
                 for angle in angles:
                     for side_, f, s1, s2 in _JOB["variant_settings"]:
                         if side_ != side:
@@ -108,12 +101,12 @@ def _grid_task(k):
                                          sigma2_deg=s2, k=None,
                                          n_a=len(da["region_minutiae"]),
                                          n_b=len(db["region_minutiae"]), G=len(true),
-                                         rank=run1._rank(out, true)))
+                                         rank=truth.rank_in(out, true)))
         for side in sides:
             s = e2e3.side_value(side)
             da = descriptor.describe(A, "square", "from_x_axis", s)
             db = descriptor.describe(B, "square", "from_x_axis", s)
-            true = _true(lst, da, db)
+            true = truth.true_in_regions(lst, da, db)
             for side_, kk in _JOB["baseline_settings"]:
                 if side_ != side:
                     continue
@@ -121,7 +114,7 @@ def _grid_task(k):
                 rows.append(dict(head, extractor=e, method="baseline", side_px=side,
                                  sigma1_factor=None, sigma1_px=None, sigma2_deg=None, k=kk,
                                  n_a=len(da["region_minutiae"]), n_b=len(db["region_minutiae"]),
-                                 G=len(true), rank=run1._rank(o, true)))
+                                 G=len(true), rank=truth.rank_in(o, true)))
     return rows
 
 
@@ -192,8 +185,8 @@ def _genuine_task(k):
         lists = _JOB["lists"][str(k)][e]
 
         def trues(da, db, defined=True):
-            return {tau: (e1_real.true_anchors(lists[tau], da["region_minutiae"],
-                                               db["region_minutiae"]) if defined else [])
+            return {tau: (truth.true_anchors(lists[tau], da["region_minutiae"],
+                                             db["region_minutiae"]) if defined else [])
                     for tau in TAUS}
         oc = None
         for region, angle in _JOB["variants"]:
@@ -209,11 +202,11 @@ def _genuine_task(k):
                 R = out["match_ratio"]
                 for tau in TAUS:
                     rows.append(run1._row(head, e, m, oracle, tau, da, db, tr[tau],
-                                          run1._rank(out, tr[tau]),
+                                          truth.rank_in(out, tr[tau]),
                                           max_R=float(R.max()) if len(R) else None,
                                           n_R_threshold=None, min_score=None))
                 if not oracle and angle == "from_minutia_direction":
-                    a3[(e, region)] = e1_real.a3_differences(da, db, tr["delta"])
+                    a3[(e, region)] = truth.a3_differences(da, db, tr["delta"])
                 if not oracle and m == MODEL:
                     drift[e] = float(np.hypot(*(oc - db["centre"])))
         side, kk = e2e3.side_value(S["baseline"][0]), int(S["baseline"][1])
@@ -225,7 +218,7 @@ def _genuine_task(k):
             tr = trues(da, db, o["anchor_pairs_defined"])
             for tau in TAUS:
                 rows.append(run1._row(head, e, "baseline", oracle, tau, da, db, tr[tau],
-                                      run1._rank(o, tr[tau]), max_R=None, n_R_threshold=None,
+                                      truth.rank_in(o, tr[tau]), max_R=None, n_R_threshold=None,
                                       min_score=float(o["score"][0]) if len(o["score"])
                                       else None))
     return {"rows": rows, "a3": a3, "drift": drift}

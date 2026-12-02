@@ -16,7 +16,7 @@ import math
 import numpy as np
 
 from implementation.common import stats
-from implementation.descriptor import descriptor
+from implementation.descriptor import descriptor, truth
 from implementation.studies.e1 import e1
 
 EPS = e1.EPS
@@ -24,20 +24,6 @@ SHIFT_BINS_PX = (0.0, 5.0, 10.0, 20.0, 40.0, 80.0, math.inf)   # A6: convention
 
 
 # ------------------------------------------------------------ helpers
-def place_error(a, b, anchor_a, anchor_b, centre_a, centre_b):
-    """e of each anchor pair."""
-    pa = np.asarray(a.p, float).reshape(-1, 2)[np.asarray(anchor_a, int)] - np.asarray(centre_a)
-    pb = np.asarray(b.p, float).reshape(-1, 2)[np.asarray(anchor_b, int)] - np.asarray(centre_b)
-    d = pb - pa
-    return np.hypot(d[:, 0], d[:, 1])
-
-
-def place_order(anchor_a, anchor_b, e):
-    """The anchor pairs ranked by e alone: e ascending, then anchor_a, then
-    anchor_b."""
-    return np.lexsort((np.asarray(anchor_b), np.asarray(anchor_a), np.asarray(e)))
-
-
 def random_overlap(N, K):
     """The expected overlap of two top-K lists drawn at random from N anchor
     pairs: min(K, N)^2 / N."""
@@ -63,7 +49,7 @@ def rotation_trial(a, b, source, region, prm, K=20, reciprocal=False):
     is_true = source[ab] == aa if len(aa) else np.zeros(0, bool)
     N = len(aa)
     pos = np.flatnonzero(is_true)
-    e = place_error(a, b, aa, ab, out["centre_a"], out["centre_b"])
+    e = truth.place_error(a, b, aa, ab, out["centre_a"], out["centre_b"])
     row = {"n_a": out["region_minutiae"][0], "n_b": out["region_minutiae"][1],
            "anchor_pairs_defined": bool(out["anchor_pairs_defined"]), "N": N,
            "G": int(len(pos)), "rank": _first(pos),
@@ -78,7 +64,7 @@ def rotation_trial(a, b, source, region, prm, K=20, reciprocal=False):
     else:
         row.update(G_inner=0, rank_inner=None, G_outer=0, rank_outer=None, radius_median_px=None)
     # c: the place alone
-    q = place_order(aa, ab, e)[:K]
+    q = truth.place_order(aa, ab, e)[:K]
     top = set(zip(aa[:K].tolist(), ab[:K].tolist()))
     row["overlap"] = len(top & set(zip(aa[q].tolist(), ab[q].tolist())))
     row["overlap_random"] = random_overlap(N, K)

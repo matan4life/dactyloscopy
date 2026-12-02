@@ -2,7 +2,7 @@
 import numpy as np
 
 from implementation.common import rigid
-from implementation.descriptor import baseline, descriptor
+from implementation.descriptor import baseline, descriptor, truth
 from implementation.studies.e1 import e1_real
 
 
@@ -27,8 +27,8 @@ def test_the_identity_copy_scores_0_and_comes_first():
     da = descriptor.describe(a, "square", "from_x_axis", 160.0)
     db = descriptor.describe(b, "square", "from_x_axis", 160.0)
     copy = {int(s): q for q, s in enumerate(perm)}
-    true = e1_real.true_anchors([(i, copy[i]) for i in range(len(a.t))],
-                                da["region_minutiae"], db["region_minutiae"])
+    true = truth.true_anchors([(i, copy[i]) for i in range(len(a.t))],
+                              da["region_minutiae"], db["region_minutiae"])
     for k in baseline.K_VALUES:
         o = baseline.order(da, db, k)
         assert o["anchor_pairs_defined"] and o["k_used"] == k

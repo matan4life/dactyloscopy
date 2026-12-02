@@ -25,11 +25,10 @@ from fractions import Fraction
 import numpy as np
 
 from implementation.common import corpus, declarations, pool, runfiles, stats
+from implementation.descriptor import truth
 from implementation.extraction import extraction, templates
 from implementation.references import references
-from implementation.studies.e1 import e1_real
 from implementation.studies.e2e3 import e2e3, e4
-from implementation.studies.e2e3.e2e3_run import _rank
 
 MODULES = (
     "implementation/references/references.py",
@@ -55,12 +54,12 @@ def _task(k):
     for e in templates.EXTRACTORS:
         A, B = images[a][e]["all"], images[b][e]["all"]
         Aal, Bal = images[a][e]["align"], images[b][e]["align"]
-        true = e1_real.true_anchors(_JOB["lists"][str(k)][e]["delta"], range(len(A.t)),
-                                    range(len(B.t)))
+        true = truth.true_anchors(_JOB["lists"][str(k)][e]["delta"], range(len(A.t)),
+                                  range(len(B.t)))
         for c in references.C_GRID:
             order = references.jy_rank(A, B, *references.weights(levels, e, c))
             jy.append(dict(head, extractor=e, c=c, n_a=len(A.t), n_b=len(B.t), G=len(true),
-                           rank=_rank(order, true)))
+                           rank=truth.rank_in(order, true)))
         tol = _JOB["tol"][e]
         for m in references.M_GRID:
             peaks = references.hough(Aal, Bal, m * tol[1], m * tol[0], max(HOUGH_K))

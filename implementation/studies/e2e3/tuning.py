@@ -24,9 +24,8 @@ import time
 import numpy as np
 
 from implementation.common import corpus, declarations, pool, runfiles, stats
-from implementation.descriptor import descriptor
+from implementation.descriptor import descriptor, truth
 from implementation.extraction import extraction, templates
-from implementation.studies.development import development
 from implementation.studies.e2e3 import e2e3
 
 MODULE = "implementation/studies/e2e3/tuning.py"
@@ -81,7 +80,7 @@ def _task(k):
             s = e2e3.side_value(side)
             da = descriptor.describe(A, *e2e3.MODEL, s)
             db = descriptor.describe(B, *e2e3.MODEL, s)
-            true = development._true(lst, da, db)
+            true = truth.true_in_regions(lst, da, db)
             for side_, f, s1, s2 in _JOB["settings"]:
                 if side_ != side:
                     continue
@@ -90,7 +89,7 @@ def _task(k):
                                  sigma1_px=s1, sigma2_deg=s2,
                                  n_a=len(da["region_minutiae"]), n_b=len(db["region_minutiae"]),
                                  G=len(true),
-                                 rank=development._rank(out["anchor_a"], out["anchor_b"], true)))
+                                 rank=truth.rank(out["anchor_a"], out["anchor_b"], true)))
     return rows
 
 

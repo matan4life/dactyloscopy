@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from implementation.common import declarations, rigid, stats
-from implementation.descriptor import descriptor
+from implementation.descriptor import descriptor, truth
 from implementation.studies.e1 import e1, e1_copies, e1_real
 
 PRM = (160.0, 9.0, 48.0)
@@ -169,7 +169,7 @@ def test_the_disputed_pairs_of_the_image_test():
 
 
 def test_true_anchors_and_their_rank():
-    true = e1_real.true_anchors([[0, 1], [2, 3], [4, 5]], [0, 2], [1, 5])
+    true = truth.true_anchors([[0, 1], [2, 3], [4, 5]], [0, 2], [1, 5])
     assert true == [(0, 1)]
     out = {"anchor_a": np.array([2, 0, 0]), "anchor_b": np.array([1, 5, 1])}
     assert e1_real.rank_of(out, true) == 3
@@ -183,11 +183,3 @@ def test_p7_compares_by_finger():
     out = e1_real.p7(real, joint, ["1", "2"], idx)
     assert out["real_hit20"] == 0.25 and out["joint_hit20"] == 1.0
     assert out["difference"] == -0.75 and out["holds"]
-
-
-def test_the_a3_differences_of_one_impression_with_itself():
-    a = _set()
-    d = descriptor.describe(a, "disk", "from_minutia_direction", PRM[0])
-    true = [(int(i), int(i)) for i in d["region_minutiae"][:5]]
-    got = e1_real.a3_differences(d, d, true)
-    assert len(got) == 20 and max(got) == 0.0
