@@ -16,7 +16,7 @@
 id = "REFERENCES-DB1A"
 version = 1
 date = "2026-12-02"
-status = "draft"
+status = "approved"
 brief = "RECS-6, 2026-12-02, with its decisions after Step 0"
 history = [
   "Step 0 first chose c = 0.25 and m = 0.5, both on the lower edge of their grids (6cb146a). The brief then added c = 0.125 and m = 0.25 once (9548471).",
