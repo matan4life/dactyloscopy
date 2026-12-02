@@ -307,6 +307,20 @@ run experiments. The rules of an experiment are in its declaration under
 - Outputs: `derived/recs/tolerance-area/<subset>/` and
   `runs/<date>-<subset>-tolerance-area-<rev7>/results.json`.
 
+## `make cascade` and `make cascade-check` (CASCADE-DB1A)
+
+- Code: `implementation/library/cascade.py`. It reads the E4 rows and times
+  that the two runs recorded, and computes no E4 search again.
+- Each csv.gz must digest to the sha256 in its run record. Step 1 stops and
+  lists each filter, K and extractor that lacks a row.
+- The one new computation is the ridge period of the pairs with a false
+  accept, by `gt_pilot.Pair` from the images.
+- The times come from recorded files, so they stay in `result`.
+- `make cascade` runs on fvc2002/DB1_A and refuses a dirty tree.
+  `make cascade-check` runs on fvc2002/DB1_B and writes no tracked file.
+- Outputs: `derived/recs/cascade/<subset>/` (record, rows, `figure.svg`) and
+  `runs/<date>-fvc2002_DB1_A-cascade-<rev7>/results.json`.
+
 ## `make gt-backends`
 
 - Code: `implementation/library/gt_backends.py`. It feeds nothing.
