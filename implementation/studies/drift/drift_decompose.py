@@ -36,11 +36,9 @@ import time
 
 import numpy as np
 
-from implementation.common import corpus, matching
+from implementation.common import corpus, matching, runfiles
 from implementation.extraction import extraction
-from implementation.studies.cascade import cascade
 from implementation.studies.drift import drift
-from implementation.studies.e1 import e1
 from implementation.studies.ground_truth import ground_truth as gt
 from implementation.studies.e2e3 import tuned
 
@@ -234,7 +232,8 @@ def run(repo_root, derived_root, log=print):
         raise ValueError("%s is provisional or from a dirty tree" % SOURCE[0])
     sha = src["result"]["files_sha256"][SOURCE[2]]
     tag = SUBSET.replace("/", "_")
-    comps = cascade.read_csv(os.path.join(derived_root, "recs", SOURCE[1], tag, SOURCE[2]), sha)
+    comps = runfiles.read_csv_gz(os.path.join(derived_root, "recs", SOURCE[1], tag, SOURCE[2]),
+                                 sha)
     log("%d comparisons" % len(comps))
     rows = [one(r) for r in comps]
     cells = tables(rows)
@@ -249,7 +248,7 @@ def run(repo_root, derived_root, log=print):
     out = os.path.join(derived_root, "recs", "drift-decompose", tag)
     partial = out + ".partial"
     os.makedirs(partial, exist_ok=True)
-    result["files_sha256"] = {"decompose.csv.gz": e1._csv_gz(
+    result["files_sha256"] = {"decompose.csv.gz": runfiles.write_csv_gz(
         os.path.join(partial, "decompose.csv.gz"), FIELDS, rows)}
     sources = {"record": SOURCE[0], "record_sha256": corpus.sha256_of(record_path),
                "file": SOURCE[2], "content_sha256": sha}
@@ -260,8 +259,8 @@ def run(repo_root, derived_root, log=print):
               "brief": "RECS-7", "code": code, "sources": sources,
               "manifests_verified_before_run": verified, "result": result,
               "wall_seconds": time.time() - started}
-    gt._dump(os.path.join(partial, "record.json"), record)
-    outcome = e1.settle(out, partial)
+    runfiles.write_json(os.path.join(partial, "record.json"), record)
+    outcome = runfiles.settle(out, partial)
     rid = "%s-%s-drift-decompose-%s" % (datetime.date.today().strftime("%Y%m%d"), tag,
                                         code["revision"][:7])
     d = os.path.join(repo_root, "runs", rid)
@@ -280,6 +279,6 @@ def run(repo_root, derived_root, log=print):
         path += " (kept; not replaced)"
     else:
         os.makedirs(d, exist_ok=True)
-        gt._dump(path, tracked)
+        runfiles.write_json(path, tracked)
     log("%s: %s" % (outcome, out))
     return outcome, out, record, path

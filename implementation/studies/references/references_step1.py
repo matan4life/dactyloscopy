@@ -26,7 +26,7 @@ import time
 import numpy as np
 
 from implementation.alignment import alignment, prefilter
-from implementation.common import corpus, pool
+from implementation.common import corpus, pool, runfiles
 from implementation.descriptor import descriptor
 from implementation.extraction import extraction
 from implementation.references import references
@@ -36,7 +36,7 @@ from implementation.studies.e2e3 import e2e3, e4
 from implementation.common import e2e3_stats as st
 from implementation.studies.ground_truth import ground_truth as gt
 from implementation.studies.e2e3 import tuned
-from implementation.studies.e2e3.e2e3_run import _rank, cpu_model
+from implementation.studies.e2e3.e2e3_run import _rank
 
 DECLARATION = "experiments/REFERENCES-DB1A.toml"
 MODULES = ("implementation/references/references.py",
@@ -101,8 +101,9 @@ def comparator_ranks(decl, repo_root, derived_root, subset_id, main):
     for run, (key, kind) in RUNS[subset_id].items():
         record = e2e3.read_source(decl, repo_root, derived_root, key)
         sha = record["result"]["files_sha256"]["genuine.csv.gz"]
-        rows = cascade.read_csv(os.path.join(derived_root, "recs", kind, tag, "genuine.csv.gz"),
-                                sha)
+        rows = runfiles.read_csv_gz(os.path.join(derived_root, "recs", kind, tag,
+                                                 "genuine.csv.gz"),
+                                    sha)
         methods = {m: n for n, r, m in COMPARATORS if r == run}
         for r in rows:
             name = methods.get(r["method"])
@@ -411,7 +412,7 @@ def run(repo_root, derived_root, subset_id, log=print):
     else:
         result["directions"] = _keyed(tuned.predictions_from(comps))
         timing["directions"] = _keyed(tuned.predictions_from(tcomps))
-    timing["cpu"] = cpu_model()
+    timing["cpu"] = runfiles.cpu_model()
 
     code["modules"] = {x: corpus.sha256_of(os.path.join(repo_root, x)) for x in MODULES}
     code["references_kernel"] = references.info()
@@ -423,10 +424,12 @@ def run(repo_root, derived_root, subset_id, log=print):
     partial = out + ".partial"
     os.makedirs(partial, exist_ok=True)
     result["files_sha256"] = {
-        "ranks.csv.gz": e1._csv_gz(os.path.join(partial, "ranks.csv.gz"), RANK_FIELDS, ranks),
-        "e4.csv.gz": e1._csv_gz(os.path.join(partial, "e4.csv.gz"), E4_FIELDS, rows)}
+        "ranks.csv.gz": runfiles.write_csv_gz(os.path.join(partial, "ranks.csv.gz"), RANK_FIELDS,
+                                              ranks),
+        "e4.csv.gz": runfiles.write_csv_gz(os.path.join(partial, "e4.csv.gz"), E4_FIELDS, rows)}
     timing["files_sha256"] = {
-        "times.csv.gz": e1._csv_gz(os.path.join(partial, "times.csv.gz"), TIME_FIELDS, times)}
+        "times.csv.gz": runfiles.write_csv_gz(os.path.join(partial, "times.csv.gz"), TIME_FIELDS,
+                                              times)}
     record = {"record": {"kind": "reference methods, step 1",
                          "created": datetime.date.today().isoformat(),
                          "provisional": provisional},
@@ -434,8 +437,8 @@ def run(repo_root, derived_root, subset_id, log=print):
               "manifests_verified_before_run": data["verified"], "inputs": data["inputs"],
               "code": code, "sources_sha256": sources, "result": result, "times": timing,
               "wall_seconds": time.time() - started}
-    gt._dump(os.path.join(partial, "record.json"), record)
-    outcome = e1.settle(out, partial)
+    runfiles.write_json(os.path.join(partial, "record.json"), record)
+    outcome = runfiles.settle(out, partial)
     rid = "%s-%s-references-step1-%s" % (datetime.date.today().strftime("%Y%m%d"), tag,
                                          code["revision"][:7])
     d = os.path.join(repo_root, "runs", rid)
@@ -457,6 +460,6 @@ def run(repo_root, derived_root, subset_id, log=print):
         path += " (kept; not replaced)"
     else:
         os.makedirs(d, exist_ok=True)
-        gt._dump(path, tracked)
+        runfiles.write_json(path, tracked)
     log("%s: %s" % (outcome, out))
     return outcome, out, record, path

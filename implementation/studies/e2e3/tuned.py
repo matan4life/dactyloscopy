@@ -23,7 +23,7 @@ import time
 import numpy as np
 
 from implementation.alignment import alignment, prefilter
-from implementation.common import corpus, pool, rigid
+from implementation.common import corpus, pool, rigid, runfiles
 from implementation.descriptor import baseline, descriptor
 from implementation.extraction import extraction
 from implementation.studies.e1 import e1, e1_real
@@ -690,7 +690,7 @@ def run_step0(repo_root, derived_root, log=print):
                               for k, v in sorted(preds.items())],
               "s_d_px": sd, "stops": []}
     times = {"note": "measurements of the machine: a rerun reports them and does not compare "
-                     "them", "cpu": run1.cpu_model(),
+                     "them", "cpu": runfiles.cpu_model(),
              "prefilter_options": options, "prefilter": pre, "e4_prediction": e4_pred,
              "prefilter_times": [dict(filter=n, list=l, extractor=e, **v)
                                  for (n, l, e), v in sorted(s_med.items())],
@@ -763,7 +763,7 @@ def run_step1(repo_root, derived_root, log=print):
     else:
         tm["e4_prediction"] = {"predicted": "no prediction", "holds": None}
     tm["prefilter"] = pre
-    tm["cpu"] = run1.cpu_model()
+    tm["cpu"] = runfiles.cpu_model()
     tm["note"] = "measurements of the machine: a rerun reports them and does not compare them"
     step0 = {"path": os.path.relpath(path0, repo_root), "sha256": corpus.sha256_of(path0)}
     return _write(repo_root, derived_root, SUBSET_A, decl_ref, data, code, provisional
@@ -788,9 +788,9 @@ def _write(repo_root, derived_root, subset, decl_ref, data, code, provisional, s
     out = os.path.join(derived_root, "recs", "tuned", tag)
     partial = out + ".partial"
     os.makedirs(partial, exist_ok=True)
-    result["files_sha256"] = {n: e1._csv_gz(os.path.join(partial, n), f, r)
+    result["files_sha256"] = {n: runfiles.write_csv_gz(os.path.join(partial, n), f, r)
                               for n, (f, r) in files.items()}
-    times["files_sha256"] = {n: e1._csv_gz(os.path.join(partial, n), f, r)
+    times["files_sha256"] = {n: runfiles.write_csv_gz(os.path.join(partial, n), f, r)
                              for n, (f, r) in time_files.items()}
     record = {"record": {"kind": "E2E3-DB1A-tuned " + kind,
                          "created": datetime.date.today().isoformat(),
@@ -799,8 +799,8 @@ def _write(repo_root, derived_root, subset, decl_ref, data, code, provisional, s
               "manifests_verified_before_run": data["verified"], "inputs": data["inputs"],
               "code": code, "sources_sha256": sources, "step0": step0, "result": result,
               "times": times, "wall_seconds": time.time() - started}
-    gt._dump(os.path.join(partial, "record.json"), record)
-    outcome = e1.settle(out, partial)
+    runfiles.write_json(os.path.join(partial, "record.json"), record)
+    outcome = runfiles.settle(out, partial)
     tracked = write_tracked(repo_root, subset, record, kind)
     log("%s: %s" % (outcome, out))
     return outcome, out, record, tracked
@@ -832,5 +832,5 @@ def write_tracked(repo_root, subset, record, kind):
     if os.path.exists(path):
         return path + " (kept; not replaced)"
     os.makedirs(d, exist_ok=True)
-    gt._dump(path, tracked)
+    runfiles.write_json(path, tracked)
     return path

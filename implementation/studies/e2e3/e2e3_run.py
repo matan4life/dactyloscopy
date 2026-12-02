@@ -30,7 +30,7 @@ import time
 import numpy as np
 
 from implementation.alignment import alignment, prefilter
-from implementation.common import corpus, pool, rigid
+from implementation.common import corpus, pool, rigid, runfiles
 from implementation.descriptor import baseline, descriptor
 from implementation.extraction import extraction
 from implementation.studies.development import diagnosis
@@ -368,17 +368,6 @@ def timing_pass(main, log):
         if (n + 1) % 500 == 0:
             log("timing: %d of %d pairs" % (n + 1, len(main)))
     return keep
-
-
-def cpu_model():
-    try:
-        with open("/proc/cpuinfo", encoding="utf-8") as fp:
-            for ln in fp:
-                if ln.startswith("model name"):
-                    return ln.split(":", 1)[1].strip()
-    except OSError:
-        pass
-    return None
 
 
 # ------------------------------------------------------------ tables
@@ -835,7 +824,7 @@ def run(repo_root, derived_root, subset_id=SUBSET, log=print):
         "oracle_minus_published": e4_versus(e4_by, "oracle", "published", "20", fingers, idx)}}
     res["predictions"] = predictions(res, variants)
     res["stops"] = stops
-    timing = dict(time_tables(times, e4_cells, k_list), cpu=cpu_model(),
+    timing = dict(time_tables(times, e4_cells, k_list), cpu=runfiles.cpu_model(),
                   note="measurements of the machine: a rerun reports them and does not "
                        "compare them")
 
@@ -851,15 +840,17 @@ def run(repo_root, derived_root, subset_id=SUBSET, log=print):
     partial = out + ".partial"
     os.makedirs(partial, exist_ok=True)
     res["files_sha256"] = {
-        "genuine.csv.gz": e1._csv_gz(os.path.join(partial, "genuine.csv.gz"), GENUINE_FIELDS,
-                                     rows),
-        "impostors.csv.gz": e1._csv_gz(os.path.join(partial, "impostors.csv.gz"),
-                                       IMPOSTOR_FIELDS, imp_rows),
-        "place.csv.gz": e1._csv_gz(os.path.join(partial, "place.csv.gz"), PLACE_FIELDS, place),
-        "synthetic.csv.gz": e1._csv_gz(os.path.join(partial, "synthetic.csv.gz"),
-                                       SYNTHETIC_FIELDS, trials),
-        "e4.csv.gz": e1._csv_gz(os.path.join(partial, "e4.csv.gz"), E4_FIELDS, e4_rows)}
-    timing["file_sha256"] = e1._csv_gz(os.path.join(partial, "times.csv.gz"), TIME_FIELDS, times)
+        "genuine.csv.gz": runfiles.write_csv_gz(os.path.join(partial, "genuine.csv.gz"),
+                                                GENUINE_FIELDS, rows),
+        "impostors.csv.gz": runfiles.write_csv_gz(os.path.join(partial, "impostors.csv.gz"),
+                                                  IMPOSTOR_FIELDS, imp_rows),
+        "place.csv.gz": runfiles.write_csv_gz(os.path.join(partial, "place.csv.gz"), PLACE_FIELDS,
+                                              place),
+        "synthetic.csv.gz": runfiles.write_csv_gz(os.path.join(partial, "synthetic.csv.gz"),
+                                                  SYNTHETIC_FIELDS, trials),
+        "e4.csv.gz": runfiles.write_csv_gz(os.path.join(partial, "e4.csv.gz"), E4_FIELDS, e4_rows)}
+    timing["file_sha256"] = runfiles.write_csv_gz(os.path.join(partial, "times.csv.gz"),
+                                                  TIME_FIELDS, times)
     record = {"record": {"kind": "E2E3 step 1" + (" check" if check else ""),
                          "created": datetime.date.today().isoformat(),
                          "provisional": provisional},
@@ -872,8 +863,8 @@ def run(repo_root, derived_root, subset_id=SUBSET, log=print):
                          "sha256": corpus.sha256_of(gate_path)},
               "seed": seed, "parameters": dict(d), "result": res, "times": timing,
               "wall_seconds": time.time() - started}
-    gt._dump(os.path.join(partial, "record.json"), record)
-    outcome = e1.settle(out, partial)
+    runfiles.write_json(os.path.join(partial, "record.json"), record)
+    outcome = runfiles.settle(out, partial)
     tracked = None if check else write_tracked(repo_root, record, len(main),
                                                len(data["impostors"]))
     log("%s: %s" % (outcome, out))
@@ -911,5 +902,5 @@ def write_tracked(repo_root, record, n_genuine, n_impostor):
     if os.path.exists(path):
         return path + " (kept; not replaced)"
     os.makedirs(d, exist_ok=True)
-    gt._dump(path, tracked)
+    runfiles.write_json(path, tracked)
     return path

@@ -18,17 +18,14 @@ Outputs: `derived/recs/cascade/<subset>/`; on fvc2002/DB1_A also
 checks the code only and writes no tracked file.
 """
 import collections
-import csv
 import datetime
-import gzip
 import hashlib
-import io
 import os
 import time
 
 import numpy as np
 
-from implementation.common import corpus, pool
+from implementation.common import corpus, pool, runfiles
 from implementation.extraction import extraction
 from implementation.studies.e1 import e1
 from implementation.studies.e2e3 import e2e3, e4
@@ -84,17 +81,6 @@ def k_min_levels(decl, e0_record, subset_id):
     return out, main
 
 
-def read_csv(path, sha256):
-    """The rows of a csv.gz whose content digests to `sha256`."""
-    with gzip.open(path, "rb") as fp:
-        raw = fp.read()
-    got = hashlib.sha256(raw).hexdigest()
-    if got != sha256:
-        raise ValueError("%s: the content digests to %s, its record says %s"
-                         % (path, got, sha256))
-    return list(csv.DictReader(io.StringIO(raw.decode("utf-8"))))
-
-
 def file_digests(record):
     """The sha256 of e4.csv.gz and times.csv.gz that a run record names."""
     times = record["times"]
@@ -109,8 +95,8 @@ def load_runs(decl, repo_root, derived_root, subset_id):
         record = e2e3.read_source(decl, repo_root, derived_root, name)
         e4_sha, t_sha = file_digests(record)
         d = os.path.join(derived_root, "recs", kind, tag)
-        out[run] = {"e4": read_csv(os.path.join(d, "e4.csv.gz"), e4_sha),
-                    "times": read_csv(os.path.join(d, "times.csv.gz"), t_sha),
+        out[run] = {"e4": runfiles.read_csv_gz(os.path.join(d, "e4.csv.gz"), e4_sha),
+                    "times": runfiles.read_csv_gz(os.path.join(d, "times.csv.gz"), t_sha),
                     "provisional": bool(record.get("provisional")
                                         or record.get("record", {}).get("provisional"))}
     return out
@@ -479,7 +465,8 @@ def run(repo_root, derived_root, subset_id, log=print):
     with open(os.path.join(partial, "figure.svg"), "w", encoding="utf-8", newline="\n") as fp:
         fp.write(svg)
     result["files_sha256"] = {
-        "rows.csv.gz": e1._csv_gz(os.path.join(partial, "rows.csv.gz"), ROW_FIELDS, flat),
+        "rows.csv.gz": runfiles.write_csv_gz(os.path.join(partial, "rows.csv.gz"), ROW_FIELDS,
+                                             flat),
         "figure.svg": hashlib.sha256(svg.encode("utf-8")).hexdigest()}
     record = {"record": {"kind": "cascade" if strict else "cascade, check of the code",
                          "created": datetime.date.today().isoformat(),
@@ -488,8 +475,8 @@ def run(repo_root, derived_root, subset_id, log=print):
               "manifests_verified_before_run": data["verified"], "inputs": data["inputs"],
               "code": code, "sources_sha256": sources, "result": result,
               "wall_seconds": time.time() - started}
-    gt._dump(os.path.join(partial, "record.json"), record)
-    outcome_ = e1.settle(out, partial)
+    runfiles.write_json(os.path.join(partial, "record.json"), record)
+    outcome_ = runfiles.settle(out, partial)
     path = None
     if strict:
         rid = "%s-%s-cascade-%s" % (datetime.date.today().strftime("%Y%m%d"), tag,
@@ -510,6 +497,6 @@ def run(repo_root, derived_root, subset_id, log=print):
             path += " (kept; not replaced)"
         else:
             os.makedirs(d, exist_ok=True)
-            gt._dump(path, tracked)
+            runfiles.write_json(path, tracked)
     log("%s: %s" % (outcome_, out))
     return outcome_, out, record, path

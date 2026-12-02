@@ -42,7 +42,7 @@ import time
 
 import numpy as np
 
-from implementation.common import corpus, pool, rigid
+from implementation.common import corpus, pool, rigid, runfiles
 from implementation.descriptor import descriptor
 from implementation.extraction import cross_extractor, extraction
 from implementation.studies.development import diagnosis
@@ -219,7 +219,8 @@ def _write(repo_root, derived_root, subset_id, kind, label, decl_ref, data, sour
     out = os.path.join(derived_root, "recs", kind, tag)
     partial = out + ".partial"
     os.makedirs(partial, exist_ok=True)
-    result["files_sha256"] = {name: e1._csv_gz(os.path.join(partial, name), fields, rows)
+    result["files_sha256"] = {name: runfiles.write_csv_gz(os.path.join(partial, name), fields,
+                                                          rows)
                               for name, (fields, rows) in files.items()}
     for name, write in (streams or {}).items():
         result["files_sha256"][name] = write(os.path.join(partial, name))
@@ -232,8 +233,8 @@ def _write(repo_root, derived_root, subset_id, kind, label, decl_ref, data, sour
               "manifests_verified_before_run": data["verified"], "inputs": data["inputs"],
               "code": code, "sources_sha256": sources, "result": result,
               "wall_seconds": time.time() - started}
-    gt._dump(os.path.join(partial, "record.json"), record)
-    outcome = e1.settle(out, partial)
+    runfiles.write_json(os.path.join(partial, "record.json"), record)
+    outcome = runfiles.settle(out, partial)
     rid = "%s-%s-%s-%s" % (datetime.date.today().strftime("%Y%m%d"), tag, kind,
                            code["revision"][:7])
     d = os.path.join(repo_root, "runs", rid)
@@ -252,7 +253,7 @@ def _write(repo_root, derived_root, subset_id, kind, label, decl_ref, data, sour
         path += " (kept; not replaced)"
     else:
         os.makedirs(d, exist_ok=True)
-        gt._dump(path, tracked)
+        runfiles.write_json(path, tracked)
     log("%s: %s" % (outcome, out))
     return outcome, out, record, path
 
@@ -493,7 +494,7 @@ def controlled_tables(rows, fingers, idx):
 
 
 def _csv_sha(fields, rows):
-    """The sha256 of the CSV text that `e1._csv_gz` would write."""
+    """The sha256 of the CSV text that `runfiles.write_csv_gz` would write."""
     import csv
     import hashlib
     import io
@@ -507,7 +508,7 @@ def _csv_sha(fields, rows):
 
 def write_true_pairs(path, items):
     """Write the Step 1d rows, [(head, (anchor_a, anchor_b, share, delta))],
-    as `e1._csv_gz` would, in chunks; return the sha256 of the text."""
+    as `runfiles.write_csv_gz` would, in chunks; return the sha256 of the text."""
     import csv
     import gzip
     import hashlib

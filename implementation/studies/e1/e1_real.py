@@ -24,7 +24,7 @@ import time
 
 import numpy as np
 
-from implementation.common import corpus, matching, pool, rigid
+from implementation.common import corpus, matching, pool, rigid, runfiles
 from implementation.descriptor import descriptor
 from implementation.extraction import cross_extractor, extraction
 from implementation.studies.e1 import e1
@@ -271,7 +271,7 @@ def run(repo_root, subset_id, derived_root, log=print):
     out = os.path.join(derived_root, "recs", "e1-real", subset_id.replace("/", "_"))
     partial = out + ".partial"
     os.makedirs(partial, exist_ok=True)
-    rows_sha = e1._csv_gz(os.path.join(partial, "rows.csv.gz"), ROW_FIELDS, rows)
+    rows_sha = runfiles.write_csv_gz(os.path.join(partial, "rows.csv.gz"), ROW_FIELDS, rows)
     result = {"pairs_with_a_ground_truth": len(ks),
               "main_set": sum(1 for k in ks if e0["pairs"][k].get("main_set")),
               "rows_csv_sha256": rows_sha, "a3_gate": gate, "stops": stops,
@@ -292,8 +292,8 @@ def run(repo_root, subset_id, derived_root, log=print):
               "diagnose": {"sha256": corpus.sha256_of(diag_path)},
               "seed": decl["random"]["seed"], "parameters": dict(decl["descriptor"]),
               "result": result, "wall_seconds": time.time() - started}
-    gt._dump(os.path.join(partial, "record.json"), record)
-    outcome = e1.settle(out, partial)
+    runfiles.write_json(os.path.join(partial, "record.json"), record)
+    outcome = runfiles.settle(out, partial)
     tracked = write_tracked(repo_root, subset_id, record, decl_ref)
     log("%s: %s" % (outcome, out))
     return outcome, out, record, tracked
@@ -326,5 +326,5 @@ def write_tracked(repo_root, subset_id, record, decl_ref):
     if os.path.exists(path):
         return path + " (kept; not replaced)"
     os.makedirs(d, exist_ok=True)
-    gt._dump(path, tracked)
+    runfiles.write_json(path, tracked)
     return path

@@ -25,11 +25,9 @@ import time
 
 import numpy as np
 
-from implementation.common import corpus, matching
+from implementation.common import corpus, matching, runfiles
 from implementation.extraction import extraction
-from implementation.studies.cascade import cascade
 from implementation.studies.drift import drift
-from implementation.studies.e1 import e1
 from implementation.studies.drift import drift_decompose as dd
 from implementation.studies.ground_truth import ground_truth as gt
 from implementation.studies.e2e3 import tuned
@@ -58,8 +56,8 @@ def _read(repo_root, derived_root, record, kind):
     if rec["provisional"] or rec["dirty"]:
         raise ValueError("%s is provisional or from a dirty tree" % record)
     sha = rec["result"]["files_sha256"][FILE]
-    rows = cascade.read_csv(os.path.join(derived_root, "recs", kind,
-                                         SUBSET.replace("/", "_"), FILE), sha)
+    rows = runfiles.read_csv_gz(os.path.join(derived_root, "recs", kind,
+                                             SUBSET.replace("/", "_"), FILE), sha)
     return rows, {"record": record, "record_sha256": corpus.sha256_of(path), "file": FILE,
                   "content_sha256": sha}
 
@@ -252,8 +250,9 @@ def run(repo_root, derived_root, log=print):
     out = os.path.join(derived_root, "recs", "drift-step1", tag)
     partial = out + ".partial"
     os.makedirs(partial, exist_ok=True)
-    result["files_sha256"] = {"sides.csv.gz": e1._csv_gz(os.path.join(partial, "sides.csv.gz"),
-                                                         FIELDS, side_rows)}
+    result["files_sha256"] = {"sides.csv.gz": runfiles.write_csv_gz(os.path.join(partial,
+                                                                                 "sides.csv.gz"),
+                                                                    FIELDS, side_rows)}
     sources = {"extended": ext_src, "first": first_src}
     record = {"record": {"kind": "drift, Step 1 of RECS-7B",
                          "created": datetime.date.today().isoformat(),
@@ -262,8 +261,8 @@ def run(repo_root, derived_root, log=print):
               "brief": "RECS-7B", "code": code, "sources": sources,
               "manifests_verified_before_run": verified, "result": result,
               "wall_seconds": time.time() - started}
-    gt._dump(os.path.join(partial, "record.json"), record)
-    outcome = e1.settle(out, partial)
+    runfiles.write_json(os.path.join(partial, "record.json"), record)
+    outcome = runfiles.settle(out, partial)
     with open(os.path.join(repo_root, FIRST[0]), encoding="utf-8") as fp:
         src = json.load(fp)
     rid = "%s-%s-drift-step1-%s" % (datetime.date.today().strftime("%Y%m%d"), tag,
@@ -283,6 +282,6 @@ def run(repo_root, derived_root, log=print):
         path += " (kept; not replaced)"
     else:
         os.makedirs(d, exist_ok=True)
-        gt._dump(path, tracked)
+        runfiles.write_json(path, tracked)
     log("%s: %s" % (outcome, out))
     return outcome, out, record, path

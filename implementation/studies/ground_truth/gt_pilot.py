@@ -26,7 +26,7 @@ import os
 import numpy as np
 from PIL import Image
 
-from implementation.common import corpus
+from implementation.common import corpus, runfiles
 from implementation.extraction import cross_extractor
 from implementation.studies.ground_truth import ground_truth as gt
 from implementation.common import matching, rigid
@@ -259,6 +259,6 @@ def run(repo_root, subset_id, derived_root):
               "conventions": CONVENTIONS, "code": code, "result": result}
     out = os.path.join(derived_root, "recs", "pilot", subset_id.replace("/", "_"))
     os.makedirs(out, exist_ok=True)
-    gt._dump(os.path.join(out, "pilot.json"), record)
-    gt._dump(os.path.join(out, "pairs.json"), per_pair)
+    runfiles.write_json(os.path.join(out, "pilot.json"), record)
+    runfiles.write_json(os.path.join(out, "pairs.json"), per_pair)
     return out, record

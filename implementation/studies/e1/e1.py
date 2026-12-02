@@ -17,9 +17,7 @@ Outputs: `derived/recs/e1/<subset>/` and `runs/<date>-<subset>-E1-<rev7>/results
 """
 import csv
 import datetime
-import gzip
 import hashlib
-import io
 import json
 import math
 import os
@@ -28,7 +26,7 @@ import tomllib
 
 import numpy as np
 
-from implementation.common import corpus, matching, pool
+from implementation.common import corpus, matching, pool, runfiles
 from implementation.descriptor import descriptor
 from implementation.extraction import cross_extractor, extraction
 from implementation.studies.e1 import e1_copies, e1_levels
@@ -564,19 +562,6 @@ def predictions(rows, decl, fingers, idx, variants):
 
 
 # ------------------------------------------------------------ outputs
-def _csv_gz(path, fields, rows):
-    buf = io.StringIO()
-    w = csv.DictWriter(buf, fieldnames=fields, lineterminator="\n")
-    w.writeheader()
-    for r in rows:
-        w.writerow({k: r.get(k) for k in fields})
-    data = buf.getvalue().encode("utf-8")
-    with open(path, "wb") as raw:
-        with gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as fp:
-            fp.write(data)
-    return hashlib.sha256(data).hexdigest()
-
-
 def _csv(path, fields, rows):
     with open(path, "w", encoding="utf-8", newline="\n") as fp:
         w = csv.DictWriter(fp, fieldnames=fields, lineterminator="\n")
@@ -726,8 +711,9 @@ def run(repo_root, subset_id, derived_root, log=print):
     out = os.path.join(derived_root, "recs", "e1", subset_id.replace("/", "_"))
     partial = out + ".partial"
     os.makedirs(partial, exist_ok=True)
-    rows_sha = _csv_gz(os.path.join(partial, "trials.csv.gz"), ROW_FIELDS, rows)
-    trues_sha = _csv_gz(os.path.join(partial, "true_anchor_pairs.csv.gz"), TRUE_FIELDS, trues)
+    rows_sha = runfiles.write_csv_gz(os.path.join(partial, "trials.csv.gz"), ROW_FIELDS, rows)
+    trues_sha = runfiles.write_csv_gz(os.path.join(partial, "true_anchor_pairs.csv.gz"),
+                                      TRUE_FIELDS, trues)
     figures(os.path.join(partial, "figures"), cells, decl, lev_rec["levels"])
     result = {"trials": len(rows), "true_anchor_pairs": len(trues),
               "trials_csv_sha256": rows_sha, "true_anchor_pairs_csv_sha256": trues_sha,
@@ -746,30 +732,11 @@ def run(repo_root, subset_id, derived_root, log=print):
               "e0": {"record_sha256": e0["record_sha256"]},
               "seed": decl["random"]["seed"], "parameters": dict(decl["descriptor"]),
               "result": result, "wall_seconds": time.time() - started}
-    gt._dump(os.path.join(partial, "record.json"), record)
-    outcome = settle(out, partial)
+    runfiles.write_json(os.path.join(partial, "record.json"), record)
+    outcome = runfiles.settle(out, partial)
     tracked = write_tracked(repo_root, subset_id, record, decl_ref)
     log("%s: %s" % (outcome, out))
     return outcome, out, record, tracked
-
-
-def settle(out, partial):
-    """`published`, `reproduced` (the kept result is the same) or `differs`
-    (the new files go to `<out>.differs`)."""
-    import shutil
-    if not os.path.exists(out):
-        os.rename(partial, out)
-        return "published"
-    with open(os.path.join(out, "record.json"), encoding="utf-8") as a, \
-            open(os.path.join(partial, "record.json"), encoding="utf-8") as b:
-        same = json.load(a)["result"] == json.load(b)["result"]
-    if same:
-        shutil.rmtree(partial)
-        return "reproduced"
-    if os.path.exists(out + ".differs"):
-        shutil.rmtree(out + ".differs")
-    os.rename(partial, out + ".differs")
-    return "differs"
 
 
 def compact(cells):
@@ -820,5 +787,5 @@ def write_tracked(repo_root, subset_id, record, decl_ref):
     if os.path.exists(path):
         return path + " (kept; not replaced)"
     os.makedirs(d, exist_ok=True)
-    gt._dump(path, tracked)
+    runfiles.write_json(path, tracked)
     return path

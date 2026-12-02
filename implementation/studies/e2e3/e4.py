@@ -23,11 +23,10 @@ import time
 import numpy as np
 
 from implementation.alignment import prefilter
-from implementation.common import corpus, pool, rigid
+from implementation.common import corpus, pool, rigid, runfiles
 from implementation.descriptor import baseline, descriptor
 from implementation.extraction import extraction
 from implementation.studies.development import diagnosis
-from implementation.studies.e1 import e1
 from implementation.studies.e2e3 import e2e3
 from implementation.studies.ground_truth import ground_truth as gt
 
@@ -213,8 +212,8 @@ def run_gate(repo_root, derived_root, log=print):
               "manifests_verified_before_run": data["verified"], "inputs": data["inputs"],
               "code": code, "sources_sha256": sources, "result": result,
               "wall_seconds": time.time() - started}
-    gt._dump(os.path.join(partial, "record.json"), record)
-    outcome = e1.settle(out, partial)
+    runfiles.write_json(os.path.join(partial, "record.json"), record)
+    outcome = runfiles.settle(out, partial)
     tracked = write_gate(repo_root, record, len(main))
     log("%s: %s" % (outcome, out))
     return outcome, out, record, tracked
@@ -240,5 +239,5 @@ def write_gate(repo_root, record, n_genuine):
     if os.path.exists(path):
         return path + " (kept; not replaced)"
     os.makedirs(d, exist_ok=True)
-    gt._dump(path, tracked)
+    runfiles.write_json(path, tracked)
     return path

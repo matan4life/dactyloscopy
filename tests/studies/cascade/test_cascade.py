@@ -60,12 +60,7 @@ def test_k_min_comes_from_the_e0_record_and_must_agree():
         cascade.k_min_levels(decl, rec, "fvc2002/DB1_A")
 
 
-def test_a_file_must_digest_to_its_record(tmp_path):
-    path = str(tmp_path / "x.csv.gz")
-    sha = e1._csv_gz(path, ("a", "b"), [{"a": 1, "b": 2}])
-    assert cascade.read_csv(path, sha) == [{"a": "1", "b": "2"}]
-    with pytest.raises(ValueError, match="digests"):
-        cascade.read_csv(path, "0" * 64)
+def test_the_digests_of_the_files_come_from_the_record():
     assert cascade.file_digests({"result": {"files_sha256": {"e4.csv.gz": "e"}},
                                  "times": {"file_sha256": "t"}}) == ("e", "t")
 

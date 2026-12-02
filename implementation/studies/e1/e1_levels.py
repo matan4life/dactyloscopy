@@ -24,7 +24,7 @@ import os
 
 import numpy as np
 
-from implementation.common import corpus, matching, rigid
+from implementation.common import corpus, matching, rigid, runfiles
 from implementation.extraction import cross_extractor, extraction
 from implementation.studies.ground_truth import ground_truth as gt
 
@@ -132,7 +132,7 @@ def settle(out, record):
     else:
         outcome = "published"
     os.makedirs(out, exist_ok=True)
-    gt._dump(os.path.join(out, "record.json"), record)
+    runfiles.write_json(os.path.join(out, "record.json"), record)
     return outcome
 
 

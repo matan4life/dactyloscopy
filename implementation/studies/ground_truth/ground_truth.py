@@ -35,7 +35,7 @@ import tomllib
 import numpy as np
 
 from implementation.alignment import alignment, kernels
-from implementation.common import corpus, matching, pool, rigid
+from implementation.common import corpus, matching, pool, rigid, runfiles
 from implementation.extraction import cross_extractor, extraction
 from implementation.studies.ground_truth import finger_map
 
@@ -968,12 +968,6 @@ def run(repo_root, subset_id, derived_root):
     return {"outcome": outcome, "out": out, "record": record}
 
 
-def _dump(path, obj):
-    with open(path, "w", encoding="utf-8", newline="\n") as fp:
-        json.dump(obj, fp, indent=1, sort_keys=True)
-        fp.write("\n")
-
-
 def settle(out, record, records, lists, timing, grid_pairs=None):
     """`published` when `out` does not exist; `reproduced` when the kept
     result and pairs are the same; `differs` otherwise, and the new files go
@@ -982,12 +976,12 @@ def settle(out, record, records, lists, timing, grid_pairs=None):
     if os.path.exists(partial):
         shutil.rmtree(partial)
     os.makedirs(partial)
-    _dump(os.path.join(partial, "record.json"), record)
-    _dump(os.path.join(partial, "pairs.json"), records)
-    _dump(os.path.join(partial, "true_pairs.json"),
-          {str(k): v for k, v in sorted(lists.items())})
-    _dump(os.path.join(partial, "timing.json"), timing)
-    _dump(os.path.join(partial, "grid_pairs.json"), grid_pairs or {})
+    runfiles.write_json(os.path.join(partial, "record.json"), record)
+    runfiles.write_json(os.path.join(partial, "pairs.json"), records)
+    runfiles.write_json(os.path.join(partial, "true_pairs.json"),
+                        {str(k): v for k, v in sorted(lists.items())})
+    runfiles.write_json(os.path.join(partial, "timing.json"), timing)
+    runfiles.write_json(os.path.join(partial, "grid_pairs.json"), grid_pairs or {})
     if not os.path.exists(out):
         os.rename(partial, out)
         return "published"

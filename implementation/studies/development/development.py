@@ -32,7 +32,7 @@ import time
 
 import numpy as np
 
-from implementation.common import corpus, matching, pool, rigid
+from implementation.common import corpus, matching, pool, rigid, runfiles
 from implementation.descriptor import baseline, descriptor
 from implementation.extraction import cross_extractor, extraction
 from implementation.studies.development import diagnosis
@@ -696,16 +696,18 @@ def run(repo_root, subset_id, derived_root, log=print):
     partial = out + ".partial"
     os.makedirs(partial, exist_ok=True)
     digests = {
-        "genuine.csv.gz": e1._csv_gz(os.path.join(partial, "genuine.csv.gz"), GENUINE_FIELDS,
-                                     rows),
-        "baseline.csv.gz": e1._csv_gz(os.path.join(partial, "baseline.csv.gz"),
-                                      BASELINE_FIELDS, base_rows),
-        "grid.csv.gz": e1._csv_gz(os.path.join(partial, "grid.csv.gz"), GRID_FIELDS, grid_rows),
-        "impostors.csv.gz": e1._csv_gz(os.path.join(partial, "impostors.csv.gz"),
-                                       IMPOSTOR_FIELDS, imp_rows),
-        "rotation.csv.gz": e1._csv_gz(os.path.join(partial, "rotation.csv.gz"),
-                                      ROTATION_FIELDS, rot_rows),
-        "place.csv.gz": e1._csv_gz(os.path.join(partial, "place.csv.gz"), PLACE_FIELDS, place)}
+        "genuine.csv.gz": runfiles.write_csv_gz(os.path.join(partial, "genuine.csv.gz"),
+                                                GENUINE_FIELDS, rows),
+        "baseline.csv.gz": runfiles.write_csv_gz(os.path.join(partial, "baseline.csv.gz"),
+                                                 BASELINE_FIELDS, base_rows),
+        "grid.csv.gz": runfiles.write_csv_gz(os.path.join(partial, "grid.csv.gz"), GRID_FIELDS,
+                                             grid_rows),
+        "impostors.csv.gz": runfiles.write_csv_gz(os.path.join(partial, "impostors.csv.gz"),
+                                                  IMPOSTOR_FIELDS, imp_rows),
+        "rotation.csv.gz": runfiles.write_csv_gz(os.path.join(partial, "rotation.csv.gz"),
+                                                 ROTATION_FIELDS, rot_rows),
+        "place.csv.gz": runfiles.write_csv_gz(os.path.join(partial, "place.csv.gz"), PLACE_FIELDS,
+                                              place)}
     result["files_sha256"] = digests
     record = {"record": {"kind": "RECS-4 Part A", "created": datetime.date.today().isoformat(),
                          "provisional": provisional},
@@ -728,8 +730,8 @@ def run(repo_root, subset_id, derived_root, log=print):
                                                 for b in diagnosis.SHIFT_BINS_PX],
                               "bootstrap": "by finger, 2000 draws, seed and stream of E1"},
               "result": result, "wall_seconds": time.time() - started}
-    gt._dump(os.path.join(partial, "record.json"), record)
-    outcome = e1.settle(out, partial)
+    runfiles.write_json(os.path.join(partial, "record.json"), record)
+    outcome = runfiles.settle(out, partial)
     tracked = write_tracked(repo_root, subset_id, record, decl_ref, len(main), len(impostors))
     log("%s: %s" % (outcome, out))
     return outcome, out, record, tracked
@@ -759,5 +761,5 @@ def write_tracked(repo_root, subset_id, record, decl_ref, n_genuine, n_impostor)
     if os.path.exists(path):
         return path + " (kept; not replaced)"
     os.makedirs(d, exist_ok=True)
-    gt._dump(path, tracked)
+    runfiles.write_json(path, tracked)
     return path

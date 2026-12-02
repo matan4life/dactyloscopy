@@ -23,7 +23,7 @@ import time
 
 import numpy as np
 
-from implementation.common import corpus, pool
+from implementation.common import corpus, pool, runfiles
 from implementation.descriptor import descriptor
 from implementation.extraction import extraction
 from implementation.studies.development import development, diagnosis
@@ -223,16 +223,17 @@ def run(repo_root, derived_root, log=print):
     out = os.path.join(derived_root, "recs", "tuning", tag)
     partial = out + ".partial"
     os.makedirs(partial, exist_ok=True)
-    result["files_sha256"] = {"grid.csv.gz": e1._csv_gz(os.path.join(partial, "grid.csv.gz"),
-                                                        FIELDS, rows)}
+    result["files_sha256"] = {"grid.csv.gz": runfiles.write_csv_gz(os.path.join(partial,
+                                                                                "grid.csv.gz"),
+                                                                   FIELDS, rows)}
     record = {"record": {"kind": "E2E3 step 0", "created": datetime.date.today().isoformat(),
                          "provisional": provisional},
               "declaration": decl_ref, "dataset": data["dataset"],
               "manifests_verified_before_run": data["verified"], "inputs": data["inputs"],
               "code": code, "sources_sha256": sources, "seed": decl["statistics"]["seed"],
               "step0": dict(step0), "result": result, "wall_seconds": time.time() - started}
-    gt._dump(os.path.join(partial, "record.json"), record)
-    outcome = e1.settle(out, partial)
+    runfiles.write_json(os.path.join(partial, "record.json"), record)
+    outcome = runfiles.settle(out, partial)
     tracked = write_tracked(repo_root, record, len(main))
     log("%s: %s" % (outcome, out))
     return outcome, out, record, tracked
@@ -263,5 +264,5 @@ def write_tracked(repo_root, record, n_genuine):
     if os.path.exists(path):
         return path + " (kept; not replaced)"
     os.makedirs(d, exist_ok=True)
-    gt._dump(path, tracked)
+    runfiles.write_json(path, tracked)
     return path

@@ -40,7 +40,7 @@ from PIL import Image, ImageDraw
 from collections import Counter
 
 from implementation.alignment import alignment
-from implementation.common import corpus
+from implementation.common import corpus, runfiles
 from implementation.extraction import cross_extractor
 from implementation.studies.ground_truth import ground_truth as gt
 from implementation.common import matching, rigid
@@ -538,5 +538,5 @@ def run(repo_root, subset_id, derived_root):
               "selection": selection(data),
               "k_min_spread": k_min_spread(images, data, decl),
               "overlays": drawn}
-    gt._dump(os.path.join(out, "diagnose.json"), record)
+    runfiles.write_json(os.path.join(out, "diagnose.json"), record)
     return out, record

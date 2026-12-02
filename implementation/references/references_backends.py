@@ -17,7 +17,7 @@ import os
 import time
 
 from implementation.alignment import alignment
-from implementation.common import corpus, matching, pool
+from implementation.common import corpus, matching, pool, runfiles
 from implementation.extraction import cross_extractor, extraction
 from implementation.references import references
 from implementation.studies.ground_truth import ground_truth as gt
@@ -126,5 +126,5 @@ def run(repo_root, subset_id, derived_root, log=print):
               "wall_seconds": time.time() - started, "workers": pool.cpus()}
     out = os.path.join(derived_root, "recs", "reference-backends", subset_id.replace("/", "_"))
     os.makedirs(out, exist_ok=True)
-    gt._dump(os.path.join(out, "record.json"), record)
+    runfiles.write_json(os.path.join(out, "record.json"), record)
     return out, record
