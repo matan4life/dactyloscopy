@@ -19,16 +19,16 @@ MODEL = ("square", "from_x_axis")
 E0_SOURCE = {"fvc2002/DB1_B": "e0_record_DB1_B", "fvc2002/DB1_A": "e0_record_DB1_A"}
 
 
-def read_declaration(repo_root, approved=True):
-    """The declaration and its sha256. Refuses a declaration that the owner
-    has not approved, unless `approved` is False."""
-    with open(os.path.join(repo_root, DECLARATION), "rb") as fp:
+def read_declaration(repo_root, approved=True, path=DECLARATION):
+    """The declaration at `path` and its sha256. Refuses a declaration that
+    the owner has not approved, unless `approved` is False."""
+    with open(os.path.join(repo_root, path), "rb") as fp:
         raw = fp.read()
     decl = tomllib.loads(raw.decode("utf-8"))
     if approved and decl["declaration"]["status"] != "approved":
         raise ValueError("%s: status is %r, not 'approved'"
-                         % (DECLARATION, decl["declaration"]["status"]))
-    return decl, {"path": DECLARATION, "sha256": hashlib.sha256(raw).hexdigest()}
+                         % (path, decl["declaration"]["status"]))
+    return decl, {"path": path, "sha256": hashlib.sha256(raw).hexdigest()}
 
 
 def source_path(repo_root, derived_root, path):

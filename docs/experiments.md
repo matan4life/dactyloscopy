@@ -279,6 +279,21 @@ run experiments. The rules of an experiment are in its declaration under
 - Outputs: `derived/recs/e2e3/<subset>/` and
   `runs/<date>-<subset>-E2E3-<rev7>/results.json`.
 
+## `make tuned-step0` and `make tuned-step1` (E2E3-DB1A-tuned)
+
+- Code: `implementation/library/tuned.py`. It reuses the arms and the tables
+  of `e2e3_run.py` and the E4 search of `prefilter.py`.
+- Step 0 on fvc2002/DB1_B: the grid of each variant and of the baseline,
+  the setting of each method, the pre-filter (side, K), and the arms of step
+  1 at those settings. Their intervals give the predictions, by the rule of
+  the declaration. The record keeps the settings and the predictions.
+- Step 1 on fvc2002/DB1_A refuses a dirty tree and needs the record of step
+  0 under this declaration.
+- The pre-filter choice and the E4 prediction rest on times. They go to
+  `times` of the record, outside `result`, so a rerun does not compare them.
+- Outputs: `derived/recs/tuned/<subset>/` and
+  `runs/<date>-<subset>-tuned-<rev7>/results.json`.
+
 ## `make gt-backends`
 
 - Code: `implementation/library/gt_backends.py`. It feeds nothing.

@@ -481,9 +481,10 @@ def impostor_tables(genuine, imp_rows, variants, fingers, idx):
                     "separation": st.matching.auc_at_1(gv, iv)}
             if method != "baseline":
                 cell["max_R"] = {"genuine": e1.summary(gv), "impostor": e1.summary(iv)}
-                cell["n_R_threshold"] = {
-                    "genuine": e1.summary([r["n_R_threshold"] for r in g]),
-                    "impostor": e1.summary([r["n_R_threshold"] for r in i])}
+                if all(r["n_R_threshold"] is not None for r in g + i):
+                    cell["n_R_threshold"] = {
+                        "genuine": e1.summary([r["n_R_threshold"] for r in g]),
+                        "impostor": e1.summary([r["n_R_threshold"] for r in i])}
             else:
                 cell["min_score"] = {
                     "genuine": e1.summary([r["min_score"] for r in g if r["min_score"] is not None]),
