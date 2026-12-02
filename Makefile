@@ -23,7 +23,7 @@ DATA_MOUNTS := -v "$(LABDATA_HOST)/raw:/data/raw:ro" -v "$(LABDATA_HOST)/derived
 REPO_MOUNT := -v "$(REPO):/work"
 
 .DEFAULT_GOAL := help
-.PHONY: help image shell test check-tools verify extract compare-extractors ground-truth gt-audit gt-backends gt-diagnose gt-pilot rust rust-descriptor rust-prefilter rust-references descriptor-backends descriptor-pilot e1-levels e1 e1-real development tuning e4-gate e2e3 e2e3-check tuned-step0 tuned-step1 tolerance-area cascade cascade-check reference-backends references-step0 references-check references-step1 drift-terms drift-controlled drift-extracts drift-collapse drift-decompose drift-controlled-ext drift-step1
+.PHONY: help image shell test check-tools verify extract compare-extractors ground-truth gt-audit gt-backends gt-diagnose gt-pilot rust rust-descriptor rust-prefilter rust-references descriptor-backends descriptor-pilot e1-levels e1 e1-real development tuning e4-gate e2e3 e2e3-check tuned-step0 tuned-step1 tolerance-area cascade cascade-check reference-backends references-step0 references-check references-step1 drift-terms drift-controlled drift-extracts drift-collapse drift-decompose drift-controlled-ext drift-step1 drift-checks drift-part2
 
 help: ## List the targets
 	@echo "Targets:"
@@ -517,6 +517,30 @@ drift-step1: ## Brief RECS-7B, Step 1: the truncated sides, the Step 1b report a
 	fi
 	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
 	  $(PROVENANCE) "$(IMAGE)" python3 scripts/drift.py step1
+
+drift-checks: ## Brief RECS-7B: the checks of P14 and P12 on the recorded comparisons of fvc2002/DB1_B
+	@if [ -z "$(LABDATA)" ]; then \
+	  echo "LABDATA is required, for example:"; \
+	  echo ""; \
+	  echo "  make drift-checks LABDATA=/path/to/labdata"; \
+	  echo ""; \
+	  echo "It reads the recorded comparisons of make drift-controlled."; \
+	  exit 1; \
+	fi
+	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
+	  $(PROVENANCE) "$(IMAGE)" python3 scripts/drift.py checks
+
+drift-part2: ## experiments/RECS7-part2-DB1A.toml: the declared Part 2 of SUBSET with the Step 1d record
+	@if [ -z "$(LABDATA)" ] || [ -z "$(SUBSET)" ]; then \
+	  echo "LABDATA and SUBSET are both required, for example:"; \
+	  echo ""; \
+	  echo "  make drift-part2 LABDATA=/path/to/labdata SUBSET=fvc2002/DB1_B"; \
+	  echo ""; \
+	  echo "It needs the declaration approved; fvc2002/DB1_A also needs a clean tree."; \
+	  exit 1; \
+	fi
+	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
+	  $(PROVENANCE) "$(IMAGE)" python3 scripts/drift.py part2 "$(SUBSET)"
 
 gt-audit: ## Draw the E0 audit overlays of SUBSET under LABDATA/derived/recs/audit
 	@if [ -z "$(LABDATA)" ] || [ -z "$(SUBSET)" ]; then \

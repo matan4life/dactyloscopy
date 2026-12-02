@@ -159,3 +159,53 @@ def test_the_step_1_measures():
     assert abs(rng[("S1", 60.0)] - 0.2) < 1e-12 and rng[("S2", 60.0)] == 0.0
     dm = s1.disk_minus_square(first)
     assert all(x["S2_minus_S1"] == 1.0 for x in dm)
+
+
+def test_the_step_1d_record_and_its_file(tmp_path):
+    import gzip
+    import hashlib
+    a = _set(6, n=40)
+    lst = [(i, i) for i in range(len(a.t))]
+    row, _ = drift.compare_one(a, a, drift.SETTINGS[4], 3.54, lst, None, (0.0, 0.0, 0.0), True)
+    ia, jb, sh, dl = row["_tp"]
+    assert len(ia) == len(jb) == len(sh) == len(dl) == row["G"]
+    assert np.all(dl == 0.0) and abs(sh.mean() - row["share_true_mean"]) < 1e-12
+    plain, _ = drift.compare_one(a, a, drift.SETTINGS[4], 3.54, lst, None, (0.0, 0.0, 0.0))
+    assert "_tp" not in plain
+    head = {"pair": 0, "extractor": "mindtct", "setting": "S5", "natural": True, "d": None,
+            "psi": None}
+    path = str(tmp_path / "tp.csv.gz")
+    sha = drift.write_true_pairs(path, [(head, row["_tp"])])
+    with gzip.open(path, "rb") as fp:
+        raw = fp.read()
+    assert hashlib.sha256(raw).hexdigest() == sha
+    lines = raw.decode("utf-8").splitlines()
+    assert lines[0] == ",".join(drift.TP_FIELDS) and len(lines) == 1 + row["G"]
+    assert lines[1].startswith("0,mindtct,S5,True,,,")
+
+
+def test_part_2_on_db1_a_needs_the_signed_declaration():
+    import pytest
+    with pytest.raises(ValueError, match="only before the signed declaration"):
+        drift.run_controlled(".", "/nowhere", subset_id="fvc2002/DB1_A")
+
+
+def test_the_overlap_formulas_and_the_checks():
+    from implementation.library import drift_checks as dc
+    assert [round(dc.kappa_square_mean(d), 3) for d in (20, 40, 80)] == [0.853, 0.714, 0.459]
+    assert round(dc.kappa_disk(80.0), 3) == 0.455 and dc.kappa_disk(0.0) == 1.0
+    assert dc.kappa_square(40.0, 0.0) == 0.75
+    rows = []
+    for k in range(4):
+        for s, rank in (("S1", "3"), ("S2", "2"), ("S3", "1"), ("S4", "1"), ("S5", "1")):
+            for d in dc.P14_D:
+                rows.append({"setting": s, "extractor": "mindtct", "natural": "False",
+                             "d": str(d), "rank": "1" if (s == "S5" or k == 0) else rank})
+            rows.append({"setting": s, "extractor": "mindtct", "natural": "True", "d": "",
+                         "drift_px": str(55.0 + 10 * k), "true_a": str(12 - 2 * k),
+                         "G": str(6 - k), "rank": "1"})
+    rows += [dict(r, extractor="iso-extract") for r in rows]
+    c = [x for x in dc.p14(rows) if x["extractor"] == "mindtct" and x["d"] == 80.0][0]
+    assert c["S5_highest"] and c["S1_S2_lowest"]
+    n = [x for x in dc.p12(rows) if x["setting"] == "S1" and x["extractor"] == "mindtct"][0]
+    assert n["spearman_drift_m_a"] < 0 and n["bins"][0]["pairs"] == 2

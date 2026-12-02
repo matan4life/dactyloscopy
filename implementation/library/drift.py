@@ -78,6 +78,11 @@ EXT_FIELDS = ("eps_wrong_px", "eps_wrong_pct", "share_true_mean", "share_true_va
               "m_wrong_mean", "m_wrong_var")
 EXT_SOURCE = ("runs/20261202-fvc2002_DB1_B-drift-controlled-ed36417/results.json",
               "comparisons.csv.gz")     # the recording that the extended run must repeat
+# Brief RECS-7B, Step 1d: per true anchor pair, for S1 and S5 only; written after signing
+STEP1D_SETTINGS = ("S1", "S5")
+TP_FIELDS = ("pair", "extractor", "setting", "natural", "d", "psi", "anchor_a", "anchor_b",
+             "share", "abs_delta_deg")
+DECLARATION_7B = "experiments/RECS7-part2-DB1A.toml"
 _JOB = {}
 
 
@@ -200,7 +205,7 @@ def _common(repo_root, derived_root, subset_id, log):
 
 
 def _write(repo_root, derived_root, subset_id, kind, label, decl_ref, data, sources, stat,
-           result, files, started, log):
+           result, files, started, log, declared=None, streams=None):
     code, provisional = extraction.provenance()
     code["modules"] = {MODULE: corpus.sha256_of(os.path.join(repo_root, MODULE))}
     if kind.startswith("drift-controlled"):
@@ -212,10 +217,14 @@ def _write(repo_root, derived_root, subset_id, kind, label, decl_ref, data, sour
     os.makedirs(partial, exist_ok=True)
     result["files_sha256"] = {name: e1._csv_gz(os.path.join(partial, name), fields, rows)
                               for name, (fields, rows) in files.items()}
+    for name, write in (streams or {}).items():
+        result["files_sha256"][name] = write(os.path.join(partial, name))
+    decl_fields = ({"declaration": declared, "read_from": decl_ref} if declared else
+                   {"declaration": None, "declaration_note": NO_DECLARATION,
+                    "read_from": decl_ref})
     record = {"record": {"kind": label, "created": datetime.date.today().isoformat(),
                          "provisional": provisional},
-              "declaration": None, "declaration_note": NO_DECLARATION, "read_from": decl_ref,
-              "brief": "RECS-7", "dataset": data["dataset"],
+              **decl_fields, "brief": "RECS-7", "dataset": data["dataset"],
               "manifests_verified_before_run": data["verified"], "inputs": data["inputs"],
               "code": code, "sources_sha256": sources, "result": result,
               "wall_seconds": time.time() - started}
@@ -226,8 +235,7 @@ def _write(repo_root, derived_root, subset_id, kind, label, decl_ref, data, sour
     d = os.path.join(repo_root, "runs", rid)
     path = os.path.join(d, "results.json")
     tracked = {"run_id": rid, "dataset_id": subset_id, "set": record["dataset"]["set"],
-               "protocol_id": "Brief RECS-7: %s" % label,
-               "declaration": None, "declaration_note": NO_DECLARATION, "read_from": decl_ref,
+               "protocol_id": "Brief RECS-7: %s" % label, **decl_fields,
                "metric_id": None, "statistics": "means with cluster intervals by finger; "
                                                 "not a registered metric",
                "code_revision": code["revision"], "dirty": code["dirty"],
@@ -349,7 +357,7 @@ def extended(A, B, T, out, is_true, da, db, true, s1, s2):
     return row
 
 
-def compare_one(A, B, setting, s_d, lst, centre_b, T=None):
+def compare_one(A, B, setting, s_d, lst, centre_b, T=None, pairs_record=False):
     """One comparison of Part 2; `centre_b` None is the natural drift. With
     the ground-truth transform `T`, the row also holds the fields of Step 1b."""
     name, region, angle, side, _, s2 = setting
@@ -387,6 +395,11 @@ def compare_one(A, B, setting, s_d, lst, centre_b, T=None):
             row["wrong_pairs"] = int(mask.sum())
         if T is not None:
             row.update(extended(A, B, T, out, is_true, da, db, true, s1, s2))
+        if T is not None and pairs_record and len(true) >= 2:
+            ia = np.array([i for i, _ in true], int)
+            jb = np.array([j for _, j in true], int)
+            delta = np.abs(rigid.wrap(B.t[jb] - A.t[ia] - float(T[0])))
+            row["_tp"] = (ia, jb, true_shares(da, db, true, s1, s2), delta)
     elif T is not None:
         row.update(dict.fromkeys(EXT_FIELDS))
     return row, da["centre"]
@@ -403,7 +416,8 @@ def _controlled_task(k):
         lst = _JOB["lists"][str(k)][e]["delta"]
         head = {"pair": k, "finger": gt.finger_of(a), "extractor": e}
         for setting in SETTINGS:
-            row, ca = compare_one(A, B, setting, s_d, lst, None, T)
+            rec_pairs = bool(_JOB.get("step1d")) and setting[0] in STEP1D_SETTINGS
+            row, ca = compare_one(A, B, setting, s_d, lst, None, T, rec_pairs)
             oc = rigid.apply(T, np.asarray(ca)[None])[0]
             cb = descriptor.describe(B, setting[1], setting[2], setting[3])["centre"]
             out.append(dict(row, **head, setting=setting[0], natural=True, d=None, psi=None,
@@ -411,7 +425,7 @@ def _controlled_task(k):
             for d in D_GRID:
                 for psi in PSI:
                     u = np.array([math.cos(math.radians(psi)), math.sin(math.radians(psi))])
-                    row, _ = compare_one(A, B, setting, s_d, lst, oc + d * u, T)
+                    row, _ = compare_one(A, B, setting, s_d, lst, oc + d * u, T, rec_pairs)
                     out.append(dict(row, **head, setting=setting[0], natural=False, d=d,
                                     psi=psi, drift_px=d))
     return out
@@ -487,28 +501,77 @@ def _csv_sha(fields, rows):
     return hashlib.sha256(buf.getvalue().encode("utf-8")).hexdigest()
 
 
-def run_controlled(repo_root, derived_root, log=print, extended_recording=False):
+def write_true_pairs(path, items):
+    """Write the Step 1d rows, [(head, (anchor_a, anchor_b, share, delta))],
+    as `e1._csv_gz` would, in chunks; return the sha256 of the text."""
+    import csv
+    import gzip
+    import hashlib
+    import io
+    h = hashlib.sha256()
+    with open(path, "wb") as raw:
+        with gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as fp:
+            buf = io.StringIO()
+            w = csv.writer(buf, lineterminator=chr(10))
+            w.writerow(TP_FIELDS)
+            for head, (ia, jb, sh, dl) in items:
+                for q in range(len(ia)):
+                    w.writerow([head["pair"], head["extractor"], head["setting"],
+                                head["natural"], head["d"], head["psi"], int(ia[q]), int(jb[q]),
+                                float(sh[q]), float(dl[q])])
+                if buf.tell() > (1 << 20):
+                    data = buf.getvalue().encode("utf-8")
+                    h.update(data)
+                    fp.write(data)
+                    buf.seek(0)
+                    buf.truncate()
+            data = buf.getvalue().encode("utf-8")
+            h.update(data)
+            fp.write(data)
+    return h.hexdigest()
+
+
+def run_controlled(repo_root, derived_root, log=print, extended_recording=False,
+                   subset_id=CONTROLLED, step1d=False):
     """Part 2. With `extended_recording` (Brief RECS-7B, Step 1b) the rows
-    also carry EXT_FIELDS, go to `drift-controlled-ext`, and the fields of
-    the first recording must digest to its recorded sha256, or the run
-    stops."""
+    also carry EXT_FIELDS and go to `drift-controlled-ext`; on DB1_B the
+    fields of the first recording must digest to its recorded sha256, or the
+    run stops. With `step1d` the run is the declared Part 2 of
+    experiments/RECS7-part2-DB1A.toml: it needs that declaration approved,
+    adds the Step 1d rows for S1 and S5, and goes to `drift-part2`; on
+    DB1_A it needs a clean tree."""
     started = time.time()
-    decl, decl_ref, sources, data, stat, idx = _common(repo_root, derived_root, CONTROLLED, log)
+    declared = None
+    if step1d:
+        extended_recording = True
+        _, declared = e2e3.read_declaration(repo_root, True, DECLARATION_7B)
+    if subset_id != CONTROLLED and not step1d:
+        raise ValueError("Part 2 runs on %s only before the signed declaration" % CONTROLLED)
+    if subset_id != CONTROLLED:
+        code, _ = extraction.provenance()
+        if code["dirty"] is not False:
+            raise ValueError("Part 2 on %s runs from a clean tree" % subset_id)
+    decl, decl_ref, sources, data, stat, idx = _common(repo_root, derived_root, subset_id, log)
     levels = e2e3.read_source(decl, repo_root, derived_root, "levels_record")
     s_d = e2e3.s_d(levels)
     n = len(data["main"]) * 2 * len(SETTINGS) * (len(D_GRID) * len(PSI) + 1)
     log("%d comparisons on %d main-set pairs" % (n, len(data["main"])))
     _JOB.clear()
     _JOB.update(records=data["e0"]["pairs"], lists=data["e0"]["true_pairs"],
-                images=data["images"], s_d=s_d)
-    rows = []
+                images=data["images"], s_d=s_d, step1d=step1d)
+    rows, pairs = [], []
     try:
         for out in pool.run(data["main"], _controlled_task, SERIAL_VAR):
+            for r in out:
+                tp = r.pop("_tp", None)
+                if tp is not None:
+                    pairs.append(({k: r[k] for k in ("pair", "extractor", "setting", "natural",
+                                                     "d", "psi")}, tp))
             rows.extend(out)
     finally:
         _JOB.clear()
     check = None
-    if extended_recording:
+    if extended_recording and subset_id == CONTROLLED:
         import json
         path = os.path.join(repo_root, EXT_SOURCE[0])
         with open(path, encoding="utf-8") as fp:
@@ -537,7 +600,7 @@ def run_controlled(repo_root, derived_root, log=print, extended_recording=False)
                                            "then the cluster bootstrap by finger",
                               "natural_bins_px": [b for b in BINS if not math.isinf(b)]}}
     if not extended_recording:
-        return _write(repo_root, derived_root, CONTROLLED, "drift-controlled",
+        return _write(repo_root, derived_root, subset_id, "drift-controlled",
                       "controlled displacement of the centre", decl_ref, data, sources, stat,
                       result, {"comparisons.csv.gz": (CONTROL_FIELDS, rows)}, started, log)
     result["label"] += "; the recording of Brief RECS-7B, Step 1b"
@@ -545,7 +608,18 @@ def run_controlled(repo_root, derived_root, log=print, extended_recording=False)
     result["conventions"]["step_1b"] = (
         "epsilon = |T(p_k) - p_l| of the first wrong anchor pair; its percentile among the "
         "other wrong pairs, ties counted half; variances with ddof 1")
-    return _write(repo_root, derived_root, CONTROLLED, "drift-controlled-ext",
-                  "controlled displacement of the centre, extended recording", decl_ref, data,
-                  sources, stat, result,
-                  {"comparisons.csv.gz": (CONTROL_FIELDS + EXT_FIELDS, rows)}, started, log)
+    files = {"comparisons.csv.gz": (CONTROL_FIELDS + EXT_FIELDS, rows)}
+    if not step1d:
+        return _write(repo_root, derived_root, subset_id, "drift-controlled-ext",
+                      "controlled displacement of the centre, extended recording", decl_ref,
+                      data, sources, stat, result, files, started, log)
+    result["label"] += "; the declared Part 2 with the record of Step 1d"
+    result["conventions"]["step_1d"] = (
+        "for S1 and S5, every true anchor pair (i, j) of a comparison with G >= 2: its share "
+        "of true neighbours inside both windows, and |delta|, delta = wrap(theta_j - theta_i "
+        "- phi_T), phi_T the rotation of the E0 transform")
+    result["true_pairs_rows"] = sum(len(tp[0]) for _, tp in pairs)
+    return _write(repo_root, derived_root, subset_id, "drift-part2",
+                  "Part 2, declared", decl_ref, data, sources, stat, result, files, started,
+                  log, declared=declared,
+                  streams={"true_pairs.csv.gz": lambda path: write_true_pairs(path, pairs)})

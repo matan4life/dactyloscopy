@@ -8,26 +8,28 @@ Usage: python3 scripts/drift.py terms <subset>
        python3 scripts/drift.py decompose
        python3 scripts/drift.py controlled-ext
        python3 scripts/drift.py step1
+       python3 scripts/drift.py checks
+       python3 scripts/drift.py part2 <subset>
 
 Run it through the make target of the same name: `make drift-terms
 SUBSET=...`, `make drift-controlled`, `make drift-extracts`, `make
-drift-collapse`, `make drift-decompose`, `make drift-controlled-ext` or
-`make drift-step1`. See `implementation/library/drift.py` and the drift_*
-modules beside it. Exit 0; 1 when the result differs from the kept one; 2
-on usage.
+drift-collapse`, `make drift-decompose`, `make drift-controlled-ext`,
+`make drift-step1`, `make drift-checks` or `make drift-part2 SUBSET=...`.
+See `implementation/library/drift.py` and the drift_* modules beside it.
+Exit 0; 1 when the result differs from the kept one; 2 on usage.
 """
 import os
 import sys
 import time
 
-from implementation.library import (drift, drift_collapse, drift_decompose, drift_extracts,
-                                    drift_step1)
+from implementation.library import (drift, drift_checks, drift_collapse, drift_decompose,
+                                    drift_extracts, drift_step1)
 
 
 def main(argv):
     if not (argv[1:] in (["controlled"], ["extracts"], ["collapse"], ["decompose"],
-                          ["controlled-ext"], ["step1"])
-            or (len(argv) == 3 and argv[1] == "terms")):
+                          ["controlled-ext"], ["step1"], ["checks"])
+            or (len(argv) == 3 and argv[1] in ("terms", "part2"))):
         print(__doc__)
         return 2
     labdata = os.environ.get("LABDATA")
@@ -53,8 +55,13 @@ def main(argv):
     elif argv[1] == "controlled-ext":
         outcome, out, rec, tracked = drift.run_controlled(os.getcwd(), derived, log=log,
                                                           extended_recording=True)
-    else:
+    elif argv[1] == "step1":
         outcome, out, rec, tracked = drift_step1.run(os.getcwd(), derived, log=log)
+    elif argv[1] == "checks":
+        outcome, out, rec, tracked = drift_checks.run(os.getcwd(), derived, log=log)
+    else:
+        outcome, out, rec, tracked = drift.run_controlled(os.getcwd(), derived, log=log,
+                                                          subset_id=argv[2], step1d=True)
     print("provisional: %s" % rec["record"]["provisional"])
     print("tracked: %s" % tracked)
     print("%s: %s" % (outcome, out))

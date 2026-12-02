@@ -375,7 +375,13 @@ run experiments. The rules of an experiment are in its declaration under
   first recording are byte-identical. `make drift-step1` (`drift_step1.py`)
   then gives the truncated sides with their mid-PIT, the Step 1b report and
   the Step 1c extracts.
-- These runs have no declaration. Their records give `declaration: null`
+- `make drift-checks` (`drift_checks.py`) gives the checks of P14 and P12 on
+  the recorded comparisons, before the declaration file.
+- `make drift-part2 SUBSET=...` is the declared Part 2 of
+  `experiments/RECS7-part2-DB1A.toml`. It needs that file approved, adds the
+  Step 1d rows for S1 and S5 (`true_pairs.csv.gz`), and writes under
+  `derived/recs/drift-part2/`. On fvc2002/DB1_A it needs a clean tree.
+- These runs have no declaration, except `make drift-part2`. Their records give `declaration: null`
   and name in `read_from` the file whose sources and seed they read. The
   records committed before 2026-12-02 evening name that file as
   `declaration`.
