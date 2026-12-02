@@ -78,3 +78,21 @@ def test_the_extracts_by_direction_and_by_natural_bin():
     nb = dx.natural_bins(rows, terms)[0]["bins"]
     first = [b for b in nb if b["pairs"]][0]
     assert first["true_a_mean"] == 10.0 and first["overlap_share_mean"] == 0.5
+
+
+def test_the_margin_and_the_collapse_bins():
+    import math
+    from implementation.library import drift_collapse as dc
+    q, M = dc.margin(12, 25, 0.98, 0.52)
+    assert abs(q - (1 - math.exp(-0.52))) < 1e-15
+    assert abs(M - 11 * (0.98 - q) / math.sqrt(24 * q * (1 - q))) < 1e-12
+    assert dc.margin(0, 25, None, 0.5)[1] is None and dc.margin(1, 25, None, 0.5)[1] == 0.0
+    assert dc.margin(5, 25, 0.9, 0.0)[1] == math.inf
+    assert dc.z_of(1) is None and abs(dc.z_of(2) - 0.0) < 1e-12
+    rows = [{"M": m, "hit1": h} for m, h in ([(0.25, False)] * 40 + [(0.75, False)] * 30
+                                             + [(0.75, True)] * 10 + [(1.25, True)] * 40)]
+    b = dc.binned(rows, "M", dc.M_EDGES)
+    got = {x["centre"]: x["hit1"] for x in b if x["comparisons"]}
+    assert got == {0.25: 0.0, 0.75: 0.25, 1.25: 1.0}
+    # 0.25 at 0.75 and 1.0 at 1.25: 0.5 is reached a third of the way
+    assert abs(dc.half_point(b) - (0.75 + 0.5 / 3)) < 1e-12

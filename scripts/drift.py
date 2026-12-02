@@ -4,21 +4,23 @@ displacement of the centre on fvc2002/DB1_B.
 Usage: python3 scripts/drift.py terms <subset>
        python3 scripts/drift.py controlled
        python3 scripts/drift.py extracts
+       python3 scripts/drift.py collapse
 
 Run it through `make drift-terms SUBSET=...`, `make drift-controlled` or
-`make drift-extracts`. See `implementation/library/drift.py` and
-`drift_extracts.py`. Exit 0; 1 when the result differs
+`make drift-extracts` or `make drift-collapse`. See
+`implementation/library/drift.py`, `drift_extracts.py` and
+`drift_collapse.py`. Exit 0; 1 when the result differs
 from the kept one; 2 on usage.
 """
 import os
 import sys
 import time
 
-from implementation.library import drift, drift_extracts
+from implementation.library import drift, drift_collapse, drift_extracts
 
 
 def main(argv):
-    if not (argv[1:] in (["controlled"], ["extracts"])
+    if not (argv[1:] in (["controlled"], ["extracts"], ["collapse"])
             or (len(argv) == 3 and argv[1] == "terms")):
         print(__doc__)
         return 2
@@ -36,8 +38,10 @@ def main(argv):
         outcome, out, rec, tracked = drift.run_terms(os.getcwd(), derived, argv[2], log=log)
     elif argv[1] == "controlled":
         outcome, out, rec, tracked = drift.run_controlled(os.getcwd(), derived, log=log)
-    else:
+    elif argv[1] == "extracts":
         outcome, out, rec, tracked = drift_extracts.run(os.getcwd(), derived, log=log)
+    else:
+        outcome, out, rec, tracked = drift_collapse.run(os.getcwd(), derived, log=log)
     print("provisional: %s" % rec["record"]["provisional"])
     print("tracked: %s" % tracked)
     print("%s: %s" % (outcome, out))

@@ -363,6 +363,9 @@ run experiments. The rules of an experiment are in its declaration under
 - `make drift-extracts` (`drift_extracts.py`) reads the recorded files of the
   two DB1_B runs, checks their sha256, and writes two extracts: S1 by
   direction group, and the natural-drift bins with the overlap share.
+- `make drift-collapse` (`drift_collapse.py`) reads the recorded comparisons,
+  computes the margin M of link 3 of the theory note for each, and gives
+  hit@1 in bins of M and of M - z_N. It fits nothing.
 
 ## `make gt-backends`
 
