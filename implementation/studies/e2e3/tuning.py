@@ -23,11 +23,10 @@ import time
 
 import numpy as np
 
-from implementation.common import corpus, declarations, pool, runfiles
+from implementation.common import corpus, declarations, pool, runfiles, stats
 from implementation.descriptor import descriptor
 from implementation.extraction import extraction
-from implementation.studies.development import development, diagnosis
-from implementation.studies.e1 import e1
+from implementation.studies.development import development
 from implementation.studies.e2e3 import e2e3
 from implementation.studies.ground_truth import ground_truth as gt
 
@@ -113,13 +112,13 @@ def tables(rows, setting_list, fingers, idx):
         cell = {"side_px": side, "sigma1_factor": f, "sigma1_px": s1, "sigma2_deg": s2}
         for e, p in zip(gt.EXTRACTORS, parts):
             fi = [fid[r["finger"]] for r in p]
-            cell[e] = {"hit20": e1.mean_interval(e1.hits(p, 20), fi, len(fingers), idx),
-                       "chance20": float(e1.chances(p, 20).mean()),
+            cell[e] = {"hit20": stats.mean_interval(stats.hits(p, 20), fi, len(fingers), idx),
+                       "chance20": float(stats.chances(p, 20).mean()),
                        "share_G0": float(np.mean([r["G"] == 0 for r in p]))}
-        h = np.mean([e1.hits(p, 20) for p in parts], axis=0)
+        h = np.mean([stats.hits(p, 20) for p in parts], axis=0)
         fi = [fid[r["finger"]] for r in parts[0]]
         cell["hit20_mean_of_extractors"] = float(h.mean())
-        boot = diagnosis.boot_means(h, fi, len(fingers), idx)
+        boot = stats.boot_means(h, fi, len(fingers), idx)
         cell["hit20_mean_interval"] = {"lo": float(np.percentile(boot, 2.5)),
                                        "hi": float(np.percentile(boot, 97.5))}
         cells.append(cell)
@@ -172,8 +171,8 @@ def run(repo_root, derived_root, log=print):
     e0, fingers = data["e0"], data["fingers"]
     sd = e2e3.s_d(lev)
     setting_list = settings(step0, sd)
-    idx = e1.draws(decl["statistics"]["seed"], decl["statistics"]["streams"]["bootstrap"],
-                   fingers)
+    idx = stats.draws(decl["statistics"]["seed"], decl["statistics"]["streams"]["bootstrap"],
+                      fingers)
     main = data["main"]
     _JOB.clear()
     _JOB.update(records=e0["pairs"], lists=e0["true_pairs"], images=data["images"],

@@ -5,8 +5,7 @@ import json
 import numpy as np
 import pytest
 
-from implementation.common import declarations
-from implementation.studies.e1 import e1
+from implementation.common import declarations, stats
 from implementation.studies.e2e3 import e4, tuned
 from tests.studies.e2e3.test_e2e3 import VARIANTS, _world
 
@@ -34,7 +33,7 @@ def test_the_grid_the_choice_and_the_edges():
     finally:
         tuned._JOB.clear()
     assert len(rows) == 2 * 2 * (6 * 8 + 4)
-    idx = e1.draws(1, 1, ["1", "2"], B=50)
+    idx = stats.draws(1, 1, ["1", "2"], B=50)
     order = [(s, f, s2) for s, f, _, s2 in vset]
     cells = tuned.grid_cells(rows, tuned.MODEL, order, ["1", "2"], idx)
     best = tuned.first_best(cells)
@@ -70,7 +69,7 @@ def test_the_arms_at_chosen_settings_and_the_predictions():
     assert all(r["rank"] == 1 for r in rows if r["method"] == tuned.MODEL and not r["oracle"]
                and r["tau"] == "delta")
     assert len(imp) == 2 * 7
-    cells, by = tuned.success_cells(e4_rows, ["1", "2"], e1.draws(1, 1, ["1", "2"], B=50))
+    cells, by = tuned.success_cells(e4_rows, ["1", "2"], stats.draws(1, 1, ["1", "2"], B=50))
     assert cells[("exhaustive", "all", "mindtct")]["success"]["mean"] == 1.0
     med = tuned.medians(times)
     p = tuned.pays_off(cells, med, "prefilter", "20")

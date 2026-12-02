@@ -1,5 +1,4 @@
-"""The statistics of step 1 of `experiments/E2E3-DB1A.toml`: the tables, the
-tests of [statistics] and the predictions.
+"""The statistics that the studies share.
 
 - Intervals: cluster bootstrap by finger. A genuine pair counts with the
   multiplicity of its finger in a draw; an impostor pair of the fingers f
@@ -14,7 +13,6 @@ import math
 import numpy as np
 
 from implementation.common import matching
-from implementation.studies.e1 import e1
 
 ALPHA = 0.05
 
@@ -151,8 +149,8 @@ def hit_cell(rows, fingers, idx, Ks):
     cell = {"pairs": len(rows), "share_G0": float(np.mean([r["G"] == 0 for r in rows])),
             "hit": {}, "chance": {}, "hit_minus_chance": {}}
     for K in Ks:
-        h = e1.hits(rows, K)
-        c = e1.chances(rows, K)
+        h = hits(rows, K)
+        c = chances(rows, K)
         cell["hit"][str(K)] = interval(h.mean(), boot_mean(h, f, len(fingers), idx))
         cell["chance"][str(K)] = float(c.mean())
         cell["hit_minus_chance"][str(K)] = interval((h - c).mean(),
@@ -166,3 +164,96 @@ def above(cell):
 
 def below(cell):
     return cell["hi"] is not None and cell["hi"] < 0.0
+
+
+# ------------------------------------------------------------ chance, intervals and ranks
+def chance(N, G, K):
+    """1 - C(N - G, K) / C(N, K): the chance that K anchor pairs drawn at
+    random include a true one."""
+    if G <= 0 or N <= 0:
+        return 0.0
+    if K >= N or N - G < K:
+        return 1.0
+    return 1.0 - math.prod((N - G - q) / (N - q) for q in range(K))
+
+
+def draws(seed, stream, fingers, B=2000):
+    rng = np.random.default_rng([int(seed), int(stream)])
+    return rng.integers(0, len(fingers), (B, len(fingers)))
+
+
+def mean_interval(values, finger_ids, n_fingers, idx):
+    """The mean and the bootstrap interval of the mean, by finger."""
+    v = np.asarray(values, float)
+    f = np.asarray(finger_ids, int)
+    s = np.bincount(f, weights=v, minlength=n_fingers)
+    n = np.bincount(f, minlength=n_fingers).astype(float)
+    boot = s[idx].sum(1) / np.maximum(n[idx].sum(1), 1)
+    return {"mean": float(v.mean()) if len(v) else None,
+            "lo": float(np.percentile(boot, 2.5)), "hi": float(np.percentile(boot, 97.5))}
+
+
+def median_interval(values, finger_ids, n_fingers, idx):
+    v = np.asarray(values, float)
+    f = np.asarray(finger_ids, int)
+    groups = [v[f == k] for k in range(n_fingers)]
+    boot = [np.median(np.concatenate([groups[k] for k in row])) for row in idx]
+    return {"median": float(np.median(v)), "lo": float(np.percentile(boot, 2.5)),
+            "hi": float(np.percentile(boot, 97.5))}
+
+
+def hits(rows, K):
+    return np.array([r["rank"] is not None and r["rank"] <= K for r in rows], float)
+
+
+def chances(rows, K):
+    return np.array([chance(r["n_a"] * r["n_b"], r["G"], K) for r in rows], float)
+
+
+def summary(values):
+    v = np.asarray(values, float)
+    if not len(v):
+        return {"n": 0}
+    return {"n": int(len(v)), "median": float(np.median(v)), "p10": float(np.percentile(v, 10)),
+            "p90": float(np.percentile(v, 90)), "max": float(v.max())}
+
+
+def average_ranks(x):
+    """Ranks from 1; tied values share the mean of their ranks."""
+    x = np.asarray(x, float)
+    n = len(x)
+    if not n:
+        return np.zeros(0)
+    q = np.argsort(x, kind="mergesort")
+    xs = x[q]
+    starts = np.r_[0, np.flatnonzero(xs[1:] != xs[:-1]) + 1]
+    ends = np.r_[starts[1:], n]
+    r = np.empty(n)
+    r[q] = np.repeat((starts + ends + 1) / 2.0, ends - starts)
+    return r
+
+
+def spearman(x, y):
+    """The Spearman correlation with average ranks for ties; None when one
+    side is constant or has fewer than 2 values."""
+    if len(x) < 2:
+        return None
+    rx, ry = average_ranks(x), average_ranks(y)
+    rx, ry = rx - rx.mean(), ry - ry.mean()
+    den = math.sqrt(float((rx * rx).sum()) * float((ry * ry).sum()))
+    if den == 0.0:
+        return None
+    return float((rx * ry).sum()) / den
+
+
+def median_or_none(v):
+    return float(np.median(v)) if len(v) else None
+
+
+def boot_means(values, finger_ids, n_fingers, idx):
+    """The bootstrap means of a cluster bootstrap by finger."""
+    v = np.asarray(values, float)
+    f = np.asarray(finger_ids, int)
+    s = np.bincount(f, weights=v, minlength=n_fingers)
+    n = np.bincount(f, minlength=n_fingers).astype(float)
+    return s[idx].sum(1) / np.maximum(n[idx].sum(1), 1)

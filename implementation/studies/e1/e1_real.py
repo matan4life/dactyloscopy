@@ -24,7 +24,7 @@ import time
 
 import numpy as np
 
-from implementation.common import corpus, declarations, matching, pool, rigid, runfiles
+from implementation.common import corpus, declarations, matching, pool, rigid, runfiles, stats
 from implementation.descriptor import descriptor
 from implementation.extraction import cross_extractor, extraction
 from implementation.studies.e1 import e1
@@ -120,9 +120,9 @@ def hit_table(rows, fingers, idx, Ks):
     cell = {"pairs": len(rows), "share_G0": float(np.mean([r["G"] == 0 for r in rows])),
             "hit": {}, "chance": {}}
     for K in Ks:
-        h = e1.hits(rows, K)
-        cell["hit"][str(K)] = e1.mean_interval(h, f, len(fingers), idx)
-        cell["chance"][str(K)] = float(e1.chances(rows, K).mean())
+        h = stats.hits(rows, K)
+        cell["hit"][str(K)] = stats.mean_interval(h, f, len(fingers), idx)
+        cell["chance"][str(K)] = float(stats.chances(rows, K).mean())
     return cell
 
 
@@ -133,7 +133,7 @@ def p7(rows, joint, fingers, idx):
     n = len(fingers)
 
     def per_finger(rs):
-        h = e1.hits(rs, 20)
+        h = stats.hits(rs, 20)
         f = np.array([fid[r["finger"]] for r in rs], int)
         return (np.bincount(f, weights=h, minlength=n),
                 np.bincount(f, minlength=n).astype(float), float(h.mean()))
@@ -230,7 +230,7 @@ def run(repo_root, subset_id, derived_root, log=print):
         stops.append("the from_minutia_direction gate fails")
 
     fingers = sorted({gt.finger_of(n) for n in names}, key=int)
-    idx = e1.draws(decl["random"]["seed"], decl["random"]["streams"]["bootstrap"], fingers)
+    idx = stats.draws(decl["random"]["seed"], decl["random"]["streams"]["bootstrap"], fingers)
     Ks = [int(k) for k in decl["record"]["K"]]
     trials = read_trials(os.path.join(e1_dir, "trials.csv.gz"))
     tables, p7_out = [], []
@@ -258,7 +258,7 @@ def run(repo_root, subset_id, derived_root, log=print):
                      and r["region"] == region and r["angle"] == angle and r["extractor"] == e]
             p7_out.append(dict(p7(md, joint, fingers, idx), region=region, angle=angle,
                                extractor=e))
-    drift_summary = {e: e1.summary([d[e] for d in drift if d["main_set"]])
+    drift_summary = {e: stats.summary([d[e] for d in drift if d["main_set"]])
                      for e in gt.EXTRACTORS}
 
     code, provisional = extraction.provenance()

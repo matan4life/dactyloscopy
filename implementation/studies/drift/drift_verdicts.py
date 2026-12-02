@@ -26,17 +26,14 @@ import time
 
 import numpy as np
 
-from implementation.common import corpus, declarations, runfiles
+from implementation.common import corpus, declarations, runfiles, stats
 from implementation.extraction import extraction
-from implementation.studies.development import diagnosis
 from implementation.studies.drift import drift
-from implementation.studies.e1 import e1
 from implementation.common import matching, pool
 from implementation.studies.drift import drift_checks as dk
 from implementation.studies.drift import drift_collapse as dc
 from implementation.studies.drift import drift_decompose as dd
 from implementation.studies.drift import drift_step1 as s1
-from implementation.common import e2e3_stats as st
 from implementation.studies.ground_truth import ground_truth as gt
 
 MODULE = "implementation/studies/drift/drift_verdicts.py"
@@ -157,7 +154,7 @@ def ci(v, f, nf, idx):
     ok = np.isfinite(v)
     if not ok.any():
         return {"mean": None, "lo": None, "hi": None, "n": 0}
-    out = st.interval(float(v[ok].mean()), st.boot_mean(v[ok], f[ok], nf, idx))
+    out = stats.interval(float(v[ok].mean()), stats.boot_mean(v[ok], f[ok], nf, idx))
     out["n"] = int(ok.sum())
     return out
 
@@ -365,7 +362,7 @@ def p18(pairs):
         rho = {}
         for s in drift.STEP1D_SETTINGS:
             rs = [r for r in pairs if r["extractor"] == e and r["setting"] == s]
-            rho[s] = {"rows": len(rs), "spearman": diagnosis.spearman(
+            rho[s] = {"rows": len(rs), "spearman": stats.spearman(
                 np.array([float(r["abs_delta_deg"]) for r in rs]),
                 np.array([float(r["share"]) for r in rs]))}
         held = (rho["S5"]["spearman"] is not None and rho["S5"]["spearman"] < 0.0
@@ -424,7 +421,7 @@ def run(repo_root, derived_root, subset_id, log=print):
     log("%d comparisons and %d true-pair rows" % (len(rows), len(pairs)))
     fingers = sorted({r["finger"] for r in rows}, key=int)
     stat = decl["statistics"]
-    idx = e1.draws(stat["seed"], stat["streams"]["bootstrap"], fingers)
+    idx = stats.draws(stat["seed"], stat["streams"]["bootstrap"], fingers)
     nf = len(fingers)
     col = columns(rows, fingers)
     mc = model_columns(rows, log)

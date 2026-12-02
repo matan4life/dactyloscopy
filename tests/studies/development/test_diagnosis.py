@@ -3,7 +3,7 @@ made-up numbers only."""
 import numpy as np
 import pytest
 
-from implementation.common import rigid
+from implementation.common import rigid, stats
 from implementation.descriptor import descriptor
 from implementation.studies.development import diagnosis
 from implementation.studies.e1 import e1, e1_copies
@@ -24,11 +24,11 @@ def _rotated(a, phi, seed=4):
 
 
 def test_average_ranks_and_spearman():
-    assert diagnosis.average_ranks([3, 1, 3, 2]).tolist() == [3.5, 1.0, 3.5, 2.0]
-    assert diagnosis.spearman([1, 2, 3, 4], [10, 20, 30, 40]) == pytest.approx(1.0)
-    assert diagnosis.spearman([1, 2, 3, 4], [4, 3, 2, 1]) == pytest.approx(-1.0)
-    assert diagnosis.spearman([1, 1, 1], [1, 2, 3]) is None
-    assert diagnosis.spearman([1], [1]) is None
+    assert stats.average_ranks([3, 1, 3, 2]).tolist() == [3.5, 1.0, 3.5, 2.0]
+    assert stats.spearman([1, 2, 3, 4], [10, 20, 30, 40]) == pytest.approx(1.0)
+    assert stats.spearman([1, 2, 3, 4], [4, 3, 2, 1]) == pytest.approx(-1.0)
+    assert stats.spearman([1, 1, 1], [1, 2, 3]) is None
+    assert stats.spearman([1], [1]) is None
 
 
 def test_the_overlap_of_two_random_lists():
@@ -71,7 +71,7 @@ def test_the_reciprocal_pair_at_180_degrees_scores_0():
 
 
 def test_the_slope_and_its_interval():
-    idx = e1.draws(1, 1, ["1", "2"], B=200)
+    idx = stats.draws(1, 1, ["1", "2"], B=200)
     x = np.array([0.0, 1.0, 2.0, 3.0, 0.0, 2.0])
     s = diagnosis.slope(x, 2.0 * x + 1.0, [0, 0, 0, 0, 1, 1], 2, idx)
     assert s["slope"] == pytest.approx(2.0)
@@ -91,7 +91,7 @@ def test_a6_pairs_each_copy_with_its_oracle_twin():
                                    "region": region, "angle": angle, "oracle": oracle,
                                    "rank": 1 if oracle or f == "1" else 3,
                                    "centre_shift_px": "0" if oracle else "12.5"})
-    idx = e1.draws(1, 1, ["1", "2"], B=200)
+    idx = stats.draws(1, 1, ["1", "2"], B=200)
     out = diagnosis.a6(trials, variants, ("mindtct",), ["1", "2"], idx)
     cell = out["hit1_crop_joint"][0]
     assert cell["hit1"]["mean"] == 0.5 and cell["hit1_oracle"]["mean"] == 1.0

@@ -266,7 +266,8 @@ run experiments. The rules of an experiment are in its declaration under
 ## `make e2e3` and `make e2e3-check` (E2E3-DB1A, step 1)
 
 - Code: `implementation/studies/e2e3/e2e3_run.py` runs the arms;
-  `e2e3_stats.py` holds the bootstrap, the AUC by finger, Holm and McNemar.
+  `implementation/common/stats.py` holds the bootstrap, the AUC by finger,
+  Holm and McNemar.
 - `make e2e3` runs on fvc2002/DB1_A once. It refuses a dirty tree, and it
   needs the records of step 0 and step 0b under this declaration.
 - `make e2e3-check` runs the same code on fvc2002/DB1_B, to check the code

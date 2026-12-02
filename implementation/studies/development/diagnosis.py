@@ -15,6 +15,7 @@ import math
 
 import numpy as np
 
+from implementation.common import stats
 from implementation.descriptor import descriptor
 from implementation.studies.e1 import e1
 
@@ -46,40 +47,8 @@ def random_overlap(N, K):
     return m * m / float(N)
 
 
-def average_ranks(x):
-    """Ranks from 1; tied values share the mean of their ranks."""
-    x = np.asarray(x, float)
-    n = len(x)
-    if not n:
-        return np.zeros(0)
-    q = np.argsort(x, kind="mergesort")
-    xs = x[q]
-    starts = np.r_[0, np.flatnonzero(xs[1:] != xs[:-1]) + 1]
-    ends = np.r_[starts[1:], n]
-    r = np.empty(n)
-    r[q] = np.repeat((starts + ends + 1) / 2.0, ends - starts)
-    return r
-
-
-def spearman(x, y):
-    """The Spearman correlation with average ranks for ties; None when one
-    side is constant or has fewer than 2 values."""
-    if len(x) < 2:
-        return None
-    rx, ry = average_ranks(x), average_ranks(y)
-    rx, ry = rx - rx.mean(), ry - ry.mean()
-    den = math.sqrt(float((rx * rx).sum()) * float((ry * ry).sum()))
-    if den == 0.0:
-        return None
-    return float((rx * ry).sum()) / den
-
-
 def _first(positions):
     return int(positions.min()) + 1 if len(positions) else None
-
-
-def median_or_none(v):
-    return float(np.median(v)) if len(v) else None
 
 
 # ------------------------------------------------------------ A5 a to d
@@ -98,7 +67,7 @@ def rotation_trial(a, b, source, region, prm, K=20, reciprocal=False):
     row = {"n_a": out["region_minutiae"][0], "n_b": out["region_minutiae"][1],
            "anchor_pairs_defined": bool(out["anchor_pairs_defined"]), "N": N,
            "G": int(len(pos)), "rank": _first(pos),
-           "e_top_median": median_or_none(e[:K]), "e_all_median": median_or_none(e)}
+           "e_top_median": stats.median_or_none(e[:K]), "e_all_median": stats.median_or_none(e)}
     # b: the halves by the distance of the true minutia of a from the centre
     r = np.hypot(*(np.asarray(a.p, float)[aa[pos]] - out["centre_a"]).T) if len(pos) else []
     if len(pos):
@@ -144,15 +113,6 @@ def rotation_trial(a, b, source, region, prm, K=20, reciprocal=False):
 
 
 # ------------------------------------------------------------ statistics
-def boot_means(values, finger_ids, n_fingers, idx):
-    """The bootstrap means of a cluster bootstrap by finger."""
-    v = np.asarray(values, float)
-    f = np.asarray(finger_ids, int)
-    s = np.bincount(f, weights=v, minlength=n_fingers)
-    n = np.bincount(f, minlength=n_fingers).astype(float)
-    return s[idx].sum(1) / np.maximum(n[idx].sum(1), 1)
-
-
 def slope(x, y, finger_ids, n_fingers, idx):
     """The least-squares slope of y on x, with its cluster bootstrap
     interval by finger."""
@@ -221,9 +181,9 @@ def a6(trials, variants, extractors, fingers, idx):
                 out["hit1_crop_joint"].append({
                     "condition": cond, "level": int(level), "region": region, "angle": angle,
                     "extractor": e, "copies": len(sel),
-                    "hit1": e1.mean_interval(hb, f, nf, idx),
-                    "hit1_oracle": e1.mean_interval(ho, f, nf, idx),
-                    "gain": e1.mean_interval(ho - hb, f, nf, idx)})
+                    "hit1": stats.mean_interval(hb, f, nf, idx),
+                    "hit1_oracle": stats.mean_interval(ho, f, nf, idx),
+                    "gain": stats.mean_interval(ho - hb, f, nf, idx)})
     pairs = oracle_pairs(trials, ("missing", "spurious", "crop", "joint"))
     slopes = {}
     for region, angle in variants:
@@ -241,7 +201,7 @@ def a6(trials, variants, extractors, fingers, idx):
                         "below_px": hi if math.isfinite(hi) else None, "copies": int(m.sum())}
                 if m.any():
                     cell.update(hit1=float(hb[m].mean()), hit1_oracle=float(ho[m].mean()),
-                                loss=e1.mean_interval(ho[m] - hb[m], fm, nf, idx))
+                                loss=stats.mean_interval(ho[m] - hb[m], fm, nf, idx))
                 out["by_shift"].append(cell)
             s = slope(x, ho - hb, f, nf, idx)
             slopes[(region, angle, e)] = s

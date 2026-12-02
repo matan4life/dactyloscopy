@@ -1,4 +1,4 @@
-"""Tests for `implementation/common/e2e3_stats.py` and `e2e3_run.py`.
+"""Tests for `implementation/common/stats.py` and `e2e3_run.py`.
 Made-up minutiae and made-up numbers only."""
 import json
 import math
@@ -6,10 +6,8 @@ import math
 import numpy as np
 import pytest
 
-from implementation.common import matching, rigid
-from implementation.studies.e1 import e1
+from implementation.common import matching, rigid, stats
 from implementation.studies.e2e3 import e2e3_run, e4
-from implementation.common import e2e3_stats as st
 
 PUBLISHED = (160.0, 9.0, 48.0)
 VARIANTS = [("square", "from_x_axis"), ("square", "around_centre"),
@@ -22,18 +20,18 @@ def test_the_weighted_auc_with_unit_weights_is_auc_at_1():
     rng = np.random.default_rng(1)
     g = np.round(rng.normal(1.0, 1.0, 40), 1)
     i = np.round(rng.normal(0.0, 1.0, 70), 1)
-    w = st.weighted_auc(g, i, np.ones(40), np.ones(70))
+    w = stats.weighted_auc(g, i, np.ones(40), np.ones(70))
     assert w == pytest.approx(matching.auc_at_1(list(g), list(i)), abs=1e-12)
     # a weight of 2 is the score counted twice
-    w2 = st.weighted_auc(g, i, np.r_[2.0, np.ones(39)], np.ones(70))
+    w2 = stats.weighted_auc(g, i, np.r_[2.0, np.ones(39)], np.ones(70))
     assert w2 == pytest.approx(matching.auc_at_1(list(np.r_[g[0], g]), list(i)), abs=1e-12)
 
 
 def test_an_impostor_pair_weighs_the_product_of_its_fingers():
     idx = np.array([[0, 0, 1], [2, 2, 2]])
-    m = st.multiplicities(idx, 3)
+    m = stats.multiplicities(idx, 3)
     assert m.tolist() == [[2, 1, 0], [0, 0, 3]]
-    boot = st.auc_boot([1.0, 2.0], [0, 1], [0.5, 3.0], [(0, 1), (1, 2)], idx, 3)
+    boot = stats.auc_boot([1.0, 2.0], [0, 1], [0.5, 3.0], [(0, 1), (1, 2)], idx, 3)
     # draw 0: genuine weights 2, 1; impostors weigh 2 and 0
     assert boot[0] == pytest.approx(1.0)
     # draw 1: no genuine finger is drawn
@@ -41,14 +39,14 @@ def test_an_impostor_pair_weighs_the_product_of_its_fingers():
 
 
 def test_holm_mcnemar_and_the_p_value():
-    assert st.holm([0.01, 0.04, 0.03]) == [True, False, False]
-    assert st.holm([0.01, 0.02, 0.03]) == [True, True, True]
-    out = st.mcnemar([1, 1, 1, 0, 0], [0, 0, 1, 1, 0])
+    assert stats.holm([0.01, 0.04, 0.03]) == [True, False, False]
+    assert stats.holm([0.01, 0.02, 0.03]) == [True, True, True]
+    out = stats.mcnemar([1, 1, 1, 0, 0], [0, 0, 1, 1, 0])
     assert (out["x_only"], out["y_only"]) == (2, 1)
     assert out["p"] == pytest.approx(1.0)
-    assert st.mcnemar([1] * 10, [0] * 10)["p"] == pytest.approx(2.0 / 2 ** 10)
-    assert st.p_value(0.2, np.array([0.1, 0.3, -0.1, 0.2])) == pytest.approx(0.5)
-    assert st.p_value(0.0, np.array([0.1])) == 1.0
+    assert stats.mcnemar([1] * 10, [0] * 10)["p"] == pytest.approx(2.0 / 2 ** 10)
+    assert stats.p_value(0.2, np.array([0.1, 0.3, -0.1, 0.2])) == pytest.approx(0.5)
+    assert stats.p_value(0.0, np.array([0.1])) == 1.0
 
 
 # ------------------------------------------------------------ the run
@@ -124,7 +122,7 @@ def test_the_tasks_and_the_tables_of_step_1():
     assert all(r["rank"] == 1 for r in rows if r["method"] == "place")
     assert len(imp) == 2 * 7
     fingers = ["1", "2"]
-    idx = e1.draws(1, 1, fingers, B=60)
+    idx = stats.draws(1, 1, fingers, B=60)
     place = [p for g in gen for p in g["place"]]
     e_top = {(k, e, o): v for k, g in enumerate(gen) for (e, o), v in g["e_top"].items()}
     e_wrong = {(k, e, o): v for k, g in enumerate(gen) for (e, o), v in g["e_wrong"].items()}

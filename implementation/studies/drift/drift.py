@@ -42,13 +42,12 @@ import time
 
 import numpy as np
 
-from implementation.common import corpus, declarations, pool, rigid, runfiles
+from implementation.common import corpus, declarations, pool, rigid, runfiles, stats
 from implementation.descriptor import descriptor
 from implementation.extraction import cross_extractor, extraction
 from implementation.studies.development import diagnosis
-from implementation.studies.e1 import e1, e1_real
+from implementation.studies.e1 import e1_real
 from implementation.studies.e2e3 import e2e3
-from implementation.common import e2e3_stats as st
 from implementation.studies.ground_truth import ground_truth as gt
 from implementation.studies.e2e3.e2e3_run import _rank
 from implementation.studies.e2e3.tolerance_area import candidate_counts
@@ -153,7 +152,8 @@ def _terms_task(k):
 
 def _boot(rows, value, fingers, idx):
     v = np.array([value(r) for r in rows], float)
-    return st.interval(float(v.mean()), st.boot_mean(v, st.fid(rows, fingers), len(fingers), idx))
+    return stats.interval(float(v.mean()), stats.boot_mean(v, stats.fid(rows, fingers),
+                                                           len(fingers), idx))
 
 
 def _pearson(x, y):
@@ -174,10 +174,10 @@ def terms_tables(rows, fingers, idx):
         D2 = [r["D2"] for r in rs]
         cell["pearson_D2_pred"] = _pearson(D2, [r["pred"] for r in rs])
         cell["pearson_D2_pred_q"] = _pearson(D2, [r["pred_q"] for r in rs])
-        cell["spearman_D2_pred"] = diagnosis.spearman(np.array(D2), np.array([r["pred"]
-                                                                              for r in rs]))
-        cell["spearman_D2_pred_q"] = diagnosis.spearman(np.array(D2), np.array([r["pred_q"]
-                                                                                for r in rs]))
+        cell["spearman_D2_pred"] = stats.spearman(np.array(D2), np.array([r["pred"]
+                                                                          for r in rs]))
+        cell["spearman_D2_pred_q"] = stats.spearman(np.array(D2), np.array([r["pred_q"]
+                                                                            for r in rs]))
         order = sorted(rs, key=lambda r: (-r["D2"], r["pair"]))
         top, rest = order[:len(rs) // 3], order[len(rs) // 3:]
         cell["top_tercile"] = {
@@ -204,7 +204,7 @@ def _common(repo_root, derived_root, subset_id, log):
     sources = declarations.check_sources(decl, repo_root, derived_root, names)
     data = e2e3.load_subset(repo_root, derived_root, subset_id, decl, log)
     stat = decl["statistics"]
-    idx = e1.draws(stat["seed"], stat["streams"]["bootstrap"], data["fingers"])
+    idx = stats.draws(stat["seed"], stat["streams"]["bootstrap"], data["fingers"])
     return decl, decl_ref, sources, data, stat, idx
 
 
@@ -451,9 +451,9 @@ def _per_pair(rows, value):
 def _curve_cell(rs, fingers, idx):
     cell = {"comparisons": len(rs)}
     for K in (1, 20):
-        pp = _per_pair(rs, st.hit(K))
+        pp = _per_pair(rs, stats.hit(K))
         cell["hit@%d" % K] = _boot(pp, lambda r: r["v"], fingers, idx)
-        pp = _per_pair(rs, lambda r: e1.chance(r["n_a"] * r["n_b"], r["G"], K))
+        pp = _per_pair(rs, lambda r: stats.chance(r["n_a"] * r["n_b"], r["G"], K))
         cell["chance@%d" % K] = float(np.mean([r["v"] for r in pp]))
     pp = _per_pair(rs, lambda r: r["G"] / r["true_a"] if r["true_a"] else None)
     cell["G_over_true_a"] = _boot(pp, lambda r: r["v"], fingers, idx) if pp else None
@@ -486,8 +486,9 @@ def controlled_tables(rows, fingers, idx):
                 b = [r for r in nat if lo <= r["drift_px"] < hi]
                 bins.append({"drift_from_px": lo, "drift_to_px": None if math.isinf(hi) else hi,
                              "pairs": len(b),
-                             "hit@1": float(np.mean([st.hit(1)(r) for r in b])) if b else None,
-                             "hit@20": float(np.mean([st.hit(20)(r) for r in b])) if b else None})
+                             "hit@1": float(np.mean([stats.hit(1)(r) for r in b])) if b else None,
+                             "hit@20": (float(np.mean([stats.hit(20)(r) for r in b]))
+                                        if b else None)})
             cell["bins"] = bins
             natural.append(cell)
     return curves, natural

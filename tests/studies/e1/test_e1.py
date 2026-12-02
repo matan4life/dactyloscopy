@@ -7,7 +7,7 @@ import math
 import numpy as np
 import pytest
 
-from implementation.common import declarations, rigid
+from implementation.common import declarations, rigid, stats
 from implementation.descriptor import descriptor
 from implementation.studies.e1 import e1, e1_copies, e1_real
 
@@ -30,11 +30,11 @@ def _decl():
 
 
 def test_the_chance_of_a_random_order():
-    assert e1.chance(10, 0, 5) == 0.0
-    assert e1.chance(10, 1, 1) == pytest.approx(0.1)
-    assert e1.chance(10, 2, 3) == pytest.approx(1 - math.comb(8, 3) / math.comb(10, 3))
-    assert e1.chance(10, 2, 10) == 1.0
-    assert e1.chance(10, 9, 2) == 1.0
+    assert stats.chance(10, 0, 5) == 0.0
+    assert stats.chance(10, 1, 1) == pytest.approx(0.1)
+    assert stats.chance(10, 2, 3) == pytest.approx(1 - math.comb(8, 3) / math.comb(10, 3))
+    assert stats.chance(10, 2, 10) == 1.0
+    assert stats.chance(10, 9, 2) == 1.0
 
 
 def test_kappa():
@@ -45,10 +45,10 @@ def test_kappa():
 
 
 def test_the_interval_is_by_finger():
-    idx = e1.draws(1, 1, ["1", "2"], B=200)
-    out = e1.mean_interval([1, 1, 0, 0], [0, 0, 1, 1], 2, idx)
+    idx = stats.draws(1, 1, ["1", "2"], B=200)
+    out = stats.mean_interval([1, 1, 0, 0], [0, 0, 1, 1], 2, idx)
     assert out["mean"] == 0.5 and out["lo"] == 0.0 and out["hi"] == 1.0
-    med = e1.median_interval([1, 2, 3, 4], [0, 0, 1, 1], 2, idx)
+    med = stats.median_interval([1, 2, 3, 4], [0, 0, 1, 1], 2, idx)
     assert med["median"] == 2.5 and med["lo"] == 1.5 and med["hi"] == 3.5
 
 
@@ -112,7 +112,7 @@ def test_one_impression_through_every_condition():
     for r in rows:
         r["extractor"] = "mindtct"
     both = rows + [dict(r, extractor="iso-extract") for r in rows]
-    idx = e1.draws(1, 1, ["1"], B=50)
+    idx = stats.draws(1, 1, ["1"], B=50)
     p = e1.predictions(both, decl, ["1"], idx, VARIANTS)
     assert p["P1"]["holds"], p["P1"]
     assert p["P2"]["holds"], p["P2"]
@@ -177,7 +177,7 @@ def test_true_anchors_and_their_rank():
 
 
 def test_p7_compares_by_finger():
-    idx = e1.draws(1, 1, ["1", "2"], B=200)
+    idx = stats.draws(1, 1, ["1", "2"], B=200)
     real = [{"finger": f, "rank": r} for f, r in (("1", 1), ("1", 50), ("2", 30), ("2", 40))]
     joint = [{"finger": f, "rank": 1} for f in ("1", "1", "2", "2")]
     out = e1_real.p7(real, joint, ["1", "2"], idx)

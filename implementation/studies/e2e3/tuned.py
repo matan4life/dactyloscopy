@@ -23,13 +23,12 @@ import time
 import numpy as np
 
 from implementation.alignment import alignment, prefilter
-from implementation.common import corpus, declarations, pool, rigid, runfiles
+from implementation.common import corpus, declarations, pool, rigid, runfiles, stats
 from implementation.descriptor import baseline, descriptor
 from implementation.extraction import extraction
-from implementation.studies.e1 import e1, e1_real
+from implementation.studies.e1 import e1_real
 from implementation.studies.e2e3 import e2e3, e4
 from implementation.studies.e2e3 import e2e3_run as run1
-from implementation.common import e2e3_stats as st
 from implementation.studies.ground_truth import ground_truth as gt
 
 DECLARATION = "experiments/E2E3-DB1A-tuned.toml"
@@ -39,7 +38,7 @@ MODULES = (
     "implementation/descriptor/descriptor.py",
     "implementation/studies/e2e3/e2e3.py",
     "implementation/studies/e2e3/e2e3_run.py",
-    "implementation/common/e2e3_stats.py",
+    "implementation/common/stats.py",
     "implementation/studies/e2e3/e4.py",
     "implementation/alignment/prefilter.py",
     "implementation/alignment/alignment.py",
@@ -144,13 +143,13 @@ def grid_cells(rows, method, order, fingers, idx):
         rs = by[key]
         parts = [sorted([r for r in rs if r["extractor"] == e], key=lambda r: r["pair"])
                  for e in gt.EXTRACTORS]
-        h = np.mean([e1.hits(p, 20) for p in parts], axis=0)
-        boot = st.boot_mean(h, st.fid(parts[0], fingers), len(fingers), idx)
+        h = np.mean([stats.hits(p, 20) for p in parts], axis=0)
+        boot = stats.boot_mean(h, stats.fid(parts[0], fingers), len(fingers), idx)
         cell = {"setting": list(key), "hit20_mean_of_extractors": float(h.mean()),
-                "hit20_mean_interval": st.interval(float(h.mean()), boot)}
+                "hit20_mean_interval": stats.interval(float(h.mean()), boot)}
         for e, p in zip(gt.EXTRACTORS, parts):
-            cell[e] = {"hit20": float(e1.hits(p, 20).mean()),
-                       "chance20": float(e1.chances(p, 20).mean())}
+            cell[e] = {"hit20": float(stats.hits(p, 20).mean()),
+                       "chance20": float(stats.chances(p, 20).mean())}
         cells.append(cell)
     return cells
 
@@ -406,11 +405,12 @@ def success_cells(rows, fingers, idx):
     for (name, label, e), rs in by.items():
         v = np.array([1.0 if r["success"] else 0.0 for r in rs])
         cell = {"pairs": len(rs), "skipped": int(sum(r["skipped"] for r in rs)),
-                "success": st.interval(float(v.mean()), st.boot_mean(v, st.fid(rs, fingers),
-                                                                     len(fingers), idx))}
+                "success": stats.interval(float(v.mean()), stats.boot_mean(v, stats.fid(rs,
+                                                                                        fingers),
+                                                                           len(fingers), idx))}
         if name != "exhaustive":
-            cell["minus_exhaustive"] = st.paired(rs, by[("exhaustive", "all", e)],
-                                                 run1._success, fingers, idx)
+            cell["minus_exhaustive"] = stats.paired(rs, by[("exhaustive", "all", e)],
+                                                    run1._success, fingers, idx)
         out[(name, label, e)] = cell
     return out, by
 
@@ -436,7 +436,7 @@ def evaluate(data, S, pre, decl, tol, log):
     stat = decl["statistics"]
     variants = [tuple(v) for v in decl["methods"]["variants"]]
     e0, images, fingers = data["e0"], data["images"], data["fingers"]
-    idx = e1.draws(stat["seed"], stat["streams"]["bootstrap"], fingers)
+    idx = stats.draws(stat["seed"], stat["streams"]["bootstrap"], fingers)
     k_list = e4.k_values({"K": decl["step0"]["prefilter"]["K"]})
     with_gt = [k for k, r in enumerate(e0["pairs"]) if r.get("provenance")]
     main = data["main"]
@@ -472,7 +472,7 @@ def evaluate(data, S, pre, decl, tol, log):
                                         "holds": med is not None and med < tol[e][1]}
     res = {"pairs": len(e0["pairs"]), "pairs_with_ground_truth": len(with_gt),
            "main_set": len(main), "impostor_pairs": len(data["impostors"]), "a3_gate": gate,
-           "centroid_drift_px": {e: e1.summary([x[e] for x in drift]) for e in gt.EXTRACTORS}}
+           "centroid_drift_px": {e: stats.summary([x[e] for x in drift]) for e in gt.EXTRACTORS}}
     res["genuine"] = run1.genuine_tables(rows, fingers, idx)
     res["oracle_gain"] = run1.gains(rows, [method_of(*v) for v in variants] + ["baseline"],
                                     fingers, idx)
@@ -601,7 +601,7 @@ def run_step0(repo_root, derived_root, log=print):
     tol = e4.gate_tolerances(decl, e0["record"], TOLERANCES[SUBSET_B])
     sd = e2e3.s_d(lev)
     stat = decl["statistics"]
-    idx = e1.draws(stat["seed"], stat["streams"]["bootstrap"], fingers)
+    idx = stats.draws(stat["seed"], stat["streams"]["bootstrap"], fingers)
     variants = [tuple(v) for v in decl["methods"]["variants"]]
     vset, bset = variant_settings(step0, sd), baseline_settings(step0)
     main = data["main"]
@@ -747,7 +747,7 @@ def run_step1(repo_root, derived_root, log=print):
     checked = check(preds, res["comparisons"])
     g = {(c["method"], c["oracle"], c["extractor"]): c for c in res["genuine"]}
     p1 = {e: g[(MODEL, False, e)]["main_set"]["hit_minus_chance"]["20"] for e in gt.EXTRACTORS}
-    res["predictions"] = {"P1": {"cells": p1, "holds": all(st.above(c) for c in p1.values())},
+    res["predictions"] = {"P1": {"cells": p1, "holds": all(stats.above(c) for c in p1.values())},
                           "comparisons": checked}
     stops = [] if all(x["holds"] for x in res["a3_gate"].values()) else [
         "the A3 gate of E1 fails"]

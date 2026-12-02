@@ -4,9 +4,8 @@ import json
 
 import pytest
 
-from implementation.common import declarations
+from implementation.common import declarations, stats
 from implementation.studies.cascade import cascade
-from implementation.studies.e1 import e1
 
 EXTRACTORS = ("mindtct", "iso-extract")
 PAIRS = [{"a": "1_1.tif", "b": "1_2.tif"}, {"a": "2_1.tif", "b": "2_2.tif"}]
@@ -94,7 +93,7 @@ def test_cells_the_pay_off_and_the_predictions():
     levels = {"alpha 0.001": {e: 15 for e in EXTRACTORS}}
     assert cascade.false_accept_pairs(rows, levels) == [0]
     fingers = ["1", "2"]
-    cs = cascade.cells(rows, levels, {0: 9.0}, fingers, e1.draws(1, 1, fingers, B=50))
+    cs = cascade.cells(rows, levels, {0: 9.0}, fingers, stats.draws(1, 1, fingers, B=50))
     c = {(x["filter"], x["extractor"]): x for x in cs}
     m = c[("manuscript", "mindtct")]
     assert m["accepted"] == 0.5 and m["fallback"] == 0.5
@@ -111,7 +110,7 @@ def test_cells_the_pay_off_and_the_predictions():
     assert p["C1"]["holds"] is True and p["C2"]["holds"] is True and p["C3"]["holds"] is True
     # the baseline accepts both pairs at 3 ns: the manuscript cascade is not faster
     assert p["C4"]["holds"] is True
-    ex = cascade.exhaustive_cells(rows, fingers, e1.draws(1, 1, fingers, B=50))
+    ex = cascade.exhaustive_cells(rows, fingers, stats.draws(1, 1, fingers, B=50))
     assert [(x["run"], x["extractor"]) for x in ex] == [
         ("run1", "iso-extract"), ("run1", "mindtct"), ("run2", "iso-extract"),
         ("run2", "mindtct")]
@@ -124,6 +123,6 @@ def test_c3_is_not_tested_without_a_false_accept():
     runs = _runs({}, {}, (1, 2, 30))
     rows = cascade.assemble(runs, PAIRS, [0, 1], ["20"])
     levels = {"alpha 0.001": {e: 15 for e in EXTRACTORS}}
-    cs = cascade.cells(rows, levels, {}, ["1", "2"], e1.draws(1, 1, ["1", "2"], B=50))
+    cs = cascade.cells(rows, levels, {}, ["1", "2"], stats.draws(1, 1, ["1", "2"], B=50))
     p = cascade.predictions(cs, "alpha 0.001")
     assert p["C3"]["holds"] is None and p["C2"]["holds"] is False

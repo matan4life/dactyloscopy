@@ -30,20 +30,19 @@ import time
 import numpy as np
 
 from implementation.alignment import alignment, prefilter
-from implementation.common import corpus, declarations, pool, rigid, runfiles
+from implementation.common import corpus, declarations, pool, rigid, runfiles, stats
 from implementation.descriptor import baseline, descriptor
 from implementation.extraction import extraction
 from implementation.studies.development import diagnosis
 from implementation.studies.e1 import e1, e1_copies, e1_levels, e1_real
 from implementation.studies.e2e3 import e2e3, e4
-from implementation.common import e2e3_stats as st
 from implementation.studies.ground_truth import ground_truth as gt
 
 MODULE = "implementation/studies/e2e3/e2e3_run.py"
 MODULES = ("implementation/descriptor/baseline.py", "implementation/descriptor/descriptor.py",
            "implementation/studies/development/diagnosis.py", "implementation/studies/e1/e1.py",
            "implementation/studies/e1/e1_copies.py", "implementation/studies/e1/e1_real.py",
-           "implementation/studies/e2e3/e2e3.py", "implementation/common/e2e3_stats.py",
+           "implementation/studies/e2e3/e2e3.py", "implementation/common/stats.py",
            "implementation/studies/e2e3/e4.py", "implementation/alignment/prefilter.py",
            "implementation/alignment/alignment.py", MODULE)
 E1_DECLARATION = "experiments/E1-known-transforms.toml"
@@ -172,9 +171,9 @@ def _genuine_task(k):
                     e_wrong[(e, oracle)] = ev
                     place.append(dict({x: head[x] for x in ("pair", "a", "b", "finger")},
                                       extractor=e, oracle=oracle, wrong=int(wrong.sum()),
-                                      e_top_median=diagnosis.median_or_none(ev[:TOP]),
-                                      e_wrong_median=diagnosis.median_or_none(ev),
-                                      rho=diagnosis.spearman(R[wrong], -ev)))
+                                      e_top_median=stats.median_or_none(ev[:TOP]),
+                                      e_wrong_median=stats.median_or_none(ev),
+                                      rho=stats.spearman(R[wrong], -ev)))
                 if not oracle and (region, angle) == tuple(_JOB["variants"][0]):
                     drift[e] = float(np.hypot(*(oc - db["centre"])))
         # the baseline and place alone: region and centre of Q+A1
@@ -398,7 +397,7 @@ def genuine_tables(rows, fingers, idx):
         sel = _sel(rows, method=method, oracle=oracle, extractor=e)
         cell = {"method": method, "oracle": oracle, "extractor": e}
         for name, keep in strata.items():
-            cell[name] = st.hit_cell(_by_pair([r for r in sel if keep(r)]), fingers, idx, KS)
+            cell[name] = stats.hit_cell(_by_pair([r for r in sel if keep(r)]), fingers, idx, KS)
         out.append(cell)
     return out
 
@@ -420,7 +419,7 @@ def gains(rows, methods, fingers, idx):
                               ("tercile_3", 3)):
                 x, y = _main(rows, method, True, e, tercile=ter), _main(rows, method, False, e,
                                                                         tercile=ter)
-                cell[name] = {str(K): st.paired(x, y, st.hit(K), fingers, idx) for K in KS}
+                cell[name] = {str(K): stats.paired(x, y, stats.hit(K), fingers, idx) for K in KS}
             out.append(cell)
     return out
 
@@ -429,7 +428,7 @@ def versus(rows, x_method, x_oracle, y_method, y_oracle, fingers, idx):
     out = {}
     for e in gt.EXTRACTORS:
         x, y = _main(rows, x_method, x_oracle, e), _main(rows, y_method, y_oracle, e)
-        out[e] = {str(K): st.paired(x, y, st.hit(K), fingers, idx) for K in KS}
+        out[e] = {str(K): stats.paired(x, y, stats.hit(K), fingers, idx) for K in KS}
     return out
 
 
@@ -442,10 +441,10 @@ def holm_family(rows, variants, K, fingers, idx):
         if method == MODEL_METHOD:
             continue
         for e in gt.EXTRACTORS:
-            d = st.paired(_main(rows, method, False, e), _main(rows, MODEL_METHOD, False, e),
-                          st.hit(K), fingers, idx)
+            d = stats.paired(_main(rows, method, False, e), _main(rows, MODEL_METHOD, False, e),
+                             stats.hit(K), fingers, idx)
             cells.append(dict(d, method=method, extractor=e))
-    rejected = st.holm([c["p"] for c in cells])
+    rejected = stats.holm([c["p"] for c in cells])
     for c, r in zip(cells, rejected):
         c["rejected"] = r
     return cells
@@ -472,23 +471,24 @@ def impostor_tables(genuine, imp_rows, variants, fingers, idx):
             scores[(method, e)] = (gv, iv, [pos[r["finger"]] for r in g],
                                    [(pos[r["finger_a"]], pos[r["finger_b"]]) for r in i])
             cell = {"method": method, "extractor": e, "genuine": len(g), "impostor": len(i),
-                    "separation": st.matching.auc_at_1(gv, iv)}
+                    "separation": stats.matching.auc_at_1(gv, iv)}
             if method != "baseline":
-                cell["max_R"] = {"genuine": e1.summary(gv), "impostor": e1.summary(iv)}
+                cell["max_R"] = {"genuine": stats.summary(gv), "impostor": stats.summary(iv)}
                 if all(r["n_R_threshold"] is not None for r in g + i):
                     cell["n_R_threshold"] = {
-                        "genuine": e1.summary([r["n_R_threshold"] for r in g]),
-                        "impostor": e1.summary([r["n_R_threshold"] for r in i])}
+                        "genuine": stats.summary([r["n_R_threshold"] for r in g]),
+                        "impostor": stats.summary([r["n_R_threshold"] for r in i])}
             else:
                 cell["min_score"] = {
-                    "genuine": e1.summary([r["min_score"] for r in g if r["min_score"] is not None]),
-                    "impostor": e1.summary([r["min_score"] for r in i
-                                            if r["min_score"] is not None])}
+                    "genuine": stats.summary([r["min_score"] for r in g
+                                              if r["min_score"] is not None]),
+                    "impostor": stats.summary([r["min_score"] for r in i
+                                               if r["min_score"] is not None])}
             out["methods"].append(cell)
         x, y = scores[(MODEL_METHOD, e)], scores[("baseline", e)]
         if x[2] != y[2] or x[3] != y[3]:
             raise ValueError("the methods do not cover the same pairs")
-        out["p7"][e] = st.auc_difference((x[0], x[1]), (y[0], y[1]), x[2], x[3], idx, nf)
+        out["p7"][e] = stats.auc_difference((x[0], x[1]), (y[0], y[1]), x[2], x[3], idx, nf)
     return out
 
 
@@ -506,14 +506,15 @@ def mechanism_tables(place, e_top, e_wrong, fingers, idx):
             ok = [r for r in rs if r["e_top_median"] is not None]
             d = [r["e_top_median"] - r["e_wrong_median"] for r in ok]
             rho = [r for r in rs if r["rho"] is not None]
-            f_ok, f_rho = st.fid(ok, fingers), st.fid(rho, fingers)
+            f_ok, f_rho = stats.fid(ok, fingers), stats.fid(rho, fingers)
             cell = {"extractor": e, "oracle": oracle, "pairs": len(rs),
                     "e_top_wrong_median_px": float(np.median(top)) if len(top) else None,
                     "e_wrong_median_px": float(np.median(every)) if len(every) else None,
-                    "difference_px": st.interval(float(np.mean(d)) if d else None,
-                                                 st.boot_mean(d, f_ok, len(fingers), idx)),
+                    "difference_px": stats.interval(float(np.mean(d)) if d else None,
+                                                    stats.boot_mean(d, f_ok, len(fingers), idx)),
                     "pairs_with_rho": len(rho),
-                    "rho": e1.median_interval([r["rho"] for r in rho], f_rho, len(fingers), idx)}
+                    "rho": stats.median_interval([r["rho"] for r in rho], f_rho, len(fingers),
+                                                 idx)}
             out.append(cell)
     return out
 
@@ -535,10 +536,11 @@ def synthetic_tables(trials, variants, fingers, idx):
                 nf = len(fingers)
                 out.append({"condition": cond, "level": int(level), "region": region,
                             "angle": angle, "extractor": e, "copies": len(sel),
-                            "hit1": st.interval(hb.mean(), st.boot_mean(hb, f, nf, idx)),
-                            "hit1_oracle": st.interval(ho.mean(), st.boot_mean(ho, f, nf, idx)),
-                            "gain": st.interval((ho - hb).mean(),
-                                                st.boot_mean(ho - hb, f, nf, idx))})
+                            "hit1": stats.interval(hb.mean(), stats.boot_mean(hb, f, nf, idx)),
+                            "hit1_oracle": stats.interval(ho.mean(), stats.boot_mean(ho, f, nf,
+                                                                                     idx)),
+                            "gain": stats.interval((ho - hb).mean(),
+                                                   stats.boot_mean(ho - hb, f, nf, idx))})
     return out
 
 
@@ -552,15 +554,15 @@ def e4_tables(rows, fingers, idx):
     for key in by:
         by[key].sort(key=lambda r: r["pair"])
     for (name, label, e), rs in sorted(by.items()):
-        f = st.fid(rs, fingers)
+        f = stats.fid(rs, fingers)
         v = np.array([1.0 if r["success"] else 0.0 for r in rs])
         cell = {"filter": name, "list": label, "extractor": e, "pairs": len(rs),
-                "success": st.interval(v.mean(), st.boot_mean(v, f, len(fingers), idx)),
+                "success": stats.interval(v.mean(), stats.boot_mean(v, f, len(fingers), idx)),
                 "skipped": int(sum(r["skipped"] for r in rs)),
                 "hypotheses_median": float(np.median([r["hypotheses"] for r in rs]))}
         if name != "exhaustive":
             ex = by[("exhaustive", "all", e)]
-            cell["minus_exhaustive"] = st.paired(rs, ex, _success, fingers, idx)
+            cell["minus_exhaustive"] = stats.paired(rs, ex, _success, fingers, idx)
         out.append(cell)
     return out, by
 
@@ -572,7 +574,7 @@ def _success(r):
 def e4_versus(by, x, y, label, fingers, idx):
     out = {}
     for e in gt.EXTRACTORS:
-        out[e] = st.paired(by[(x, label, e)], by[(y, label, e)], _success, fingers, idx)
+        out[e] = stats.paired(by[(x, label, e)], by[(y, label, e)], _success, fingers, idx)
     return out
 
 
@@ -619,16 +621,16 @@ def predictions(res, variants):
     g = {(c["method"], c["oracle"], c["extractor"]): c for c in res["genuine"]}
     out = {}
     p1 = both(lambda e: g[(MODEL_METHOD, False, e)]["main_set"]["hit_minus_chance"]["20"])
-    out["P1"] = {"cells": p1, "holds": all(st.above(c) for c in p1.values())}
+    out["P1"] = {"cells": p1, "holds": all(stats.above(c) for c in p1.values())}
     vb = res["versus"]["model_minus_baseline"]
     out["P2"] = {"cells": {e: vb[e]["20"] for e in vb},
                  "mcnemar": res["mcnemar_p2"],
-                 "holds": all(not st.above(vb[e]["20"]) for e in vb)}
+                 "holds": all(not stats.above(vb[e]["20"]) for e in vb)}
     out["P3"] = {"cells": {e: vb[e]["1"] for e in vb},
                  "holds": (all(vb[e]["1"]["mean"] > 0.0 for e in vb)
-                           and st.above(vb["iso-extract"]["1"]))}
+                           and stats.above(vb["iso-extract"]["1"]))}
     vg = [c for c in res["oracle_gain"] if c["method"] in [method_of(*v) for v in variants]]
-    out["P4"] = {"holds": all(st.above(c["main_set"][K]) for c in vg for K in ("1", "20"))}
+    out["P4"] = {"holds": all(stats.above(c["main_set"][K]) for c in vg for K in ("1", "20"))}
     p5 = []
     for c in vg:
         m = [c["tercile_%d" % t]["20"]["mean"] for t in (1, 2, 3)]
@@ -636,18 +638,18 @@ def predictions(res, variants):
                    "holds": m[0] > m[1] and m[0] > m[2] and m[2] < m[1]})
     out["P5"] = {"cells": p5, "holds": all(c["holds"] for c in p5)}
     mech = [c for c in res["mechanism_1"] if not c["oracle"]]
-    out["P6"] = {"holds": all(st.below(c["difference_px"]) and c["rho"]["lo"] > 0.0
+    out["P6"] = {"holds": all(stats.below(c["difference_px"]) and c["rho"]["lo"] > 0.0
                               for c in mech)}
     p7 = res["impostors"]["p7"]
     out["P7"] = {"cells": {e: p7[e]["difference"] for e in p7},
-                 "holds": all(st.below(p7[e]["difference"]) for e in p7)}
+                 "holds": all(stats.below(p7[e]["difference"]) for e in p7)}
     fam20 = res["holm"]["hit20"]
     out["P8"] = {"holds": not any(c["rejected"] and c["mean"] > 0.0 for c in fam20)}
     fam1 = res["holm"]["hit1"]
     want = [c for c in fam1 if c["method"] in ("square, around_centre", "disk, around_centre")]
     out["P9"] = {"holds": len(want) == 4 and all(c["rejected"] and c["mean"] < 0.0 for c in want)}
     syn = res["synthetic"]
-    raises = all(st.above(c["gain"]) for c in syn)
+    raises = all(stats.above(c["gain"]) for c in syn)
     order = []
     for cond, level, e, region in sorted({(c["condition"], c["level"], c["extractor"],
                                            c["region"]) for c in syn}):
@@ -661,14 +663,15 @@ def predictions(res, variants):
                   "holds": raises and all(c["holds"] for c in order)}
     tv = res["versus"]["tuned_minus_published"]
     out["P11"] = {"cells": {e: tv[e]["20"] for e in tv},
-                  "holds": all(st.above(tv[e]["20"]) for e in tv)}
+                  "holds": all(stats.above(tv[e]["20"]) for e in tv)}
     ev = res["e4"]["versus"]
     out["E4-1"] = {"cells": ev["published_minus_random"],
-                   "holds": all(st.above(c) for c in ev["published_minus_random"].values())}
+                   "holds": all(stats.above(c) for c in ev["published_minus_random"].values())}
     out["E4-2"] = {"cells": ev["published_minus_baseline"],
-                   "holds": all(not st.above(c) for c in ev["published_minus_baseline"].values())}
+                   "holds": all(not stats.above(c)
+                                for c in ev["published_minus_baseline"].values())}
     out["E4-3"] = {"cells": ev["oracle_minus_published"],
-                   "holds": all(st.above(c) for c in ev["oracle_minus_published"].values())}
+                   "holds": all(stats.above(c) for c in ev["oracle_minus_published"].values())}
     return out
 
 
@@ -704,7 +707,7 @@ def run(repo_root, derived_root, subset_id=SUBSET, log=print):
     thr = float(d["match_ratio_threshold"])
     stat = decl["statistics"]
     seed = int(stat["seed"])
-    idx = e1.draws(seed, stat["streams"]["bootstrap"], fingers)
+    idx = stats.draws(seed, stat["streams"]["bootstrap"], fingers)
     k_list = e4.k_values(decl["e4"])
     with_gt = [k for k, r in enumerate(e0["pairs"]) if r.get("provenance")]
     main = data["main"]
@@ -799,7 +802,7 @@ def run(repo_root, derived_root, subset_id=SUBSET, log=print):
            "impostor_pairs": len(data["impostors"]), "synthetic_trials": len(trials),
            "tuned_setting": ch, "identity_gate": identity, "over_bound": over,
            "a3_gate": gate_a3,
-           "centroid_drift_px": {e: e1.summary([x[e] for x in drift]) for e in gt.EXTRACTORS}}
+           "centroid_drift_px": {e: stats.summary([x[e] for x in drift]) for e in gt.EXTRACTORS}}
     res["genuine"] = genuine_tables(rows, fingers, idx)
     res["oracle_gain"] = gains(rows, [method_of(*v) for v in variants] + ["baseline", "place"],
                                fingers, idx)
@@ -809,8 +812,8 @@ def run(repo_root, derived_root, subset_id=SUBSET, log=print):
                                                    fingers, idx),
         "model_minus_place": versus(rows, MODEL_METHOD, False, "place", False, fingers, idx),
         "tuned_minus_published": versus(rows, "tuned", False, MODEL_METHOD, False, fingers, idx)}
-    res["mcnemar_p2"] = {e: st.mcnemar(e1.hits(_main(rows, MODEL_METHOD, False, e), 20),
-                                       e1.hits(_main(rows, "baseline", False, e), 20))
+    res["mcnemar_p2"] = {e: stats.mcnemar(stats.hits(_main(rows, MODEL_METHOD, False, e), 20),
+                                          stats.hits(_main(rows, "baseline", False, e), 20))
                          for e in gt.EXTRACTORS}
     res["holm"] = {"hit20": holm_family(rows, variants, 20, fingers, idx),
                    "hit1": holm_family(rows, variants, 1, fingers, idx)}

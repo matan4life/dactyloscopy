@@ -4,9 +4,8 @@ import math
 
 import numpy as np
 
-from implementation.common import declarations, rigid
+from implementation.common import declarations, rigid, stats
 from implementation.descriptor import descriptor
-from implementation.studies.e1 import e1
 from implementation.studies.e2e3 import e2e3, tuning
 
 STEP0 = {"square_side_px": [160.0, 190.0, "all"], "sigma1_factors": [0.5, 1.0, 2.0],
@@ -69,7 +68,7 @@ def test_one_pair_through_the_task_and_the_tables():
     assert len(rows) == 2 * len(setting_list)
     assert all(r["rank"] == 1 for r in rows)
     assert all(r["n_a"] == 40 for r in rows if r["side_px"] == "all")
-    idx = e1.draws(1, 1, ["1"], B=50)
+    idx = stats.draws(1, 1, ["1"], B=50)
     cells = tuning.tables(rows, setting_list, ["1"], idx)
     assert all(c["hit20_mean_of_extractors"] == 1.0 for c in cells)
     assert tuning.choose(cells)["side_px"] == 160.0

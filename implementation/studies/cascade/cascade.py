@@ -25,11 +25,9 @@ import time
 
 import numpy as np
 
-from implementation.common import corpus, declarations, pool, runfiles
+from implementation.common import corpus, declarations, pool, runfiles, stats
 from implementation.extraction import extraction
-from implementation.studies.e1 import e1
 from implementation.studies.e2e3 import e2e3, e4
-from implementation.common import e2e3_stats as st
 from implementation.studies.ground_truth import ground_truth as gt
 
 DECLARATION = "experiments/CASCADE-DB1A.toml"
@@ -205,7 +203,7 @@ def cells(rows, levels, periods, fingers, idx):
         by.setdefault((r["filter"], r["list"], r["extractor"]), []).append(r)
     out = []
     for (name, label, e), rs in by.items():
-        f = st.fid(rs, fingers)
+        f = stats.fid(rs, fingers)
         ex_s = np.array([r["exhaustive_success"] for r in rs], float)
         ex_t = np.array([r["exhaustive_ns"] for r in rs], float)
         stage = np.array([r["filter_ns"] + r["verify_ns"] for r in rs], float)
@@ -217,15 +215,16 @@ def cells(rows, levels, periods, fingers, idx):
             fa = [r for r, x in zip(rs, res) if x[2]]
             ridge = [about_one_ridge(r["apart_px"], periods.get(r["pair"])) for r in fa]
             d = final - ex_s
-            boot = st.boot_mean(d, f, len(fingers), idx)
-            minus = dict(st.interval(float(d.mean()), boot), p=st.p_value(float(d.mean()), boot))
+            boot = stats.boot_mean(d, f, len(fingers), idx)
+            minus = dict(stats.interval(float(d.mean()), boot), p=stats.p_value(float(d.mean()),
+                                                                                boot))
             saving = float(ex_t.mean() - t.mean())
             extra = float(stage.mean())
             out.append({
                 "filter": name, "list": label, "extractor": e, "level": level,
                 "k_min": km[e], "pairs": len(rs),
-                "success": st.interval(float(final.mean()),
-                                       st.boot_mean(final, f, len(fingers), idx)),
+                "success": stats.interval(float(final.mean()),
+                                          stats.boot_mean(final, f, len(fingers), idx)),
                 "minus_exhaustive": minus,
                 "accepted": float(acc.mean()), "fallback": float(1.0 - acc.mean()),
                 "false_accepts": {"count": len(fa), "share": len(fa) / len(rs)},
@@ -252,9 +251,10 @@ def exhaustive_cells(rows, fingers, idx):
               and r["list"] == rows[0]["list"]]
         s = np.array([r["exhaustive_success"] for r in rs], float)
         out.append({"run": run, "extractor": e, "pairs": len(rs),
-                    "success": st.interval(float(s.mean()),
-                                           st.boot_mean(s, st.fid(rs, fingers), len(fingers),
-                                                        idx)),
+                    "success": stats.interval(float(s.mean()),
+                                              stats.boot_mean(s, stats.fid(rs, fingers),
+                                                              len(fingers),
+                                                              idx)),
                     "time_ns": _q([r["exhaustive_ns"] for r in rs])})
     return out
 
@@ -423,7 +423,7 @@ def run(repo_root, derived_root, subset_id, log=print):
     data = e2e3.load_subset(repo_root, derived_root, subset_id, decl, log)
     fingers = data["fingers"]
     stat = decl["statistics"]
-    idx = e1.draws(stat["seed"], stat["streams"]["bootstrap"], fingers)
+    idx = stats.draws(stat["seed"], stat["streams"]["bootstrap"], fingers)
     levels, main = k_min_levels(decl, data["e0"]["record"], subset_id)
 
     log("step 1: the E4 outputs")

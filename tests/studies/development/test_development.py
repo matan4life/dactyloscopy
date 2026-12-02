@@ -6,7 +6,7 @@ import os
 import numpy as np
 import pytest
 
-from implementation.common import declarations, rigid
+from implementation.common import declarations, rigid, stats
 from implementation.studies.development import development
 from implementation.studies.e1 import e1
 
@@ -129,7 +129,7 @@ def test_the_tables_take_the_rows_of_the_tasks():
     finally:
         development._JOB.clear()
     fingers = ["1"]
-    idx = e1.draws(1, 1, fingers, B=50)
+    idx = stats.draws(1, 1, fingers, B=50)
     model = [r for r in g["rows"] if not r["oracle"] and (r["region"], r["angle"]) == development.MODEL]
     a2 = development.a2_tables(g["baseline"], model, fingers, idx)
     e_top = {(0, e, o): v for (e, o), v in g["e_top"].items()}
@@ -149,7 +149,7 @@ def test_the_tables_take_the_rows_of_the_tasks():
 
 
 def test_the_choice_of_k_takes_the_smaller_on_a_tie():
-    idx = e1.draws(1, 1, ["1", "2"], B=50)
+    idx = stats.draws(1, 1, ["1", "2"], B=50)
     rows, model = [], []
     for pair, f in ((0, "1"), (1, "2")):
         for e in ("mindtct", "iso-extract"):
@@ -163,7 +163,7 @@ def test_the_choice_of_k_takes_the_smaller_on_a_tie():
 
 
 def test_the_plateau_of_the_grid():
-    idx = e1.draws(1, 1, ["1", "2"], B=50)
+    idx = stats.draws(1, 1, ["1", "2"], B=50)
     rows = []
     for s2, ranks in ((24.0, (1, 30, 1, 30)), (48.0, (1, 1, 1, 30))):
         for q, (pair, f) in enumerate(((0, "1"), (1, "2"), (2, "1"), (3, "2"))):

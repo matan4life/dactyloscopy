@@ -22,9 +22,8 @@ import time
 
 import numpy as np
 
-from implementation.common import corpus, declarations, matching, runfiles
+from implementation.common import corpus, declarations, matching, runfiles, stats
 from implementation.extraction import extraction
-from implementation.studies.development import diagnosis
 from implementation.studies.drift import drift
 from implementation.studies.ground_truth import ground_truth as gt
 
@@ -82,8 +81,8 @@ def p12(rows):
         for e in gt.EXTRACTORS:
             nat = [r for r in rows if r["setting"] == s[0] and r["extractor"] == e
                    and r["natural"] == "True"]
-            rho = diagnosis.spearman(np.array([float(r["drift_px"]) for r in nat]),
-                                     np.array([float(r["true_a"]) for r in nat]))
+            rho = stats.spearman(np.array([float(r["drift_px"]) for r in nat]),
+                                 np.array([float(r["true_a"]) for r in nat]))
             bins = []
             for lo, hi in P12_BINS:
                 b = [r for r in nat if lo <= float(r["drift_px"]) < hi and int(r["true_a"]) > 0]

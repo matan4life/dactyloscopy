@@ -2,7 +2,7 @@
 made-up maps only."""
 import numpy as np
 
-from implementation.common import rigid
+from implementation.common import rigid, stats
 from implementation.descriptor import descriptor
 from implementation.studies.drift import drift
 
@@ -60,7 +60,6 @@ def test_p_true_counts_without_true_pairs():
 
 def test_the_extracts_by_direction_and_by_natural_bin():
     from implementation.studies.drift import drift_extracts as dx
-    from implementation.studies.e1 import e1
     rows, terms = [], []
     for k in range(4):
         for e in ("mindtct", "iso-extract"):
@@ -73,7 +72,7 @@ def test_the_extracts_by_direction_and_by_natural_bin():
                     g = 8 if psi % 90 == 0 else 6
                     rows.append(dict(head, natural="False", d=str(d), psi=str(psi), G=str(g),
                                      drift_px=str(d)))
-    out = dx.by_direction(rows, ["1", "2"], e1.draws(1, 1, ["1", "2"], B=50))
+    out = dx.by_direction(rows, ["1", "2"], stats.draws(1, 1, ["1", "2"], B=50))
     cell = {(c["extractor"], c["d"], c["directions"]): c for c in out}
     assert cell[("mindtct", 40.0, "axes")]["G_over_true_a"]["mean"] == 0.8
     assert cell[("mindtct", 40.0, "diagonals")]["G_over_true_a"]["mean"] == 0.6
@@ -231,7 +230,6 @@ def test_the_declaration_of_part_2_parses_and_guards_the_run():
 def test_the_verdict_helpers():
     import math
     from implementation.studies.drift import drift_decompose as dd, drift_verdicts as dv
-    from implementation.studies.e1 import e1
     r = {"pair": "0", "finger": "1", "extractor": "mindtct", "setting": "S1",
          "natural": "False", "d": "0.0", "psi": "0.0", "n_a": "12", "n_b": "11", "G": "6",
          "rank": "1", "R_true": "0.5", "R_wrong": "0.3", "ptrue_inside": "20",
@@ -250,5 +248,5 @@ def test_the_verdict_helpers():
     assert out["cells"][0]["rho"]["S5"]["spearman"] < 0 and out["held"]
     v = np.array([1.0, 3.0, 5.0, np.nan])
     c = dv.per_pair_ci(v, np.array([0, 0, 1, 1]), np.array([0, 0, 1, 1]), 2,
-                       e1.draws(1, 1, ["1", "2"], B=20))
+                       stats.draws(1, 1, ["1", "2"], B=20))
     assert c["mean"] == 3.5 and c["n"] == 2

@@ -24,7 +24,7 @@ import time
 
 import numpy as np
 
-from implementation.common import corpus, declarations, matching, pool, runfiles
+from implementation.common import corpus, declarations, matching, pool, runfiles, stats
 from implementation.descriptor import descriptor
 from implementation.extraction import cross_extractor, extraction
 from implementation.studies.e1 import e1_copies, e1_levels
@@ -304,41 +304,6 @@ def draw_copies(images, names, decl, centres):
 
 
 # ------------------------------------------------------------ statistics
-def chance(N, G, K):
-    """1 - C(N - G, K) / C(N, K): the chance that K anchor pairs drawn at
-    random include a true one."""
-    if G <= 0 or N <= 0:
-        return 0.0
-    if K >= N or N - G < K:
-        return 1.0
-    return 1.0 - math.prod((N - G - q) / (N - q) for q in range(K))
-
-
-def draws(seed, stream, fingers, B=2000):
-    rng = np.random.default_rng([int(seed), int(stream)])
-    return rng.integers(0, len(fingers), (B, len(fingers)))
-
-
-def mean_interval(values, finger_ids, n_fingers, idx):
-    """The mean and the bootstrap interval of the mean, by finger."""
-    v = np.asarray(values, float)
-    f = np.asarray(finger_ids, int)
-    s = np.bincount(f, weights=v, minlength=n_fingers)
-    n = np.bincount(f, minlength=n_fingers).astype(float)
-    boot = s[idx].sum(1) / np.maximum(n[idx].sum(1), 1)
-    return {"mean": float(v.mean()) if len(v) else None,
-            "lo": float(np.percentile(boot, 2.5)), "hi": float(np.percentile(boot, 97.5))}
-
-
-def median_interval(values, finger_ids, n_fingers, idx):
-    v = np.asarray(values, float)
-    f = np.asarray(finger_ids, int)
-    groups = [v[f == k] for k in range(n_fingers)]
-    boot = [np.median(np.concatenate([groups[k] for k in row])) for row in idx]
-    return {"median": float(np.median(v)), "lo": float(np.percentile(boot, 2.5)),
-            "hi": float(np.percentile(boot, 97.5))}
-
-
 def kappa(theta_deg):
     t = math.radians(theta_deg)
     return 2.0 / (1.0 + abs(math.sin(t)) + abs(math.cos(t)))
@@ -347,14 +312,6 @@ def kappa(theta_deg):
 def cell_key(r):
     return (r["condition"], int(r["level"]), bool(r["oracle"]), r["region"], r["angle"],
             r["extractor"])
-
-
-def hits(rows, K):
-    return np.array([r["rank"] is not None and r["rank"] <= K for r in rows], float)
-
-
-def chances(rows, K):
-    return np.array([chance(r["n_a"] * r["n_b"], r["G"], K) for r in rows], float)
 
 
 def tables(rows, fingers, idx, Ks):
@@ -370,20 +327,20 @@ def tables(rows, fingers, idx, Ks):
                 "oracle": key[2], "region": key[3], "angle": key[4], "extractor": key[5],
                 "trials": len(rs), "share_G0": float(np.mean([r["G"] == 0 for r in rs])),
                 "anchor_pairs_undefined": sum(1 for r in rs if not r["anchor_pairs_defined"]),
-                "G": summary([r["G"] for r in rs]),
-                "n_a": summary([r["n_a"] for r in rs]),
-                "n_b": summary([r["n_b"] for r in rs]),
-                "centre_shift_px": summary([r["centre_shift_px"] for r in rs]),
+                "G": stats.summary([r["G"] for r in rs]),
+                "n_a": stats.summary([r["n_a"] for r in rs]),
+                "n_b": stats.summary([r["n_b"] for r in rs]),
+                "centre_shift_px": stats.summary([r["centre_shift_px"] for r in rs]),
                 "wrong_share_threshold": _mean([r["wrong_share_threshold"] for r in rs]),
                 "wrong_share_one": _mean([r["wrong_share_one"] for r in rs]),
                 "hit": {}, "chance": {}, "hit_minus_chance": {}}
         for K in Ks:
-            h, c = hits(rs, K), chances(rs, K)
-            cell["hit"][str(K)] = mean_interval(h, f, len(fingers), idx)
+            h, c = stats.hits(rs, K), stats.chances(rs, K)
+            cell["hit"][str(K)] = stats.mean_interval(h, f, len(fingers), idx)
             cell["chance"][str(K)] = float(c.mean())
-            cell["hit_minus_chance"][str(K)] = mean_interval(h - c, f, len(fingers), idx)
+            cell["hit_minus_chance"][str(K)] = stats.mean_interval(h - c, f, len(fingers), idx)
         if len({r["repeat"] for r in rs}) > 1:
-            per = [hits([r for r in rs if r["repeat"] == q], 20).mean()
+            per = [stats.hits([r for r in rs if r["repeat"] == q], 20).mean()
                    for q in sorted({r["repeat"] for r in rs})]
             cell["monte_carlo_error_hit20"] = float(np.std(per, ddof=1) / math.sqrt(len(per)))
         out.append(cell)
@@ -393,14 +350,6 @@ def tables(rows, fingers, idx, Ks):
 def _mean(values):
     v = [x for x in values if x is not None]
     return float(np.mean(v)) if v else None
-
-
-def summary(values):
-    v = np.asarray(values, float)
-    if not len(v):
-        return {"n": 0}
-    return {"n": int(len(v)), "median": float(np.median(v)), "p10": float(np.percentile(v, 10)),
-            "p90": float(np.percentile(v, 90)), "max": float(v.max())}
 
 
 # ------------------------------------------------------------ predictions
@@ -454,16 +403,16 @@ def predictions(rows, decl, fingers, idx, variants):
                       and json.loads(r["value"]) == value]
                 share = [r["G"] / r["n_a"] if r["n_a"] else 0.0 for r in rs]
                 k = kappa(value)
-                mi = median_interval(np.asarray(share) - k, [fid[r["finger"]] for r in rs],
-                                     len(fingers), idx)
+                mi = stats.median_interval(np.asarray(share) - k, [fid[r["finger"]] for r in rs],
+                                           len(fingers), idx)
                 ok = mi["hi"] >= 0.0
                 area_ok &= ok
                 p3["area"].append({"angle": angle, "extractor": e, "rotation_deg": value,
                                    "kappa": k, "median_share": float(np.median(share)),
                                    "median_minus_kappa": mi, "holds": ok,
-                                   "hit20": mean_interval(hits(rs, 20),
-                                                          [fid[r["finger"]] for r in rs],
-                                                          len(fingers), idx)})
+                                   "hit20": stats.mean_interval(stats.hits(rs, 20),
+                                                                [fid[r["finger"]] for r in rs],
+                                                                len(fingers), idx)})
     dk = [r for r in rot if r["region"] == "disk"]
     p3["disk_not_whole"] = sum(1 for r in dk if r["G"] != r["n_a"])
     p3["holds"] = p3["symmetric"]["holds"] and area_ok and p3["disk_not_whole"] == 0
@@ -480,8 +429,8 @@ def predictions(rows, decl, fingers, idx, variants):
                 rs = [r for r in above if r["region"] == region and r["extractor"] == e
                       and json.loads(r["value"]) == value]
                 for K in Ks:
-                    mi = mean_interval(hits(rs, K) - chances(rs, K),
-                                       [fid[r["finger"]] for r in rs], len(fingers), idx)
+                    mi = stats.mean_interval(stats.hits(rs, K) - stats.chances(rs, K),
+                                             [fid[r["finger"]] for r in rs], len(fingers), idx)
                     ok = mi["lo"] <= 0.0 <= mi["hi"]
                     chance_ok &= ok
                     chance_cells.append({"region": region, "extractor": e,
@@ -518,11 +467,12 @@ def predictions(rows, decl, fingers, idx, variants):
                     key = lambda r: (r["impression"], r["repeat"])
                     base.sort(key=key)
                     orc.sort(key=key)
-                    g = hits(orc, 20) - hits(base, 20)
-                    mi = mean_interval(g, [fid[r["finger"]] for r in base], len(fingers), idx)
+                    g = stats.hits(orc, 20) - stats.hits(base, 20)
+                    mi = stats.mean_interval(g, [fid[r["finger"]] for r in base], len(fingers),
+                                             idx)
                     row = {"condition": cond, "level": level, "extractor": e, "region": region,
                            "angle": angle, "gain_hit20": mi,
-                           "centre_shift_px": summary([r["centre_shift_px"]
+                           "centre_shift_px": stats.summary([r["centre_shift_px"]
                                                                  for r in base])}
                     if cond in ("crop", "joint"):
                         row["holds"] = mi["lo"] > 0.0
@@ -539,8 +489,9 @@ def predictions(rows, decl, fingers, idx, variants):
                             gains.append({"condition": cond, "level": level, "extractor": e,
                                           "region": region,
                                           "around_centre_minus": other,
-                                          "difference": mean_interval(v2 - v1, f2, len(fingers),
-                                                                      idx),
+                                          "difference": stats.mean_interval(v2 - v1, f2,
+                                                                            len(fingers),
+                                                                            idx),
                                           "holds": ok})
     out["P6"] = {"gains": gains, "holds": ok_all and order_ok}
     out["P7"] = {"holds": None, "note": "evaluated by make e1-real, step 6"}
@@ -680,7 +631,7 @@ def run(repo_root, subset_id, derived_root, log=print):
         stops.append("%d true anchor pairs have more correct matches than their bound" % over)
 
     fingers = sorted({gt.finger_of(n) for n in names}, key=int)
-    idx = draws(decl["random"]["seed"], decl["random"]["streams"]["bootstrap"], fingers)
+    idx = stats.draws(decl["random"]["seed"], decl["random"]["streams"]["bootstrap"], fingers)
     Ks = [int(k) for k in decl["record"]["K"]]
     cells = tables(rows, fingers, idx, Ks)
     preds = predictions(rows, decl, fingers, idx, variants)

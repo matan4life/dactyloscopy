@@ -37,12 +37,11 @@ import time
 
 import numpy as np
 
-from implementation.common import corpus, declarations, pool, runfiles
+from implementation.common import corpus, declarations, pool, runfiles, stats
 from implementation.descriptor import descriptor
 from implementation.extraction import extraction
-from implementation.studies.e1 import e1, e1_real
+from implementation.studies.e1 import e1_real
 from implementation.studies.e2e3 import e2e3
-from implementation.common import e2e3_stats as st
 from implementation.studies.ground_truth import ground_truth as gt
 from implementation.studies.e2e3 import tuned
 
@@ -99,10 +98,10 @@ def cells(rows, angle, side, fingers, idx):
                  for e in gt.EXTRACTORS]
         if [r["pair"] for r in parts[0]] != [r["pair"] for r in parts[1]]:
             raise ValueError("the extractors do not cover the same pairs")
-        h = np.mean([e1.hits(p, 20) for p in parts], axis=0)
-        boot = st.boot_mean(h, st.fid(parts[0], fingers), len(fingers), idx)
+        h = np.mean([stats.hits(p, 20) for p in parts], axis=0)
+        boot = stats.boot_mean(h, stats.fid(parts[0], fingers), len(fingers), idx)
         out.append({"sigma1_px": s1, "sigma2_deg": s2, "product": s1 * s2,
-                    "hit20": {e: float(e1.hits(p, 20).mean()) for e, p in zip(gt.EXTRACTORS,
+                    "hit20": {e: float(stats.hits(p, 20).mean()) for e, p in zip(gt.EXTRACTORS,
                                                                             parts)},
                     "hit20_mean": float(h.mean()), "se": float(np.std(boot, ddof=1)),
                     "pairs": len(parts[0])})
@@ -206,8 +205,8 @@ def candidate_table(rows, fingers, idx):
         for kind in ("wrong", "true"):
             v = [r for r in rs if r[kind] is not None]
             x = np.array([r[kind] for r in v])
-            cell["%s_candidates_per_neighbour" % kind] = st.interval(
-                float(x.mean()), st.boot_mean(x, st.fid(v, fingers), len(fingers), idx))
+            cell["%s_candidates_per_neighbour" % kind] = stats.interval(
+                float(x.mean()), stats.boot_mean(x, stats.fid(v, fingers), len(fingers), idx))
         out.append(cell)
     return out
 
@@ -221,7 +220,7 @@ def run(repo_root, derived_root, log=print):
     data = e2e3.load_subset(repo_root, derived_root, SUBSET, decl, log)
     fingers = data["fingers"]
     stat = decl["statistics"]
-    idx = e1.draws(stat["seed"], stat["streams"]["bootstrap"], fingers)
+    idx = stats.draws(stat["seed"], stat["streams"]["bootstrap"], fingers)
 
     log("1. the grids")
     grids, digests, curve = {}, {}, []

@@ -21,11 +21,9 @@ import time
 
 import numpy as np
 
-from implementation.common import corpus, declarations, matching, runfiles
+from implementation.common import corpus, declarations, matching, runfiles, stats
 from implementation.extraction import extraction
 from implementation.studies.drift import drift
-from implementation.studies.e1 import e1
-from implementation.common import e2e3_stats as st
 from implementation.studies.ground_truth import ground_truth as gt
 
 MODULE = "implementation/studies/drift/drift_extracts.py"
@@ -82,8 +80,8 @@ def by_direction(rows, fingers, idx):
                 pp = [{"pair": p, "finger": f, "v": float(np.mean(v))}
                       for p, (f, v) in sorted(per.items())]
                 v = np.array([x["v"] for x in pp])
-                cell = st.interval(float(v.mean()), st.boot_mean(v, st.fid(pp, fingers),
-                                                                 len(fingers), idx))
+                cell = stats.interval(float(v.mean()), stats.boot_mean(v, stats.fid(pp, fingers),
+                                                                       len(fingers), idx))
                 out.append({"extractor": e, "d": d, "directions": group,
                             "psi_deg": list(psis), "pairs": len(pp), "comparisons": len(rs),
                             "G_over_true_a": cell})
@@ -127,7 +125,7 @@ def run(repo_root, derived_root, log=print):
     rows, digests, records = read_sources(repo_root, derived_root)
     comps, terms = rows["controlled"], rows["terms"]
     fingers = sorted({r["finger"] for r in comps}, key=int)
-    idx = e1.draws(stat["seed"], stat["streams"]["bootstrap"], fingers)
+    idx = stats.draws(stat["seed"], stat["streams"]["bootstrap"], fingers)
     log("%d comparisons and %d terms rows read" % (len(comps), len(terms)))
     result = {"label": "two extracts from the recorded runs of Brief RECS-7; no new computation "
                        "of the descriptor or the drift",

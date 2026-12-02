@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from implementation.alignment import alignment, prefilter
-from implementation.common import declarations, rigid
+from implementation.common import declarations, rigid, stats
 from implementation.references import references
 from implementation.descriptor.descriptor_backends import _canon
 
@@ -125,10 +125,9 @@ def test_the_choice_rules_of_step_0():
 
 
 def test_step_1_tables_on_made_up_rows():
-    from implementation.studies.e1 import e1
     from implementation.studies.references import references_step1 as s1
     fingers = ["1", "2"]
-    idx = e1.draws(1, 1, fingers, B=50)
+    idx = stats.draws(1, 1, fingers, B=50)
     jy, comp = [], {}
     for k in range(4):
         for e in ("mindtct", "iso-extract"):
@@ -158,7 +157,7 @@ def test_step_1_tables_on_made_up_rows():
                                   total_ns=10))
     crows = s1.cascade_rows(rows, times)
     kmin = {"mindtct": 15, "iso-extract": 11}
-    tc = s1.time_comparisons(crows, times, kmin, ["1", "2"], e1.draws(1, 1, ["1", "2"], B=50))
+    tc = s1.time_comparisons(crows, times, kmin, ["1", "2"], stats.draws(1, 1, ["1", "2"], B=50))
     j4 = [c for c in tc if c["name"].startswith("J4")]
     h1 = [c for c in tc if c["name"].startswith("H1")]
     assert all(c["mean"] == 10 - 110 for c in j4) and all(c["mean"] == 10 - 100 for c in h1)

@@ -24,12 +24,11 @@ from fractions import Fraction
 
 import numpy as np
 
-from implementation.common import corpus, declarations, pool, runfiles
+from implementation.common import corpus, declarations, pool, runfiles, stats
 from implementation.extraction import extraction
 from implementation.references import references
-from implementation.studies.e1 import e1, e1_real
+from implementation.studies.e1 import e1_real
 from implementation.studies.e2e3 import e2e3, e4
-from implementation.common import e2e3_stats as st
 from implementation.studies.ground_truth import ground_truth as gt
 from implementation.studies.e2e3.e2e3_run import _rank
 
@@ -77,7 +76,8 @@ def _task(k):
 
 def _mean(rows, value, fingers, idx):
     v = np.array([value(r) for r in rows], float)
-    return st.interval(float(v.mean()), st.boot_mean(v, st.fid(rows, fingers), len(fingers), idx))
+    return stats.interval(float(v.mean()), stats.boot_mean(v, stats.fid(rows, fingers),
+                                                           len(fingers), idx))
 
 
 def jy_cells(rows, fingers, idx):
@@ -89,9 +89,9 @@ def jy_cells(rows, fingers, idx):
                         key=lambda r: r["pair"])
             x = {"pairs": len(rs), "G0": sum(r["G"] == 0 for r in rs)}
             for K in HIT_K:
-                x["hit@%d" % K] = _mean(rs, st.hit(K), fingers, idx)
-                x["hits@%d" % K] = int(sum(st.hit(K)(r) for r in rs))
-                x["chance@%d" % K] = float(np.mean(e1.chances(rs, K)))
+                x["hit@%d" % K] = _mean(rs, stats.hit(K), fingers, idx)
+                x["hits@%d" % K] = int(sum(stats.hit(K)(r) for r in rs))
+                x["chance@%d" % K] = float(np.mean(stats.chances(rs, K)))
             cell["extractors"][e] = x
         cell["hit@20_mean"] = float(exact_mean(cell, "hits@20"))
         out.append(cell)
@@ -152,7 +152,7 @@ def run_step0(repo_root, derived_root, log=print):
     tol = e4.gate_tolerances(decl, data["e0"]["record"], "tolerance_DB1_B")
     fingers = data["fingers"]
     stat = decl["statistics"]
-    idx = e1.draws(stat["seed"], stat["streams"]["bootstrap"], fingers)
+    idx = stats.draws(stat["seed"], stat["streams"]["bootstrap"], fingers)
     log("the rankings and the peaks of %d main-set pairs" % len(data["main"]))
     _JOB.clear()
     _JOB.update(records=data["e0"]["pairs"], lists=data["e0"]["true_pairs"],

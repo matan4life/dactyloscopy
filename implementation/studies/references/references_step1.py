@@ -26,14 +26,13 @@ import time
 import numpy as np
 
 from implementation.alignment import alignment, prefilter
-from implementation.common import corpus, declarations, pool, runfiles
+from implementation.common import corpus, declarations, pool, runfiles, stats
 from implementation.descriptor import descriptor
 from implementation.extraction import extraction
 from implementation.references import references
 from implementation.studies.cascade import cascade
-from implementation.studies.e1 import e1, e1_real
+from implementation.studies.e1 import e1_real
 from implementation.studies.e2e3 import e2e3, e4
-from implementation.common import e2e3_stats as st
 from implementation.studies.ground_truth import ground_truth as gt
 from implementation.studies.e2e3 import tuned
 from implementation.studies.e2e3.e2e3_run import _rank
@@ -235,10 +234,10 @@ def _by(rows):
 
 
 def _comparison(name, e, d, rows, fingers, idx):
-    boot = st.boot_mean(d, st.fid(rows, fingers), len(fingers), idx)
+    boot = stats.boot_mean(d, stats.fid(rows, fingers), len(fingers), idx)
     m = float(np.mean(d))
-    return dict(st.interval(m, boot), name=name, extractor=e, holm=False,
-                p=st.p_value(m, boot), pairs=len(d))
+    return dict(stats.interval(m, boot), name=name, extractor=e, holm=False,
+                p=stats.p_value(m, boot), pairs=len(d))
 
 
 def ranking_tables(jy, comp, fingers, idx):
@@ -253,21 +252,23 @@ def ranking_tables(jy, comp, fingers, idx):
             cell = {"method": name, "extractor": e, "pairs": len(rs),
                     "share_G0": float(np.mean([r["G"] == 0 for r in rs]))}
             for K in HIT_K:
-                cell["hit@%d" % K] = st.interval(
-                    float(np.mean([st.hit(K)(r) for r in rs])),
-                    st.boot_mean([st.hit(K)(r) for r in rs], st.fid(rs, fingers), len(fingers),
-                                 idx))
-                cell["chance@%d" % K] = float(np.mean(e1.chances(rs, K)))
+                cell["hit@%d" % K] = stats.interval(
+                    float(np.mean([stats.hit(K)(r) for r in rs])),
+                    stats.boot_mean([stats.hit(K)(r) for r in rs], stats.fid(rs, fingers),
+                                    len(fingers),
+                                    idx))
+                cell["chance@%d" % K] = float(np.mean(stats.chances(rs, K)))
             if name != "jiang_yau":
-                cell["jiang_yau_minus"] = {"hit@%d" % K: st.paired(x, rs, st.hit(K), fingers, idx)
+                cell["jiang_yau_minus"] = {"hit@%d" % K: stats.paired(x, rs, stats.hit(K), fingers,
+                                                                      idx)
                                            for K in HIT_K}
             tables.append(cell)
-        d = np.array([st.hit(20)(r) for r in x]) - e1.chances(x, 20)
+        d = np.array([stats.hit(20)(r) for r in x]) - stats.chances(x, 20)
         comps.append(_comparison("J1: hit@20 of Jiang-Yau minus chance", e, d, x, fingers, idx))
         for pname, other, K in (("J2: hit@1 of Jiang-Yau minus the manuscript", "manuscript", 1),
                                 ("J3: hit@20 of Jiang-Yau minus A3", "A3", 20)):
             y = [comp[(other, r["pair"], e)] for r in x]
-            d = np.array([st.hit(K)(r) for r in x]) - np.array([st.hit(K)(r) for r in y])
+            d = np.array([stats.hit(K)(r) for r in x]) - np.array([stats.hit(K)(r) for r in y])
             comps.append(_comparison(pname, e, d, x, fingers, idx))
     return tables, comps
 
@@ -364,7 +365,7 @@ def run(repo_root, derived_root, subset_id, log=print):
     e0rec = data["e0"]["record"]
     fingers, main = data["fingers"], data["main"]
     stat = decl["statistics"]
-    idx = e1.draws(stat["seed"], stat["streams"]["bootstrap"], fingers)
+    idx = stats.draws(stat["seed"], stat["streams"]["bootstrap"], fingers)
     kmin = k_min(e0rec)
     ctx = {"c": c, "m": m, "levels": levels, "tol": tolerances(e0rec),
            "manuscript": tuple(float(v) for v in decl["methods"]["manuscript_setting"]),

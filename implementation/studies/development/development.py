@@ -32,7 +32,7 @@ import time
 
 import numpy as np
 
-from implementation.common import corpus, declarations, matching, pool, rigid, runfiles
+from implementation.common import corpus, declarations, matching, pool, rigid, runfiles, stats
 from implementation.descriptor import baseline, descriptor
 from implementation.extraction import cross_extractor, extraction
 from implementation.studies.development import diagnosis
@@ -188,9 +188,9 @@ def _genuine_task(k):
                     e_top[(e, oracle)] = ev[:TOP]
                     e_wrong[(e, oracle)] = ev
                     place.append(dict(head, extractor=e, oracle=oracle, wrong=int(wrong.sum()),
-                                      e_top_median=diagnosis.median_or_none(ev[:TOP]),
-                                      e_wrong_median=diagnosis.median_or_none(ev),
-                                      rho=diagnosis.spearman(R[wrong], -ev)))
+                                      e_top_median=stats.median_or_none(ev[:TOP]),
+                                      e_wrong_median=stats.median_or_none(ev),
+                                      rho=stats.spearman(R[wrong], -ev)))
                 if not oracle and (region, angle) == tuple(_JOB["variants"][0]):
                     drift[e] = float(np.hypot(*(oc - db["centre"])))
         # A2: the baseline, region and centre of the model
@@ -298,7 +298,8 @@ def paired_gain(base, other, fingers, idx, Ks=KS):
     if not base:
         return {}
     f = _fid(base, fingers)
-    return {str(K): e1.mean_interval(e1.hits(other, K) - e1.hits(base, K), f, len(fingers), idx)
+    return {str(K): stats.mean_interval(stats.hits(other, K) - stats.hits(base, K), f,
+                                        len(fingers), idx)
             for K in Ks}
 
 
@@ -357,7 +358,7 @@ def a2_tables(base_rows, model_rows, fingers, idx):
 
 def _boot_hits(rows, K, fingers, idx):
     f = _fid(rows, fingers)
-    return diagnosis.boot_means(e1.hits(rows, K), f, len(fingers), idx)
+    return stats.boot_means(stats.hits(rows, K), f, len(fingers), idx)
 
 
 def a4_tables(grid_rows, fingers, idx, published):
@@ -373,16 +374,16 @@ def a4_tables(grid_rows, fingers, idx, published):
             if who == "mean_of_extractors":
                 parts = [sorted([r for r in rs if r["extractor"] == e], key=_key)
                          for e in gt.EXTRACTORS]
-                h = np.mean([e1.hits(p, 20) for p in parts], axis=0)
+                h = np.mean([stats.hits(p, 20) for p in parts], axis=0)
                 f = _fid(parts[0], fingers)
-                boot = diagnosis.boot_means(h, f, len(fingers), idx)
-                ch = float(np.mean([e1.chances(p, 20).mean() for p in parts]))
+                boot = stats.boot_means(h, f, len(fingers), idx)
+                ch = float(np.mean([stats.chances(p, 20).mean() for p in parts]))
                 mean = float(h.mean())
             else:
                 p = sorted([r for r in rs if r["extractor"] == who], key=_key)
                 boot = _boot_hits(p, 20, fingers, idx)
-                ch = float(e1.chances(p, 20).mean())
-                mean = float(e1.hits(p, 20).mean())
+                ch = float(stats.chances(p, 20).mean())
+                mean = float(stats.hits(p, 20).mean())
             cells.append({"side_px": s[0], "sigma1_px": s[1], "sigma2_deg": s[2], "hit20": mean,
                           "lo": float(np.percentile(boot, 2.5)),
                           "hi": float(np.percentile(boot, 97.5)),
@@ -414,9 +415,10 @@ def a3_tables(genuine, impostor_rows, variants, chosen_k):
                         "genuine": len(g), "impostor": len(i),
                         "without_anchor_pairs": {"genuine": sum(r["max_R"] is None for r in g),
                                                  "impostor": sum(r["max_R"] is None for r in i)},
-                        "max_R": {"genuine": e1.summary(gv), "impostor": e1.summary(iv)},
-                        "n_R_threshold": {"genuine": e1.summary([r["n_R_threshold"] for r in g]),
-                                          "impostor": e1.summary([r["n_R_threshold"] for r in i])},
+                        "max_R": {"genuine": stats.summary(gv), "impostor": stats.summary(iv)},
+                        "n_R_threshold": {
+                            "genuine": stats.summary([r["n_R_threshold"] for r in g]),
+                            "impostor": stats.summary([r["n_R_threshold"] for r in i])},
                         "separation_of_max_R": matching.auc_at_1(gv, iv)})
     return out
 
@@ -431,8 +433,8 @@ def a3_baseline(base_rows, impostor_rows, chosen_k):
         iv = [math.inf if r["min_score"] is None else r["min_score"] for r in i]
         out.append({"method": "baseline", "k": chosen_k, "extractor": e, "genuine": len(g),
                     "impostor": len(i),
-                    "min_score": {"genuine": e1.summary([v for v in gv if math.isfinite(v)]),
-                                  "impostor": e1.summary([v for v in iv if math.isfinite(v)])},
+                    "min_score": {"genuine": stats.summary([v for v in gv if math.isfinite(v)]),
+                                  "impostor": stats.summary([v for v in iv if math.isfinite(v)])},
                     "separation_of_min_score": matching.auc_at_1([-v for v in gv],
                                                                  [-v for v in iv])})
     return out
@@ -457,8 +459,8 @@ def a5_rotation(rows, tops, alls, fingers, idx):
                 "a": {"e_top_median_px": float(np.median(top)),
                       "e_all_median_px": float(np.median(every)),
                       "ratio": float(np.median(top) / np.median(every)),
-                      "per_trial_difference_px": e1.mean_interval(d, _fid(ok, fingers), nf,
-                                                                  idx)},
+                      "per_trial_difference_px": stats.mean_interval(d, _fid(ok, fingers), nf,
+                                                                     idx)},
                 "c": {"overlap_mean": float(np.mean([r["overlap"] for r in rs])),
                       "overlap_random_mean": float(np.mean([r["overlap_random"] for r in rs]))}}
         cell["a"]["holds"] = cell["a"]["per_trial_difference_px"]["hi"] < 0.0
@@ -466,10 +468,10 @@ def a5_rotation(rows, tops, alls, fingers, idx):
         for side in ("inner", "outer"):
             h = np.array([r["rank_" + side] is not None and r["rank_" + side] <= TOP for r in rs],
                          float)
-            c = np.array([e1.chance(r["N"], r["G_" + side], TOP) for r in rs], float)
-            half[side] = {"hit20": e1.mean_interval(h, f, nf, idx), "chance20": float(c.mean()),
-                          "hit20_minus_chance": e1.mean_interval(h - c, f, nf, idx)}
-        half["median_split_radius_px"] = diagnosis.median_or_none(
+            c = np.array([stats.chance(r["N"], r["G_" + side], TOP) for r in rs], float)
+            half[side] = {"hit20": stats.mean_interval(h, f, nf, idx), "chance20": float(c.mean()),
+                          "hit20_minus_chance": stats.mean_interval(h - c, f, nf, idx)}
+        half["median_split_radius_px"] = stats.median_or_none(
             [r["radius_median_px"] for r in rs if r["radius_median_px"] is not None])
         half["holds"] = (half["outer"]["hit20_minus_chance"]["hi"] < 0.0
                          <= half["inner"]["hit20_minus_chance"]["hi"])
@@ -507,11 +509,11 @@ def a5_real(place, e_top, e_wrong, fingers, idx):
                     "e": {"e_top_wrong_median_px": float(np.median(top)),
                           "e_wrong_median_px": float(np.median(every)),
                           "ratio": float(np.median(top) / np.median(every)),
-                          "per_comparison_difference_px": e1.mean_interval(
+                          "per_comparison_difference_px": stats.mean_interval(
                               d, _fid(ok, fingers), nf, idx)},
                     "f": {"comparisons_with_rho": len(rho),
-                          "rho": e1.median_interval([r["rho"] for r in rho], _fid(rho, fingers),
-                                                    nf, idx)}}
+                          "rho": stats.median_interval([r["rho"] for r in rho], _fid(rho, fingers),
+                                                       nf, idx)}}
             cell["e"]["holds"] = cell["e"]["per_comparison_difference_px"]["hi"] < 0.0
             out.append(cell)
     return out
@@ -613,7 +615,7 @@ def run(repo_root, subset_id, derived_root, log=print):
             "sigma2": list(GRID_SIGMA2_DEG)}
     published = (prm[0], prm[1], prm[2])
     fingers = sorted({gt.finger_of(n) for n in names}, key=int)
-    idx = e1.draws(decl["random"]["seed"], decl["random"]["streams"]["bootstrap"], fingers)
+    idx = stats.draws(decl["random"]["seed"], decl["random"]["streams"]["bootstrap"], fingers)
     main = [k for k, rec in enumerate(e0["pairs"]) if rec.get("main_set")]
 
     log("rebuilding the E1 rotation copies above the angle tolerance")
@@ -669,7 +671,7 @@ def run(repo_root, subset_id, derived_root, log=print):
     result = {
         "A0": answers,
         "A1": {"tables": a1_tables(rows, variants, fingers, idx),
-               "centroid_drift_px": {e: e1.summary([d[e] for d in drift])
+               "centroid_drift_px": {e: stats.summary([d[e] for d in drift])
                                      for e in gt.EXTRACTORS}},
         "A2": a2,
         "A3": {"label": "separation of max R, not identification accuracy",
