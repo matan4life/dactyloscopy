@@ -15,7 +15,7 @@
 id = "CASCADE-DB1A"
 version = 1
 date = "2026-12-02"
-status = "draft"
+status = "approved"
 brief = "RECS-5, 2026-12-02"
 history = [
   "Both DB1_A runs collected the E4 data, and their E4 results were read, before this file. The cascade was not computed. The article labels this analysis: declared after the data were collected, before the analysis.",
