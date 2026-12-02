@@ -46,6 +46,8 @@ run2_DB1_B = "runs/20261202-fvc2002_DB1_B-tuned-ab6438f/results.json"  # step 0 
 run2_DB1_B_sha256 = "7c9d0e673a9674d904d7d00438471fb961e062663f5b5f2385bcc4f95de031dd"
 cascade = "experiments/CASCADE-DB1A.toml"
 cascade_sha256 = "2af0b2a4f989b34eeea450ab9a97ecf5c2b7c4a5a9e037f90491665d30430a14"
+check_DB1_B = "runs/20261202-fvc2002_DB1_B-references-step1-8c36505/results.json"   # make references-check, run commit 48b005f
+check_DB1_B_sha256 = "52ac2f7a142ed8bbfe0270e4e9beb0db7b7490204518b5328dce714819cddd12"
 
 [methods]
 jiang_yau = { c = 0.25 }   # measured: step 0
@@ -81,7 +83,12 @@ J2 = "hit@1 of Jiang-Yau minus the manuscript comparator"
 J3 = "hit@20 of Jiang-Yau minus A3"
 J4 = "the cascade time per pair at K = 20, Jiang-Yau minus the manuscript filter"
 H1 = "the time per pair of Hough with the top peak minus the exhaustive search"
-directions = "written by the DB1_B check into its record, and copied here before approved"
+directions = "written by the DB1_B check into its record (check_DB1_B); step 1 on DB1_A reads them from there; copied below"
+J1_directions = { mindtct = "above 0", iso-extract = "above 0" }   # measured: check_DB1_B
+J2_directions = { mindtct = "above 0", iso-extract = "above 0" }   # measured: check_DB1_B
+J3_directions = { mindtct = "above 0", iso-extract = "no prediction" }   # measured: check_DB1_B; the iso-extract interval starts at 0
+J4_directions = { mindtct = "below 0", iso-extract = "below 0" }   # measured: check_DB1_B: Jiang-Yau is faster
+H1_directions = { mindtct = "below 0", iso-extract = "below 0" }   # measured: check_DB1_B: Hough is faster
 no_prediction = "the success of Hough; the comparisons with tuned_model and the baseline; the pay-off lists"
 both = "a prediction holds when it holds for both extractors"
 failed = "a result against a prediction is reported and never corrected"
