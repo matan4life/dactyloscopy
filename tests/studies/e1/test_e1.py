@@ -8,8 +8,8 @@ import numpy as np
 import pytest
 
 from implementation.common import declarations, rigid, stats
-from implementation.descriptor import descriptor, truth
-from implementation.studies.e1 import e1, e1_copies, e1_real
+from implementation.descriptor import descriptor, perturb, trial, truth
+from implementation.studies.e1 import e1, e1_real
 
 PRM = (160.0, 9.0, 48.0)
 VARIANTS = [("square", "from_x_axis"), ("square", "around_centre"),
@@ -68,25 +68,13 @@ def test_the_levels_must_be_those_of_the_record():
                          "overlap_share": {"q50": lev["overlap_share_q50"],
                                            "q10": lev["overlap_share_q10"]},
                          "rotation_abs_deg": dict(lev["rotation_abs_deg"])}}
-    e1.check_levels(decl, record, lev["record_sha256"])
+    trial.check_levels(decl, record, lev["record_sha256"])
     with pytest.raises(ValueError, match="digests"):
-        e1.check_levels(decl, record, "0" * 64)
+        trial.check_levels(decl, record, "0" * 64)
     bad = copy.deepcopy(record)
     bad["levels"]["sigma_pos_px"] += 1e-12
     with pytest.raises(ValueError, match="sigma_pos_px"):
-        e1.check_levels(decl, bad, lev["record_sha256"])
-
-
-def test_the_identity_copy_is_found_exactly():
-    a = _set()
-    perm = np.random.default_rng(3).permutation(len(a.t))
-    b = rigid.Minutiae(a.p[perm], a.t[perm])
-    for v in VARIANTS:
-        da = descriptor.describe(a, v[0], v[1], PRM[0])
-        row, trues, _ = e1.measure(a, b, perm, v, PRM, 0.3, da)
-        assert row["G"] == row["n_a"] == row["n_b"] and row["rank"] == 1
-        assert row["true_exact"] == row["G"] and row["over_bound"] == 0
-        assert all(t["correct"] == t["bound"] == t["present"] == row["n_a"] - 1 for t in trues)
+        trial.check_levels(decl, bad, lev["record_sha256"])
 
 
 def test_one_impression_through_every_condition():
@@ -102,12 +90,12 @@ def test_one_impression_through_every_condition():
             describe_a[("1_1", e, k)] = descriptor.describe(a, region, angle, PRM[0])
         centres[("1_1", e)] = describe_a[("1_1", e, 0)]["centre"]
     copies = e1.draw_copies(images, ["1_1"], decl, centres)
-    e1._JOB.update(images=images, copies=copies, params=PRM, variants=VARIANTS, threshold=0.3,
-                   describe_a=describe_a)
+    trial.JOB.update(images=images, copies=copies, params=PRM, variants=VARIANTS, threshold=0.3,
+                     describe_a=describe_a)
     try:
-        rows, _ = e1._task(("1_1", "mindtct"))
+        rows, _ = trial.task(("1_1", "mindtct"))
     finally:
-        e1._JOB.clear()
+        trial.JOB.clear()
     assert len(rows) == decl["repeats"]["per_impression_extractor_variant"] * len(VARIANTS)
     for r in rows:
         r["extractor"] = "mindtct"
@@ -123,39 +111,8 @@ def test_one_impression_through_every_condition():
     ident = [r for r in rows if r["condition"] == "identity"]
     assert all(r["rank"] == 1 and r["true_exact"] == r["G"] for r in ident)
     cells = e1.tables(both, ["1"], idx, [1, 20])
-    assert {c["condition"] for c in cells} == set(e1_copies.CONDITIONS)
+    assert {c["condition"] for c in cells} == set(perturb.CONDITIONS)
     assert json.dumps(e1.compact(cells))
-
-
-def test_a_region_of_one_minutia_gives_no_true_anchor_pair():
-    a = _set()
-    v = ("square", "from_x_axis")
-    da = descriptor.describe(a, v[0], v[1], PRM[0])
-    k = int(da["region_minutiae"][0])
-    b = rigid.Minutiae(a.p[[k]], a.t[[k]])
-    row, trues, _ = e1.measure(a, b, np.array([k]), v, PRM, 0.3, da)
-    assert row["n_b"] == 1 and not row["anchor_pairs_defined"]
-    assert row["G"] == 0 and row["rank"] is None and trues == []
-
-
-def test_a_list_check_finds_a_real_difference():
-    a = _set()
-    perm = np.arange(len(a.t))
-    v = ("square", "from_x_axis")
-    da = descriptor.describe(a, v[0], v[1], PRM[0])
-    _, _, ref = e1.measure(a, a, perm, v, PRM, 0.3, da)
-    moved = rigid.Minutiae(a.p + np.random.default_rng(0).normal(0, 4.0, a.p.shape), a.t)
-    _, _, got = e1.measure(a, moved, perm, v, PRM, 0.3, da)
-    assert e1.check_list(ref, got, v[1], PRM, v[0], a, da) == "failed"
-    assert e1.check_list(ref, ref, v[1], PRM, v[0], a, da) == "equal"
-
-
-def test_the_boundary_gap():
-    m = rigid.Minutiae(np.array([[80.0, 0.0], [10.0, 10.0]]), np.zeros(2))
-    assert e1.boundary_gap(m, [0.0, 0.0], "square", 160.0) == 0.0
-    r = 160.0 / math.sqrt(math.pi)
-    m = rigid.Minutiae(np.array([[r + 0.5, 0.0]]), np.zeros(1))
-    assert e1.boundary_gap(m, [0.0, 0.0], "disk", 160.0) == pytest.approx(0.5)
 
 
 def test_the_disputed_pairs_of_the_image_test():

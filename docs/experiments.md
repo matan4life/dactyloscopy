@@ -195,7 +195,7 @@ run experiments. The rules of an experiment are in its declaration under
 
 - Declaration: `experiments/E1-known-transforms.toml`. The code refuses a
   declaration whose status is not `approved`.
-- Code: `implementation/studies/e1/e1_copies.py` makes the copies;
+- Code: `implementation/descriptor/perturb.py` makes the copies;
   `implementation/studies/e1/e1.py` runs the trials and checks the
   predictions.
 - The code stops when the levels or the E0 record differ from those that
@@ -273,8 +273,9 @@ run experiments. The rules of an experiment are in its declaration under
 - `make e2e3-check` runs the same code on fvc2002/DB1_B, to check the code
   before DB1_A. Its outputs go to `derived/recs/e2e3-check/`, and it writes
   no tracked file.
-- The synthetic copies come from `e1_copies` with the seed, the levels and
-  the trial of E1; `e1._task` runs each trial.
+- The synthetic copies come from `implementation/descriptor/perturb.py`
+  with the seed, the levels and the trial of E1; `trial.task` runs each
+  trial.
 - The timing pass of E4 runs last, alone, in one process. The times go to
   `times.csv.gz` and to `times` of the record, outside `result`, so a rerun
   does not compare them.

@@ -16,10 +16,8 @@ import math
 import numpy as np
 
 from implementation.common import stats
-from implementation.descriptor import descriptor, truth
-from implementation.studies.e1 import e1
+from implementation.descriptor import descriptor, trial, truth
 
-EPS = e1.EPS
 SHIFT_BINS_PX = (0.0, 5.0, 10.0, 20.0, 40.0, 80.0, math.inf)   # A6: convention
 
 
@@ -91,7 +89,7 @@ def rotation_trial(a, b, source, region, prm, K=20, reciprocal=False):
             got = [sc for k, l, sc in taken if k == s and l == ci]
             if got:
                 d["contains"] += 1
-                d["contains_score_zero"] += got[0] <= EPS
+                d["contains_score_zero"] += got[0] <= trial.EPS
                 scores.append(got[0])
         d["contains_score_max"] = max(scores) if scores else None
         row["reciprocal"] = d
@@ -131,22 +129,6 @@ def _percentiles(boot):
 
 
 # ------------------------------------------------------------ A6
-def oracle_pairs(trials, conditions):
-    """The E1 trials of `conditions` as (base, oracle) rows of one copy,
-    variant and centre."""
-    key = lambda r: (r["impression"], r["extractor"], r["condition"], r["level"], r["repeat"],
-                     r["region"], r["angle"])
-    base = {key(r): r for r in trials if r["condition"] in conditions and not r["oracle"]}
-    orc = {key(r): r for r in trials if r["condition"] in conditions and r["oracle"]}
-    if base.keys() != orc.keys():
-        raise ValueError("a copy lacks its oracle twin")
-    return [(base[k], orc[k]) for k in sorted(base)]
-
-
-def hit1(r):
-    return 1.0 if r["rank"] == 1 else 0.0
-
-
 def a6(trials, variants, extractors, fingers, idx):
     """hit@1 with and without the oracle centre under crop and joint, and
     hit@1 against the shift of the centre under every oracle condition."""
@@ -155,30 +137,30 @@ def a6(trials, variants, extractors, fingers, idx):
     out = {"hit1_crop_joint": [], "shift_bins_px": [b if math.isfinite(b) else None
                                                     for b in SHIFT_BINS_PX],
            "by_shift": [], "loss_per_px": [], "a2_minus": []}
-    pairs = oracle_pairs(trials, ("crop", "joint"))
+    pairs = trial.oracle_pairs(trials, ("crop", "joint"))
     for cond, level in sorted({(b["condition"], b["level"]) for b, _ in pairs}):
         for region, angle in variants:
             for e in extractors:
                 sel = [(b, o) for b, o in pairs if b["condition"] == cond and b["level"] == level
                        and b["region"] == region and b["angle"] == angle and b["extractor"] == e]
                 f = [fid[b["finger"]] for b, _ in sel]
-                hb = np.array([hit1(b) for b, _ in sel])
-                ho = np.array([hit1(o) for _, o in sel])
+                hb = np.array([trial.hit1(b) for b, _ in sel])
+                ho = np.array([trial.hit1(o) for _, o in sel])
                 out["hit1_crop_joint"].append({
                     "condition": cond, "level": int(level), "region": region, "angle": angle,
                     "extractor": e, "copies": len(sel),
                     "hit1": stats.mean_interval(hb, f, nf, idx),
                     "hit1_oracle": stats.mean_interval(ho, f, nf, idx),
                     "gain": stats.mean_interval(ho - hb, f, nf, idx)})
-    pairs = oracle_pairs(trials, ("missing", "spurious", "crop", "joint"))
+    pairs = trial.oracle_pairs(trials, ("missing", "spurious", "crop", "joint"))
     slopes = {}
     for region, angle in variants:
         for e in extractors:
             sel = [(b, o) for b, o in pairs
                    if b["region"] == region and b["angle"] == angle and b["extractor"] == e]
             x = np.array([float(b["centre_shift_px"]) for b, _ in sel])
-            hb = np.array([hit1(b) for b, _ in sel])
-            ho = np.array([hit1(o) for _, o in sel])
+            hb = np.array([trial.hit1(b) for b, _ in sel])
+            ho = np.array([trial.hit1(o) for _, o in sel])
             f = [fid[b["finger"]] for b, _ in sel]
             for lo, hi in zip(SHIFT_BINS_PX[:-1], SHIFT_BINS_PX[1:]):
                 m = (x >= lo) & (x < hi)

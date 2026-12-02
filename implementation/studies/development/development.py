@@ -33,10 +33,9 @@ import time
 import numpy as np
 
 from implementation.common import corpus, declarations, matching, pool, rigid, runfiles, stats
-from implementation.descriptor import baseline, descriptor, filters, truth
+from implementation.descriptor import baseline, descriptor, filters, perturb, trial, truth
 from implementation.extraction import extraction, templates
 from implementation.studies.development import diagnosis
-from implementation.studies.e1 import e1, e1_copies, e1_real
 
 MODULE = "implementation/studies/development/development.py"
 MODULES = (
@@ -44,7 +43,7 @@ MODULES = (
     "implementation/descriptor/descriptor.py",
     "implementation/studies/development/diagnosis.py",
     "implementation/studies/e1/e1.py",
-    "implementation/studies/e1/e1_copies.py",
+    "implementation/descriptor/perturb.py",
     "implementation/studies/e1/e1_real.py",
     MODULE,
 )
@@ -248,17 +247,17 @@ def rotation_copies(images, names, decl, side):
     seed = decl["random"]["seed"]
     stream = decl["random"]["streams"]["copies"]
     tol = float(decl["descriptor"]["angle_tolerance_deg"])
-    conds = [c for c in e1_copies.conditions(decl) if c[0] == "rotation" and c[2] > tol]
+    conds = [c for c in perturb.conditions(decl) if c[0] == "rotation" and c[2] > tol]
     out = {}
     for ni, name in enumerate(names):
         for ei, e in enumerate(templates.EXTRACTORS):
             a = images[name][e]["all"]
             centre = descriptor.describe(a, *filters.MODEL, side)["centre"]
-            perm = e1_copies.generator(seed, stream, ni, ei, "identity", 0, 0).permutation(len(a.t))
+            perm = perturb.generator(seed, stream, ni, ei, "identity", 0, 0).permutation(len(a.t))
             got = []
             for cond, level, value in conds:
-                rng = e1_copies.generator(seed, stream, ni, ei, cond, level, 0)
-                b, src, _ = e1_copies.make(a, centre, cond, value, decl, e, rng, permutation=perm)
+                rng = perturb.generator(seed, stream, ni, ei, cond, level, 0)
+                b, src, _ = perturb.make(a, centre, cond, value, decl, e, rng, permutation=perm)
                 got.append({"level": level, "value": value, "b": b, "source": src})
             out[(name, e)] = got
     return out
@@ -271,7 +270,7 @@ def _fid(rows, fingers):
 
 
 def hit_cell(rows, fingers, idx, Ks=KS):
-    cell = e1_real.hit_table(rows, fingers, idx, list(Ks))
+    cell = trial.hit_table(rows, fingers, idx, list(Ks))
     return cell
 
 
@@ -555,7 +554,7 @@ def run(repo_root, subset_id, derived_root, log=print):
     lev_sha = corpus.sha256_of(lev_path)
     with open(lev_path, encoding="utf-8") as fp:
         lev_rec = json.load(fp)
-    e1.check_levels(decl, lev_rec, lev_sha)
+    trial.check_levels(decl, lev_rec, lev_sha)
     e0 = runfiles.read_ground_truth(derived_root, subset_id)
     if e0["record_sha256"] != decl["levels"]["e0_record_sha256"]:
         raise ValueError("the E0 record is not the one the declaration names")
@@ -588,7 +587,7 @@ def run(repo_root, subset_id, derived_root, log=print):
 
     log("A0")
     answers, stops = a0(derived_root, decl, lev_rec)
-    prm = e1.params(decl)
+    prm = trial.params(decl)
     variants = [tuple(v) for v in decl["scope"]["variants"]]
     thr = float(decl["descriptor"]["match_ratio_threshold"])
     s_d = math.sqrt(2.0) * float(decl["levels"]["sigma_pos_px"])
@@ -635,7 +634,7 @@ def run(repo_root, subset_id, derived_root, log=print):
         _JOB.clear()
 
     log("checks")
-    trials = e1_real.read_trials(os.path.join(e1_dir, "trials.csv.gz"))
+    trials = trial.read_trials(os.path.join(e1_dir, "trials.csv.gz"))
     step6 = _read_csv_gz(os.path.join(real_dir, "rows.csv.gz"))
     checks = {"step6_rows_differ": check_step6(rows, step6),
               "rotation_copies_differ": check_rotations(rot_rows, trials),

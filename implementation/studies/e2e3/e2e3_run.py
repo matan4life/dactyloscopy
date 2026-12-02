@@ -9,7 +9,7 @@ in one run.
   threshold for the six variants; the smallest baseline score.
 - Synthetic: the identity copy (the gate of E1), crop at q50 and q10, and
   joint, drawn as E1 draws them, with the seed and the levels of E1; each
-  copy without and with the oracle centre. `e1._task` runs each trial.
+  copy without and with the oracle centre. `trial.task` runs each trial.
 - E4 on the main set: the six filters, the exhaustive search, and then a
   timing pass of its own, alone, in one process. The times go to a file of
   their own and to `times` of the record, outside `result`: a rerun
@@ -31,16 +31,14 @@ import numpy as np
 
 from implementation.alignment import alignment, prefilter, transforms
 from implementation.common import corpus, declarations, pool, rigid, runfiles, stats
-from implementation.descriptor import baseline, descriptor, filters, truth
+from implementation.descriptor import baseline, descriptor, filters, perturb, trial, truth
 from implementation.extraction import extraction, templates
-from implementation.studies.development import diagnosis
-from implementation.studies.e1 import e1, e1_copies
 from implementation.studies.e2e3 import e2e3
 
 MODULE = "implementation/studies/e2e3/e2e3_run.py"
 MODULES = ("implementation/descriptor/baseline.py", "implementation/descriptor/descriptor.py",
            "implementation/studies/development/diagnosis.py", "implementation/studies/e1/e1.py",
-           "implementation/studies/e1/e1_copies.py", "implementation/studies/e1/e1_real.py",
+           "implementation/descriptor/perturb.py", "implementation/studies/e1/e1_real.py",
            "implementation/studies/e2e3/e2e3.py", "implementation/common/stats.py",
            "implementation/studies/e2e3/e4.py", "implementation/alignment/prefilter.py",
            "implementation/alignment/alignment.py", MODULE)
@@ -234,18 +232,18 @@ def draw_copies(images, names, decl_e1, centres):
     seed = decl_e1["random"]["seed"]
     stream = decl_e1["random"]["streams"]["copies"]
     reps = int(decl_e1["repeats"]["random"])
-    conds = [c for c in e1_copies.conditions(decl_e1) if c[0] in SYNTHETIC]
+    conds = [c for c in perturb.conditions(decl_e1) if c[0] in SYNTHETIC]
     out = {}
     for ni, name in enumerate(names):
         for ei, e in enumerate(templates.EXTRACTORS):
             a = images[name][e]["all"]
-            perm = e1_copies.generator(seed, stream, ni, ei, "identity", 0, 0).permutation(len(a.t))
+            perm = perturb.generator(seed, stream, ni, ei, "identity", 0, 0).permutation(len(a.t))
             got = []
             for cond, level, value in conds:
-                for r in range(reps if cond in e1_copies.RANDOM else 1):
-                    rng = e1_copies.generator(seed, stream, ni, ei, cond, level, r)
-                    b, src, oracle = e1_copies.make(a, centres[(name, e)], cond, value, decl_e1,
-                                                    e, rng, permutation=perm)
+                for r in range(reps if cond in perturb.RANDOM else 1):
+                    rng = perturb.generator(seed, stream, ni, ei, cond, level, r)
+                    b, src, oracle = perturb.make(a, centres[(name, e)], cond, value, decl_e1,
+                                                  e, rng, permutation=perm)
                     got.append({"condition": cond, "level": level, "value": value, "repeat": r,
                                 "b": b, "source": src, "oracle": oracle})
             out[(name, e)] = got
@@ -253,9 +251,9 @@ def draw_copies(images, names, decl_e1, centres):
 
 
 def _synthetic_task(task):
-    """`e1._task`, with the identity gate counted here and the rows cut to
+    """`trial.task`, with the identity gate counted here and the rows cut to
     the fields that step 1 uses."""
-    rows, trues = e1._task(task)
+    rows, trues = trial.task(task)
     gate = {"trials": 0, "true_pairs": 0, "not_exact_and_not_exempt": 0, "rank_not_1": 0,
             "exempt_trials": 0}
     for r, t in zip(rows, trues):
@@ -513,7 +511,7 @@ def synthetic_tables(trials, variants, fingers, idx):
     """hit@1 without and with the oracle centre, and the gain, for each copy
     condition, variant and extractor."""
     pos = {f: q for q, f in enumerate(fingers)}
-    pairs = diagnosis.oracle_pairs(trials, ("crop", "joint"))
+    pairs = trial.oracle_pairs(trials, ("crop", "joint"))
     out = []
     for cond, level in sorted({(b["condition"], b["level"]) for b, _ in pairs}):
         for region, angle in variants:
@@ -521,8 +519,8 @@ def synthetic_tables(trials, variants, fingers, idx):
                 sel = [(b, o) for b, o in pairs if b["condition"] == cond and b["level"] == level
                        and b["region"] == region and b["angle"] == angle and b["extractor"] == e]
                 f = np.array([pos[b["finger"]] for b, _ in sel], int)
-                hb = np.array([diagnosis.hit1(b) for b, _ in sel])
-                ho = np.array([diagnosis.hit1(o) for _, o in sel])
+                hb = np.array([trial.hit1(b) for b, _ in sel])
+                ho = np.array([trial.hit1(o) for _, o in sel])
                 nf = len(fingers)
                 out.append({"condition": cond, "level": int(level), "region": region,
                             "angle": angle, "extractor": e, "copies": len(sel),
@@ -683,7 +681,7 @@ def run(repo_root, derived_root, subset_id=SUBSET, log=print):
     lev_sha = corpus.sha256_of(os.path.join(runfiles.recs_dir(derived_root, "e1-levels",
                                                               CHECK_SUBSET),
                                             "record.json"))
-    e1.check_levels(decl_e1, lev, lev_sha)
+    trial.check_levels(decl_e1, lev, lev_sha)
     decl_e1["levels"] = dict(decl_e1["levels"], joint_rows=lev["pairs"])
     data = e2e3.load_subset(repo_root, derived_root, subset_id, decl, log)
     e0, images, names, fingers = data["e0"], data["images"], data["names"], data["fingers"]
@@ -744,9 +742,9 @@ def run(repo_root, derived_root, subset_id=SUBSET, log=print):
             centres[(name, e)] = describe_a[(name, e, 0)]["centre"]
     copies = draw_copies(images, names, decl_e1, centres)
     tasks = [(name, e) for name in names for e in templates.EXTRACTORS]
-    e1._JOB.clear()
-    e1._JOB.update(images=images, copies=copies, params=published, variants=variants,
-                   threshold=thr, describe_a=describe_a)
+    trial.JOB.clear()
+    trial.JOB.update(images=images, copies=copies, params=published, variants=variants,
+                     threshold=thr, describe_a=describe_a)
     trials = []
     identity = {"trials": 0, "true_pairs": 0, "not_exact_and_not_exempt": 0, "rank_not_1": 0,
                 "exempt_trials": 0}
@@ -756,7 +754,7 @@ def run(repo_root, derived_root, subset_id=SUBSET, log=print):
             for key, v in gate.items():
                 identity[key] += v
     finally:
-        e1._JOB.clear()
+        trial.JOB.clear()
     del copies
     log("%d synthetic trials" % len(trials))
 

@@ -4,9 +4,8 @@ import numpy as np
 import pytest
 
 from implementation.common import rigid, stats
-from implementation.descriptor import descriptor
+from implementation.descriptor import descriptor, perturb, trial
 from implementation.studies.development import diagnosis
-from implementation.studies.e1 import e1, e1_copies
 
 PRM = (160.0, 9.0, 48.0)
 
@@ -19,7 +18,7 @@ def _set(n=45, seed=11):
 def _rotated(a, phi, seed=4):
     c = descriptor.describe(a, "square", "from_x_axis", PRM[0])["centre"]
     perm = np.random.default_rng(seed).permutation(len(a.t))
-    b = rigid.Minutiae(e1_copies.rotate(a.p, c, phi)[perm], ((a.t + phi) % 360.0)[perm])
+    b = rigid.Minutiae(perturb.rotate(a.p, c, phi)[perm], ((a.t + phi) % 360.0)[perm])
     return b, perm
 
 
@@ -44,7 +43,7 @@ def test_a_rotation_trial_gives_the_counts_of_e1():
         b, perm = _rotated(a, phi)
         row, top, every = diagnosis.rotation_trial(a, b, perm, "square", PRM, K=20,
                                                    reciprocal=phi == 180.0)
-        want, _, _ = e1.measure(a, b, perm, ("square", "from_x_axis"), PRM, 0.3, da)
+        want, _, _ = trial.measure(a, b, perm, ("square", "from_x_axis"), PRM, 0.3, da)
         assert (row["n_a"], row["n_b"], row["G"], row["rank"]) == (
             want["n_a"], want["n_b"], want["G"], want["rank"])
         assert row["N"] == row["n_a"] * row["n_b"] == len(every) and len(top) == 20
@@ -59,7 +58,7 @@ def test_the_reciprocal_pair_at_180_degrees_scores_0():
     d = row["reciprocal"]
     assert d["wrong_top"] >= d["applicable"] >= d["contains"] > 0
     assert d["contains_score_zero"] == d["contains"]
-    assert d["contains_score_max"] <= diagnosis.EPS
+    assert d["contains_score_max"] <= trial.EPS
 
 
 def test_the_slope_and_its_interval():
@@ -91,4 +90,4 @@ def test_a6_pairs_each_copy_with_its_oracle_twin():
     bins = [c for c in out["by_shift"] if c["copies"]]
     assert all(c["from_px"] == 10.0 and c["copies"] == 6 for c in bins)
     with pytest.raises(ValueError, match="twin"):
-        diagnosis.oracle_pairs(trials[:-1], ("missing",))
+        trial.oracle_pairs(trials[:-1], ("missing",))

@@ -14,9 +14,7 @@ the published parameters, and P7.
 Outputs: `derived/recs/e1-real/<subset>/` and
 `runs/<date>-<subset>-E1-real-<rev7>/results.json`.
 """
-import csv
 import datetime
-import gzip
 import json
 import os
 import time
@@ -24,7 +22,7 @@ import time
 import numpy as np
 
 from implementation.common import corpus, declarations, matching, pool, rigid, runfiles, stats
-from implementation.descriptor import descriptor, truth
+from implementation.descriptor import descriptor, trial, truth
 from implementation.extraction import extraction, templates
 from implementation.studies.e1 import e1
 
@@ -88,20 +86,6 @@ def _task(k):
     return rows, a3, drift
 
 
-def hit_table(rows, fingers, idx, Ks):
-    if not rows:
-        return {"pairs": 0}
-    fid = {f: q for q, f in enumerate(fingers)}
-    f = [fid[r["finger"]] for r in rows]
-    cell = {"pairs": len(rows), "share_G0": float(np.mean([r["G"] == 0 for r in rows])),
-            "hit": {}, "chance": {}}
-    for K in Ks:
-        h = stats.hits(rows, K)
-        cell["hit"][str(K)] = stats.mean_interval(h, f, len(fingers), idx)
-        cell["chance"][str(K)] = float(stats.chances(rows, K).mean())
-    return cell
-
-
 def p7(rows, joint, fingers, idx):
     """hit@20 of the real main-set pairs minus that of the joint condition,
     with one bootstrap draw of the fingers for both."""
@@ -120,17 +104,6 @@ def p7(rows, joint, fingers, idx):
     lo, hi = float(np.percentile(boot, 2.5)), float(np.percentile(boot, 97.5))
     return {"real_hit20": m1, "joint_hit20": m2, "difference": m1 - m2, "lo": lo, "hi": hi,
             "holds": lo <= 0.0}
-
-
-def read_trials(path):
-    with gzip.open(path, "rt", encoding="utf-8", newline="") as fp:
-        rows = list(csv.DictReader(fp))
-    for r in rows:
-        r["rank"] = int(r["rank"]) if r["rank"] else None
-        for k in ("n_a", "n_b", "G"):
-            r[k] = int(r[k])
-        r["oracle"] = r["oracle"] == "True"
-    return rows
 
 
 def run(repo_root, subset_id, derived_root, log=print):
@@ -174,7 +147,7 @@ def run(repo_root, subset_id, derived_root, log=print):
     if len(disputed) != 7 or with_b != {"110_6.tif": 5, "103_6.tif": 2}:
         raise ValueError("the disputed pairs are not those of the declaration: %s" % disputed)
 
-    prm = e1.params(decl)
+    prm = trial.params(decl)
     variants = [tuple(v) for v in decl["scope"]["variants"]]
     ks = [k for k, rec in enumerate(e0["pairs"]) if rec["provenance"]]
     _JOB.clear()
@@ -208,7 +181,7 @@ def run(repo_root, subset_id, derived_root, log=print):
     fingers = sorted({corpus.finger_of(n) for n in names}, key=int)
     idx = stats.draws(decl["random"]["seed"], decl["random"]["streams"]["bootstrap"], fingers)
     Ks = [int(k) for k in decl["record"]["K"]]
-    trials = read_trials(os.path.join(e1_dir, "trials.csv.gz"))
+    trials = trial.read_trials(os.path.join(e1_dir, "trials.csv.gz"))
     tables, p7_out = [], []
     for region, angle in variants:
         for e in templates.EXTRACTORS:
@@ -217,16 +190,17 @@ def run(repo_root, subset_id, derived_root, log=print):
             main = [r for r in sel if r["main_set"]]
             md = [r for r in main if r["tau"] == "delta"]
             cell = {"region": region, "angle": angle, "extractor": e,
-                    "main_set": hit_table(md, fingers, idx, Ks),
-                    "by_tercile": {str(t): hit_table([r for r in md if r["tercile"] == t],
-                                                     fingers, idx, Ks) for t in (1, 2, 3)},
-                    "direct": hit_table([r for r in md if r["provenance"] == "direct"],
-                                        fingers, idx, Ks),
-                    "without_disputed": hit_table([r for r in md if not r["disputed"]],
-                                                  fingers, idx, [20]),
-                    "tau": {t: hit_table([r for r in main if r["tau"] == t], fingers, idx, Ks)
+                    "main_set": trial.hit_table(md, fingers, idx, Ks),
+                    "by_tercile": {str(t): trial.hit_table([r for r in md if r["tercile"] == t],
+                                                           fingers, idx, Ks) for t in (1, 2, 3)},
+                    "direct": trial.hit_table([r for r in md if r["provenance"] == "direct"],
+                                              fingers, idx, Ks),
+                    "without_disputed": trial.hit_table([r for r in md if not r["disputed"]],
+                                                        fingers, idx, [20]),
+                    "tau": {t: trial.hit_table([r for r in main if r["tau"] == t], fingers, idx,
+                                               Ks)
                             for t in TAUS[1:]},
-                    "outside_main_set": hit_table(
+                    "outside_main_set": trial.hit_table(
                         [r for r in sel if not r["main_set"] and r["tau"] == "delta"],
                         fingers, idx, Ks)}
             tables.append(cell)
