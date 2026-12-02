@@ -1,0 +1,204 @@
+# E2, E3 and E4: the one run of the descriptor on fvc2002/DB1_A, with step 0
+# and step 0b on fvc2002/DB1_B before it.
+# Source: Brief RECS-4B, 2026-12-01, revised 2026-12-02, on Part A of Brief
+# RECS-4.
+# Every run record carries the sha256 of this file. The code refuses to run
+# unless status is "approved". Only the owner changes status.
+#
+# Origin of each value:
+#   measured     a committed make target measured it; [sources] names the record
+#   development  Part A of Brief RECS-4 measured it on fvc2002/DB1_B
+#   manuscript   the published value of the manuscript under revision
+#   derived      it follows from another value
+#   convention   chosen
+#   reading      the brief leaves it open; this file reads it so, and the owner confirms it
+
+[declaration]
+id = "E2E3-DB1A"
+version = 1
+experiments = ["E2: the drift of the centre and its cost", "E3: the descriptor against chance and a baseline", "E4: the descriptor as a pre-filter for rigid alignment"]
+brief = "RECS-4B, 2026-12-01, revised 2026-12-02; RECS-4, 2026-12-01"
+readings = "the eight readings of Brief RECS-4B, section Readings agreed on 2026-12-02"
+date = "2026-12-02"
+status = "draft"
+
+[sources]
+development_results = "runs/20261201-fvc2002_DB1_B-development-b8cec14/results.json"
+development_results_sha256 = "d781ceda4359c6a163167a0527b1db337ada53ddbfe0d2c28d010b13ed7351de"
+development_record = "derived/recs/development/fvc2002_DB1_B/record.json"
+development_record_sha256 = "25541f8e9774c19ebc19955bccdef81e0c5bc495583e22d1ae34cfbdb50043bd"
+levels_record = "derived/recs/e1-levels/fvc2002_DB1_B/record.json"
+levels_record_sha256 = "9a57efd97da0c79c9db48ffa05015aa81ce82ce2340a6558a9bb8a4f3893e029"
+e1_declaration = "experiments/E1-known-transforms.toml"
+e1_declaration_sha256 = "7c7f6226d472cfa9383201acf5bfb4d99efcfc42cdbc31e7f5bd0f27e5691b25"
+e0_record_DB1_B = "derived/recs/gt/fvc2002_DB1_B/record.json"
+e0_record_DB1_B_sha256 = "e0e5d02d58421fb7ee2cd1a03d5b808c67f3323ce3ab36ea9717746edc051789"
+e0_record_DB1_A = "derived/recs/gt/fvc2002_DB1_A/record.json"
+e0_record_DB1_A_sha256 = "5ed79e5a1db4aaefcb06c802386f190dff56cf237a0aa559504248b0d9659e62"
+
+[descriptor]
+definition = "docs/descriptor.md, computed by the Rust kernel of make rust-descriptor"
+variants = [
+  ["square", "from_x_axis"],
+  ["square", "around_centre"],
+  ["square", "from_minutia_direction"],
+  ["disk", "from_x_axis"],
+  ["disk", "around_centre"],
+  ["disk", "from_minutia_direction"],
+]
+primary_variant = ["square", "from_x_axis"]   # Q+A1, the model of the manuscript
+square_side_px = 160.0          # manuscript
+distance_tolerance_px = 9.0     # manuscript
+angle_tolerance_deg = 48.0      # manuscript
+match_ratio_threshold = 0.3     # manuscript; a reporting threshold only
+disk_radius = "square_side_px / sqrt(pi)"   # derived
+oracle_centre = "c_b = T(c_a), T the transform of the pair in the frozen E0 run"
+
+[baseline]
+definition = "docs/descriptor.md, section Baseline: the k distances to the nearest region neighbours, region and centre of Q+A1"
+k = 6                           # development: A2 chose it
+oracle = "without and with the oracle centre"
+
+[place_alone]
+definition = "rank the anchor pairs (i, j) by e = |(p_j - c_b) - (p_i - c_a)|, ascending; a tie takes the lower anchor_a, then the lower anchor_b"
+region = "square, square_side_px = 160, about the centre of step 1 of docs/descriptor.md"
+oracle = "without and with the oracle centre"
+prediction = "none: hit@K and chance are reported"
+
+# Step 0: fvc2002/DB1_B only. The owner may strike step 0 with the tuned arm,
+# P11 and the tuned filter of E4; the rest of this file stands without them.
+[step0]
+subset = "fvc2002/DB1_B"
+pairs = "the 269 main-set pairs of the frozen E0 run"
+variant = ["square", "from_x_axis"]
+extractors = ["mindtct", "iso-extract"]
+oracle = "without"
+square_side_px = [160.0, 190.0, 220.0, 250.0, 280.0, 310.0, "all"]   # convention; "all": the region holds every minutia of the impression
+sigma1_factors = [0.5, 0.75, 1.0, 1.5, 2.0]                          # convention, times s_d
+s_d = "sqrt(2) x sigma_pos_px of the levels record"                   # derived
+sigma2_deg = [24.0, 36.0, 48.0]                                       # development: the plateau of A4
+rule = "the highest hit@20, mean of the two extractors; a tie takes the first setting in the order square_side_px, sigma1, sigma2, each as listed"
+edge = "a setting on an edge of this grid is still taken; the record names the edge"
+commit = "commit the run and the chosen setting before step 1; step 1 reads the setting from that committed record"
+use = "the tuned arm of step 1 and the tuned filter of E4, and nothing else"
+
+# Step 0b: fvc2002/DB1_B only. The gate of E4.
+[step0b]
+subset = "fvc2002/DB1_B"
+pairs = "the 269 main-set pairs of the frozen E0 run"
+check = "the E4 search with the exhaustive list gives, for each pair and extractor, best_transform bit for bit and n_star of per_extractor in the E0 pairs.json of DB1_B"
+commit = "commit its record before step 1"
+
+# Step 1: fvc2002/DB1_A, one run.
+[step1]
+subset = "fvc2002/DB1_A"
+extractors = ["mindtct", "iso-extract"]
+main_set = 2560                 # measured: E0 record of DB1_A
+outside_main_set = "the 143 pairs with a ground truth outside the main set: reported apart, never pooled; the 96 pairs without a ground truth: counted only"   # measured: 2703 of 2799 pairs with a ground truth
+excluded = [["81_5.tif", "81_7.tif"]]   # measured: duplicates_excluded of the E0 record
+impostors = "the 4950 pairs of index_a.MFA"
+true_anchor_pairs = "the E0 true pairs at tau = delta with both minutiae in their regions, as E1 [real_pairs]"
+arms = [
+  "six variants: published parameters, without and with the oracle centre",
+  "baseline: k = 6, without and with the oracle centre",
+  "place alone: without and with the oracle centre",
+  "tuned Q+A1: the setting of step 0, without the oracle centre",
+  "impostors: the 4950 pairs; max match_ratio and the number of anchor pairs with match_ratio >= 0.3 for the six variants; the smallest score for the baseline",
+  "synthetic: the E1 conditions crop (overlap_share_q50, overlap_share_q10) and joint on the 800 impressions, six variants, 10 repeats, each copy without and with the oracle centre; the levels of the levels record; the trial of E1 [trial]",
+  "identity: one identity copy for each impression, extractor and variant, 9600 trials; the identity gate of E1",
+  "mechanism 1: on the main-set pairs, Q+A1, without and with the oracle centre: e of the top 20 wrong anchor pairs against e of all wrong anchor pairs; the Spearman of match_ratio and -e for each pair; as Part A A5 (e) and (f)",
+  "E4: the section [e4]",
+]
+strata = ["terciles of N* of the E0 record of DB1_A", "direct pairs alone", "tau = 5 px", "tau = 12 px"]
+
+[statistics]
+hit = "hit@K: rank <= K; a pair with G = 0 is a miss"
+K = [1, 20, 100]
+chance = "1 - C(N - G, K) / C(N, K), with N = n_a x n_b"
+intervals = "cluster bootstrap by finger: draw the 100 fingers with replacement, 2000 times; the 2.5 and 97.5 percentiles"
+impostor_resampling = "a pair of the fingers f and g enters a replicate with the multiplicity of f times the multiplicity of g"
+seed = 20261201                 # the seed of E1
+streams = { copies = 0, bootstrap = 1, e4_random = 2 }
+separation = "auc@1 of MAN-metrics, genuine = the main-set pairs, impostor = the 4950 pairs; for the baseline, the score with its sign changed"
+p_value = "two-sided, from the bootstrap distribution of the difference: min(1, 2 x the share of draws on the far side of 0)"
+holm = "Holm at 0.05 over the 5 variants x 2 extractors that are not Q+A1; one family for hit@20 (P8), one for hit@1 (P9)"
+mcnemar = "exact McNemar on the paired hits of the same pairs, a second test for P2 only; reported, not a criterion; P1 has no paired outcome"
+
+# The predictions. After the run each one holds or fails, with the numbers.
+# "Above 0": the 95 % interval lies above 0.
+[predictions]
+P1 = "Primary. hit@20 of Q+A1 is above chance: the interval of hit@20 minus chance lies above 0"
+P2 = "Primary. hit@20 of Q+A1 is not above the baseline: the interval of Q+A1 minus the baseline does not lie above 0"
+P3 = "hit@1 of Q+A1 minus the baseline: the point estimate is above 0 for both extractors; for iso-extract the interval lies above 0"
+P4 = "The oracle centre raises hit@1 and hit@20 of every variant: the interval of each gain lies above 0"
+P5 = "For every variant, the point estimate of the hit@20 gain of the oracle centre is largest in the lowest tercile of N* and smallest in the highest; the intervals are reported"
+P6 = "Q+A1 without the oracle centre: the interval of e of the top 20 wrong anchor pairs minus e of all wrong anchor pairs lies below 0; the interval of the median Spearman of match_ratio and -e lies above 0"
+P7 = "max match_ratio of Q+A1 separates the impostors worse than the smallest score of the baseline: the interval of the separation of Q+A1 minus that of the baseline lies below 0"
+P8 = "No variant is above Q+A1 in hit@20 after Holm"
+P9 = "(square, around_centre) and (disk, around_centre) are below Q+A1 in hit@1 after Holm"
+P10 = "Synthetic crop and joint: the oracle centre raises hit@1 of every variant (the interval of the gain lies above 0); for each region, the point estimate of the gain of around_centre exceeds the gains of from_x_axis and from_minutia_direction"
+P11 = "Tuned Q+A1 is above published Q+A1 in hit@20: the interval of the difference lies above 0"
+E4-1 = "At K = 20, the success of Q+A1 is above the success of the random filter: the interval of the difference lies above 0"
+E4-2 = "At K = 20, the success of Q+A1 is not above the success of the baseline: the interval of the difference does not lie above 0"
+E4-3 = "At K = 20, the oracle centre raises the success of Q+A1: the interval of the gain lies above 0"
+reported = [
+  "place alone: hit@K and chance",
+  "the baseline with the oracle centre, and the descriptor with the oracle centre against it",
+  "E4: the pay-off K of each filter, and the curve of success against time",
+]
+per_extractor = "a prediction holds when it holds for both extractors, unless its line says otherwise"
+failed = "a result against a prediction is reported and never corrected"
+
+# E4: the descriptor as a pre-filter for the rigid alignment of E0. The
+# article and the dissertation present it so, not as a final decision.
+[e4]
+pairs = "the 2560 main-set pairs of fvc2002/DB1_A, both extractors; no impostor pairs"
+pipeline = "the E0 step-1 search of implementation/library/alignment.py and [alignment] of the E0 declaration, restricted to a candidate list: each candidate (i, j) gives phi = theta_j - theta_i, t = p_j - R(phi) p_i; each hypothesis is counted, refined once and counted again; the E0 order; the best one is refined until its match set is stable, at most 3 passes"
+match_sets = "the E0 alignment sets: for mindtct every minutia, for iso-extract the minutiae with a type; the match rule over all of them"
+outside_alignment_set = "a candidate with a minutia outside the alignment set gives no hypothesis; it keeps its place in K and is counted"   # reading
+tolerances = "the E0 tolerances of the subset and extractor at k = 3 and alpha = 0.001, [position_px, direction_deg]"
+tolerance_DB1_A = { mindtct = [7.475004266828078, 18.143922477259327], iso-extract = [7.475004266828078, 12.815257595345287] }   # measured: E0 record of DB1_A
+tolerance_DB1_B = { mindtct = [7.510345421947667, 18.019593388738684], iso-extract = [7.510345421947667, 12.792874955547548] }   # measured: E0 record of DB1_B
+exhaustive = "every pair of the alignment sets: the E0 search as it is"
+filters = [
+  "Q+A1, published parameters",
+  "Q+A1, the tuned setting of step 0",
+  "Q+A1 with the oracle centre: the bound if the centre were right",
+  "the baseline, k = 6",
+  "place alone",
+  "random: K anchor pairs of the same regions",
+]
+K = [1, 5, 10, 20, 50, 100, "all"]   # brief; "all": every anchor pair of the regions
+threshold_mode = "the anchor pairs with match_ratio >= 0.3, in the order of the filter; the three Q+A1 filters only"
+random = "one permutation of the anchor pairs of the regions for each pair and extractor, stream e4_random; the first K of it"   # reading
+success = "the kept transform is not apart from the ground-truth transform: ground_truth.apart, the E0 stability measure, is at most the E0 position tolerance"
+ground_truth_transform = "transform in the E0 pairs.json of the subset"
+time = "wall time per pair, time.perf_counter_ns, one process and one thread, no pool, after one warm-up pair; filter: describe and order both impressions; verification: the restricted search; total: their sum; exhaustive: the E0 search of the same pair"   # reading
+time_pass = "after all other work of the run, alone"   # reading
+time_report = "median and interquartile range per pair; the number of hypotheses verified"
+implementations = "the record names the implementation of each stage: the descriptor and the search in Rust, the baseline and place alone in numpy"   # reading
+machine = "the record names the CPU, the image id and the sha256 of the kernel libraries"
+times_not_reproduced = "times are measurements of the machine: they go to a file of their own, which a rerun reports and does not compare"   # reading
+payoff = "for each filter and extractor: the smallest K at which the interval of success(K) - success(exhaustive) does not lie below 0 and the median total time per pair is below the median exhaustive time; the answer is that K, or none"
+
+[output]
+step0_derived = "derived/recs/tuning/fvc2002_DB1_B/"
+step0_tracked = "runs/<date>-fvc2002_DB1_B-tuning-<rev7>/results.json"
+step0b_derived = "derived/recs/e4-gate/fvc2002_DB1_B/"
+step0b_tracked = "runs/<date>-fvc2002_DB1_B-e4-gate-<rev7>/results.json"
+step1_derived = "derived/recs/e2e3/fvc2002_DB1_A/: one row per pair, trial and method; copies are not stored, the seed rebuilds them; the times of E4 in a file of their own"
+step1_tracked = "runs/<date>-fvc2002_DB1_A-E2E3-<rev7>/results.json: counts and distributions only, with the sha256 of this file and of each record in [sources]"
+commits = [
+  "spec: declare the DB1_A run",
+  "run: the extended grid on fvc2002/DB1_B and the tuned setting",
+  "run: the E4 gate on fvc2002/DB1_B",
+  "run: E2, E3 and E4 on fvc2002/DB1_A",
+]
+
+[stop]
+identity_gate = "the identity gate of E1 [stop] fails on a DB1_A impression"
+a3_gate = "the gate of E1 [real_pairs] fails on the DB1_A main set"
+bound = "a count of correct matches exceeds its bound in any trial: an implementation error"
+step0 = "step 1 reads a setting that step 0 did not commit"
+step0b = "the check of [step0b] fails"
+results = "never: a result against a prediction is not a stop"
