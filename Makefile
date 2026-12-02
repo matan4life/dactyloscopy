@@ -23,7 +23,7 @@ DATA_MOUNTS := -v "$(LABDATA_HOST)/raw:/data/raw:ro" -v "$(LABDATA_HOST)/derived
 REPO_MOUNT := -v "$(REPO):/work"
 
 .DEFAULT_GOAL := help
-.PHONY: help image shell test check-tools verify extract compare-extractors ground-truth gt-audit gt-backends gt-diagnose gt-pilot rust rust-descriptor rust-prefilter rust-references descriptor-backends descriptor-pilot e1-levels e1 e1-real development tuning e4-gate e2e3 e2e3-check tuned-step0 tuned-step1 tolerance-area cascade cascade-check reference-backends references-step0 references-check references-step1 drift-terms drift-controlled drift-extracts drift-collapse drift-decompose drift-controlled-ext drift-step1 drift-checks drift-part2
+.PHONY: help image shell test check-tools verify extract compare-extractors ground-truth gt-audit gt-backends gt-diagnose gt-pilot rust rust-descriptor rust-prefilter rust-references descriptor-backends descriptor-pilot e1-levels e1 e1-real development tuning e4-gate e2e3 e2e3-check tuned-step0 tuned-step1 tolerance-area cascade cascade-check reference-backends references-step0 references-check references-step1 drift-terms drift-controlled drift-extracts drift-collapse drift-decompose drift-controlled-ext drift-step1 drift-checks drift-part2 drift-verdicts
 
 help: ## List the targets
 	@echo "Targets:"
@@ -541,6 +541,18 @@ drift-part2: ## experiments/RECS7-part2-DB1A.toml: the declared Part 2 of SUBSET
 	fi
 	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
 	  $(PROVENANCE) "$(IMAGE)" python3 scripts/drift.py part2 "$(SUBSET)"
+
+drift-verdicts: ## experiments/RECS7-part2-DB1A.toml: the verdicts of P1-P18 on the declared Part 2 of SUBSET
+	@if [ -z "$(LABDATA)" ] || [ -z "$(SUBSET)" ]; then \
+	  echo "LABDATA and SUBSET are both required, for example:"; \
+	  echo ""; \
+	  echo "  make drift-verdicts LABDATA=/path/to/labdata SUBSET=fvc2002/DB1_A"; \
+	  echo ""; \
+	  echo "It reads the committed record of make drift-part2 for SUBSET."; \
+	  exit 1; \
+	fi
+	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
+	  $(PROVENANCE) "$(IMAGE)" python3 scripts/drift.py verdicts "$(SUBSET)"
 
 gt-audit: ## Draw the E0 audit overlays of SUBSET under LABDATA/derived/recs/audit
 	@if [ -z "$(LABDATA)" ] || [ -z "$(SUBSET)" ]; then \

@@ -10,11 +10,13 @@ Usage: python3 scripts/drift.py terms <subset>
        python3 scripts/drift.py step1
        python3 scripts/drift.py checks
        python3 scripts/drift.py part2 <subset>
+       python3 scripts/drift.py verdicts <subset>
 
 Run it through the make target of the same name: `make drift-terms
 SUBSET=...`, `make drift-controlled`, `make drift-extracts`, `make
 drift-collapse`, `make drift-decompose`, `make drift-controlled-ext`,
-`make drift-step1`, `make drift-checks` or `make drift-part2 SUBSET=...`.
+`make drift-step1`, `make drift-checks`, `make drift-part2 SUBSET=...` or
+`make drift-verdicts SUBSET=...`.
 See `implementation/library/drift.py` and the drift_* modules beside it.
 Exit 0; 1 when the result differs from the kept one; 2 on usage.
 """
@@ -23,13 +25,13 @@ import sys
 import time
 
 from implementation.library import (drift, drift_checks, drift_collapse, drift_decompose,
-                                    drift_extracts, drift_step1)
+                                    drift_extracts, drift_step1, drift_verdicts)
 
 
 def main(argv):
     if not (argv[1:] in (["controlled"], ["extracts"], ["collapse"], ["decompose"],
                           ["controlled-ext"], ["step1"], ["checks"])
-            or (len(argv) == 3 and argv[1] in ("terms", "part2"))):
+            or (len(argv) == 3 and argv[1] in ("terms", "part2", "verdicts"))):
         print(__doc__)
         return 2
     labdata = os.environ.get("LABDATA")
@@ -59,9 +61,11 @@ def main(argv):
         outcome, out, rec, tracked = drift_step1.run(os.getcwd(), derived, log=log)
     elif argv[1] == "checks":
         outcome, out, rec, tracked = drift_checks.run(os.getcwd(), derived, log=log)
-    else:
+    elif argv[1] == "part2":
         outcome, out, rec, tracked = drift.run_controlled(os.getcwd(), derived, log=log,
                                                           subset_id=argv[2], step1d=True)
+    else:
+        outcome, out, rec, tracked = drift_verdicts.run(os.getcwd(), derived, argv[2], log=log)
     print("provisional: %s" % rec["record"]["provisional"])
     print("tracked: %s" % tracked)
     print("%s: %s" % (outcome, out))

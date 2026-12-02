@@ -381,7 +381,11 @@ run experiments. The rules of an experiment are in its declaration under
   `experiments/RECS7-part2-DB1A.toml`. It needs that file approved, adds the
   Step 1d rows for S1 and S5 (`true_pairs.csv.gz`), and writes under
   `derived/recs/drift-part2/`. On fvc2002/DB1_A it needs a clean tree.
-- These runs have no declaration, except `make drift-part2`. Their records give `declaration: null`
+- `make drift-verdicts SUBSET=...` (`drift_verdicts.py`) judges P1 to P18
+  of that declaration on the committed Part 2 record of the subset, with the
+  committed code of the collapse, the decomposition, Step 1 and the checks.
+- These runs have no declaration, except `make drift-part2` and
+  `make drift-verdicts`. Their records give `declaration: null`
   and name in `read_from` the file whose sources and seed they read. The
   records committed before 2026-12-02 evening name that file as
   `declaration`.

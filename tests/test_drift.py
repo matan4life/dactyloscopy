@@ -223,3 +223,28 @@ def test_the_declaration_of_part_2_parses_and_guards_the_run():
     if decl["declaration"]["status"] != "approved":
         with pytest.raises(ValueError, match="not 'approved'"):
             drift.run_controlled(".", "/nowhere", step1d=True)
+
+
+def test_the_verdict_helpers():
+    import math
+    from implementation.library import drift_decompose as dd, drift_verdicts as dv, e1
+    r = {"pair": "0", "finger": "1", "extractor": "mindtct", "setting": "S1",
+         "natural": "False", "d": "0.0", "psi": "0.0", "n_a": "12", "n_b": "11", "G": "6",
+         "rank": "1", "R_true": "0.5", "R_wrong": "0.3", "ptrue_inside": "20",
+         "ptrue_total": "30", "prand_mean": "0.4"}
+    one = dd.one(r)
+    q = 1 - math.exp(-0.4)
+    assert dv.model_p(6, 12, 11, 20 / 30, q) == (one["P_lo"], one["P_hi"])
+    assert dv.model_p(0, 12, 11, None, q) == (None, None)
+    edges = np.array([-np.inf, 0.0, 1.0, np.inf])
+    b = dv._bins_of(np.array([-5.0, 0.5, 1.0, np.inf, np.nan]), edges)
+    assert list(b) == [0, 1, 2, 2, -1]
+    pairs = [{"extractor": e, "setting": s, "abs_delta_deg": str(x), "share": str(y)}
+             for e in ("mindtct", "iso-extract") for s, sign in (("S1", 0), ("S5", -1))
+             for x, y in ((1.0, 0.9), (2.0, 0.8 if sign else 0.95), (3.0, 0.5), (4.0, 0.7))]
+    out = dv.p18(pairs)
+    assert out["cells"][0]["rho"]["S5"]["spearman"] < 0 and out["held"]
+    v = np.array([1.0, 3.0, 5.0, np.nan])
+    c = dv.per_pair_ci(v, np.array([0, 0, 1, 1]), np.array([0, 0, 1, 1]), 2,
+                       e1.draws(1, 1, ["1", "2"], B=20))
+    assert c["mean"] == 3.5 and c["n"] == 2
