@@ -6,7 +6,7 @@ import os
 import numpy as np
 import pytest
 
-from implementation.common import rigid
+from implementation.common import declarations, rigid
 from implementation.studies.development import development
 from implementation.studies.e1 import e1
 
@@ -41,7 +41,7 @@ def _e0_dir(root, name, decl, body):
 
 def test_a0_compares_the_runs_of_one_declaration(tmp_path):
     root = str(tmp_path)
-    decl, _ = e1.read_declaration(".", approved=False)
+    decl, _ = declarations.read(".", e1.DECLARATION, approved=False)
     for tag in ("fvc2002_DB1_B", "fvc2002_DB1_A"):
         _e0_dir(root, tag, "x", "same")
         _e0_dir(root, tag + ".attempt-1", "x", "same")
@@ -97,7 +97,7 @@ def test_one_pair_through_the_genuine_task():
 def test_the_tables_take_the_rows_of_the_tasks():
     """Every task and every table on one made-up pair, one impostor pair and
     the rotation copies of one impression; the result is JSON."""
-    decl, _ = e1.read_declaration(".", approved=False)
+    decl, _ = declarations.read(".", e1.DECLARATION, approved=False)
     a = _set()
     perm = np.random.default_rng(2).permutation(len(a.t))
     T = [5.0, 17.0, -11.0]

@@ -36,11 +36,10 @@ import time
 
 import numpy as np
 
-from implementation.common import corpus, matching, runfiles
+from implementation.common import corpus, declarations, matching, runfiles
 from implementation.extraction import extraction
 from implementation.studies.drift import drift
 from implementation.studies.ground_truth import ground_truth as gt
-from implementation.studies.e2e3 import tuned
 
 MODULE = "implementation/studies/drift/drift_decompose.py"
 NO_DECLARATION = ("none: a measurement after the result; the sources, the seed and the "
@@ -220,7 +219,7 @@ def spread(cells):
 # ------------------------------------------------------------ run
 def run(repo_root, derived_root, log=print):
     started = time.time()
-    decl, decl_ref = tuned.read_declaration(repo_root)
+    decl, decl_ref = declarations.read(repo_root, drift.TUNED_DECLARATION)
     res = matching.resolve(repo_root, SUBSET)
     log("verifying the manifests")
     verified = matching.verify_manifests_first(

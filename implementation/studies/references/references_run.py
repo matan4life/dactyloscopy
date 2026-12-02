@@ -24,20 +24,20 @@ from fractions import Fraction
 
 import numpy as np
 
-from implementation.common import corpus, pool, runfiles
+from implementation.common import corpus, declarations, pool, runfiles
 from implementation.extraction import extraction
 from implementation.references import references
 from implementation.studies.e1 import e1, e1_real
 from implementation.studies.e2e3 import e2e3, e4
 from implementation.common import e2e3_stats as st
 from implementation.studies.ground_truth import ground_truth as gt
-from implementation.studies.e2e3 import tuned
 from implementation.studies.e2e3.e2e3_run import _rank
 
 MODULES = (
     "implementation/references/references.py",
     "implementation/studies/references/references_run.py",
 )
+TUNED_DECLARATION = "experiments/E2E3-DB1A-tuned.toml"
 SUBSET = "fvc2002/DB1_B"
 SERIAL_VAR = "REFERENCES_SERIAL"
 HIT_K = (1, 5, 20)
@@ -144,11 +144,11 @@ def choose_m(cells):
 
 def run_step0(repo_root, derived_root, log=print):
     started = time.time()
-    decl, decl_ref = tuned.read_declaration(repo_root)
-    sources = e2e3.check_sources(decl, repo_root, derived_root, ("levels_record",
+    decl, decl_ref = declarations.read(repo_root, TUNED_DECLARATION)
+    sources = declarations.check_sources(decl, repo_root, derived_root, ("levels_record",
                                                                   "e0_record_DB1_B"))
     data = e2e3.load_subset(repo_root, derived_root, SUBSET, decl, log)
-    levels = e2e3.read_source(decl, repo_root, derived_root, "levels_record")["levels"]
+    levels = declarations.read_source(decl, repo_root, derived_root, "levels_record")["levels"]
     tol = e4.gate_tolerances(decl, data["e0"]["record"], "tolerance_DB1_B")
     fingers = data["fingers"]
     stat = decl["statistics"]

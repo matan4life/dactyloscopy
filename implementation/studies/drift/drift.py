@@ -42,7 +42,7 @@ import time
 
 import numpy as np
 
-from implementation.common import corpus, pool, rigid, runfiles
+from implementation.common import corpus, declarations, pool, rigid, runfiles
 from implementation.descriptor import descriptor
 from implementation.extraction import cross_extractor, extraction
 from implementation.studies.development import diagnosis
@@ -50,13 +50,13 @@ from implementation.studies.e1 import e1, e1_real
 from implementation.studies.e2e3 import e2e3
 from implementation.common import e2e3_stats as st
 from implementation.studies.ground_truth import ground_truth as gt
-from implementation.studies.e2e3 import tuned
 from implementation.studies.e2e3.e2e3_run import _rank
 from implementation.studies.e2e3.tolerance_area import candidate_counts
 
 MODULE = "implementation/studies/drift/drift.py"
 NO_DECLARATION = ("none: a measurement after the result; the sources, the seed and the "
                   "tolerances are read from the file in read_from")
+TUNED_DECLARATION = "experiments/E2E3-DB1A-tuned.toml"
 SUBSETS = ("fvc2002/DB1_B", "fvc2002/DB1_A")
 CONTROLLED = "fvc2002/DB1_B"
 SERIAL_VAR = "DRIFT_SERIAL"
@@ -198,10 +198,10 @@ def terms_tables(rows, fingers, idx):
 
 
 def _common(repo_root, derived_root, subset_id, log):
-    decl, decl_ref = tuned.read_declaration(repo_root)
+    decl, decl_ref = declarations.read(repo_root, TUNED_DECLARATION)
     names = ["levels_record", "e0_record_DB1_B" if subset_id.endswith("DB1_B")
              else "e0_record_DB1_A"]
-    sources = e2e3.check_sources(decl, repo_root, derived_root, names)
+    sources = declarations.check_sources(decl, repo_root, derived_root, names)
     data = e2e3.load_subset(repo_root, derived_root, subset_id, decl, log)
     stat = decl["statistics"]
     idx = e1.draws(stat["seed"], stat["streams"]["bootstrap"], data["fingers"])
@@ -549,7 +549,7 @@ def run_controlled(repo_root, derived_root, log=print, extended_recording=False,
     declared = None
     if step1d:
         extended_recording = True
-        _, declared = e2e3.read_declaration(repo_root, True, DECLARATION_7B)
+        _, declared = declarations.read(repo_root, DECLARATION_7B)
     if subset_id != CONTROLLED and not step1d:
         raise ValueError("Part 2 runs on %s only before the signed declaration" % CONTROLLED)
     if subset_id != CONTROLLED:
@@ -557,7 +557,7 @@ def run_controlled(repo_root, derived_root, log=print, extended_recording=False,
         if code["dirty"] is not False:
             raise ValueError("Part 2 on %s runs from a clean tree" % subset_id)
     decl, decl_ref, sources, data, stat, idx = _common(repo_root, derived_root, subset_id, log)
-    levels = e2e3.read_source(decl, repo_root, derived_root, "levels_record")
+    levels = declarations.read_source(decl, repo_root, derived_root, "levels_record")
     s_d = e2e3.s_d(levels)
     n = len(data["main"]) * 2 * len(SETTINGS) * (len(D_GRID) * len(PSI) + 1)
     log("%d comparisons on %d main-set pairs" % (n, len(data["main"])))

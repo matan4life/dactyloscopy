@@ -26,7 +26,7 @@ import time
 import numpy as np
 
 from implementation.alignment import alignment, prefilter
-from implementation.common import corpus, pool, runfiles
+from implementation.common import corpus, declarations, pool, runfiles
 from implementation.descriptor import descriptor
 from implementation.extraction import extraction
 from implementation.references import references
@@ -63,13 +63,9 @@ _JOB = {}
 
 
 # ------------------------------------------------------------ settings
-def read_declaration(repo_root, approved=True):
-    return e2e3.read_declaration(repo_root, approved, DECLARATION)
-
-
 def settings(decl, repo_root, derived_root):
     """c and m of the committed step 0 record, checked against [methods]."""
-    rec = e2e3.read_source(decl, repo_root, derived_root, "step0")
+    rec = declarations.read_source(decl, repo_root, derived_root, "step0")
     if rec["provisional"] or rec["dirty"]:
         raise ValueError("the step 0 record is provisional or from a dirty tree")
     chosen = rec["result"]["chosen"]
@@ -99,7 +95,7 @@ def comparator_ranks(decl, repo_root, derived_root, subset_id, main):
     want = set(main)
     out = {}
     for run, (key, kind) in RUNS[subset_id].items():
-        record = e2e3.read_source(decl, repo_root, derived_root, key)
+        record = declarations.read_source(decl, repo_root, derived_root, key)
         sha = record["result"]["files_sha256"]["genuine.csv.gz"]
         rows = runfiles.read_csv_gz(os.path.join(derived_root, "recs", kind, tag,
                                                  "genuine.csv.gz"),
@@ -343,7 +339,7 @@ def _unkeyed(items):
 
 # ------------------------------------------------------------ run
 def committed_check(decl, repo_root, derived_root):
-    rec = e2e3.read_source(decl, repo_root, derived_root, "check_DB1_B")
+    rec = declarations.read_source(decl, repo_root, derived_root, "check_DB1_B")
     if rec["provisional"] or rec["dirty"]:
         raise ValueError("the DB1_B check record is provisional or from a dirty tree")
     return rec
@@ -354,17 +350,17 @@ def run(repo_root, derived_root, subset_id, log=print):
     strict = subset_id == TRACKED
     if subset_id not in (TRACKED, CHECK):
         raise ValueError("step 1 runs on %s and %s only" % (CHECK, TRACKED))
-    decl, decl_ref = read_declaration(repo_root, approved=strict)
+    decl, decl_ref = declarations.read(repo_root, DECLARATION, approved=strict)
     names = ["definitions", "step0", "levels_record"] + [k for k, _ in RUNS[subset_id].values()]
     if strict:
         names.append("check_DB1_B")
-    sources = e2e3.check_sources(decl, repo_root, derived_root, names)
+    sources = declarations.check_sources(decl, repo_root, derived_root, names)
     code, provisional = extraction.provenance()
     if strict and code["dirty"] is not False:
         raise ValueError("step 1 on %s runs from a clean tree" % subset_id)
     c, m = settings(decl, repo_root, derived_root)
     data = e2e3.load_subset(repo_root, derived_root, subset_id, decl, log)
-    levels = e2e3.read_source(decl, repo_root, derived_root, "levels_record")["levels"]
+    levels = declarations.read_source(decl, repo_root, derived_root, "levels_record")["levels"]
     e0rec = data["e0"]["record"]
     fingers, main = data["fingers"], data["main"]
     stat = decl["statistics"]

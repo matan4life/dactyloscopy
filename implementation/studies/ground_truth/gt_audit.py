@@ -19,7 +19,7 @@ import os
 import numpy as np
 from PIL import Image, ImageDraw
 
-from implementation.common import corpus
+from implementation.common import corpus, declarations
 from implementation.extraction import cross_extractor
 from implementation.studies.ground_truth import ground_truth as gt
 from implementation.common import matching, rigid
@@ -95,7 +95,7 @@ def overlay(img_a, img_b, T, mins_a, mins_b, caption):
 
 
 def run(repo_root, subset_id, derived_root):
-    decl, _ = gt.declaration(repo_root)
+    decl, _ = declarations.read(repo_root, gt.DECLARATION)
     gt_dir = gt.output_dir(derived_root, subset_id)
     with open(os.path.join(gt_dir, "pairs.json"), encoding="utf-8") as fp:
         records = json.load(fp)

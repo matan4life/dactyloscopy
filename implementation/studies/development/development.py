@@ -32,7 +32,7 @@ import time
 
 import numpy as np
 
-from implementation.common import corpus, matching, pool, rigid, runfiles
+from implementation.common import corpus, declarations, matching, pool, rigid, runfiles
 from implementation.descriptor import baseline, descriptor
 from implementation.extraction import cross_extractor, extraction
 from implementation.studies.development import diagnosis
@@ -49,6 +49,7 @@ MODULES = (
     "implementation/studies/e1/e1_real.py",
     MODULE,
 )
+E1_DECLARATION = "experiments/E1-known-transforms.toml"
 SUBSETS = ("fvc2002/DB1_B",)
 E0_SUBSETS = ("fvc2002/DB1_B", "fvc2002/DB1_A")
 E0_FILES = ("true_pairs.json", "pairs.json", "grid_pairs.json")
@@ -560,7 +561,7 @@ def run(repo_root, subset_id, derived_root, log=print):
         raise ValueError("%s: Part A runs on %s only (Brief RECS-4)"
                          % (subset_id, ", ".join(SUBSETS)))
     started = time.time()
-    decl, decl_ref = e1.read_declaration(repo_root)
+    decl, decl_ref = declarations.read(repo_root, E1_DECLARATION)
     res = matching.resolve(repo_root, subset_id)
     log("verifying the manifests")
     verified = matching.verify_manifests_first(

@@ -37,7 +37,7 @@ import time
 
 import numpy as np
 
-from implementation.common import corpus, pool, runfiles
+from implementation.common import corpus, declarations, pool, runfiles
 from implementation.descriptor import descriptor
 from implementation.extraction import extraction
 from implementation.studies.e1 import e1, e1_real
@@ -69,7 +69,7 @@ def read_grid(repo_root, derived_root, record, path):
     committed run record."""
     with open(os.path.join(repo_root, record), encoding="utf-8") as fp:
         want = json.load(fp)["result"]["files_sha256"]["grid.csv.gz"]
-    with gzip.open(e2e3.source_path(repo_root, derived_root, path), "rb") as fp:
+    with gzip.open(declarations.source_path(repo_root, derived_root, path), "rb") as fp:
         data = fp.read()
     got = hashlib.sha256(data).hexdigest()
     if got != want:
@@ -215,8 +215,8 @@ def candidate_table(rows, fingers, idx):
 # ------------------------------------------------------------ the run
 def run(repo_root, derived_root, log=print):
     started = time.time()
-    decl, decl_ref = tuned.read_declaration(repo_root)
-    sources = e2e3.check_sources(decl, repo_root, derived_root, ("levels_record",
+    decl, decl_ref = declarations.read(repo_root, tuned.DECLARATION)
+    sources = declarations.check_sources(decl, repo_root, derived_root, ("levels_record",
                                                                   "e0_record_DB1_B"))
     data = e2e3.load_subset(repo_root, derived_root, SUBSET, decl, log)
     fingers = data["fingers"]

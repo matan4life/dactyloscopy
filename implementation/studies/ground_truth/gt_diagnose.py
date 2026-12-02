@@ -40,7 +40,7 @@ from PIL import Image, ImageDraw
 from collections import Counter
 
 from implementation.alignment import alignment
-from implementation.common import corpus, runfiles
+from implementation.common import corpus, declarations, runfiles
 from implementation.extraction import cross_extractor
 from implementation.studies.ground_truth import ground_truth as gt
 from implementation.common import matching, rigid
@@ -469,7 +469,7 @@ def position_only(images, data, decl):
 
 
 def run(repo_root, subset_id, derived_root):
-    decl, decl_ref = gt.declaration(repo_root)
+    decl, decl_ref = declarations.read(repo_root, gt.DECLARATION)
     data = _load(repo_root, subset_id, derived_root)
     res = matching.resolve(repo_root, subset_id)
     corpus.verify_images(res)

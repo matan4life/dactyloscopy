@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from implementation.alignment import alignment, prefilter
-from implementation.common import rigid
+from implementation.common import declarations, rigid
 from implementation.references import references
 from implementation.descriptor.descriptor_backends import _canon
 
@@ -168,7 +168,7 @@ def test_step_1_tables_on_made_up_rows():
 
 def test_step_1_reads_the_committed_choice():
     from implementation.studies.references import references_step1 as s1
-    decl, _ = s1.read_declaration(".", approved=False)
+    decl, _ = declarations.read(".", s1.DECLARATION, approved=False)
     assert decl["methods"]["manuscript_setting"] == [160.0, 9.0, 48.0]
     assert decl["step1"]["hough_K"] == [1, 5, 10, 20]
     assert s1.k_min({"result": {"k": 3.0, "alpha": 0.001, "grid": {

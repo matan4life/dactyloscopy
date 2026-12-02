@@ -4,7 +4,7 @@ import math
 
 import numpy as np
 
-from implementation.common import rigid
+from implementation.common import declarations, rigid
 from implementation.descriptor import descriptor
 from implementation.studies.e1 import e1
 from implementation.studies.e2e3 import e2e3, tuning
@@ -14,7 +14,7 @@ STEP0 = {"square_side_px": [160.0, 190.0, "all"], "sigma1_factors": [0.5, 1.0, 2
 
 
 def test_the_declaration_parses_and_names_its_sources():
-    decl, ref = e2e3.read_declaration(".", approved=False)
+    decl, ref = declarations.read(".", e2e3.DECLARATION, approved=False)
     assert ref["path"] == e2e3.DECLARATION and len(ref["sha256"]) == 64
     for name in tuning.SOURCES:
         assert len(decl["sources"][name + "_sha256"]) == 64

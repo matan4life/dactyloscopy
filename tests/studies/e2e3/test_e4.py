@@ -1,7 +1,7 @@
 """Tests for `implementation/studies/e2e3/e4.py`. Made-up minutiae only."""
 import numpy as np
 
-from implementation.common import rigid
+from implementation.common import declarations, rigid
 from implementation.studies.e2e3 import e2e3, e4
 from implementation.studies.ground_truth import ground_truth
 
@@ -77,7 +77,7 @@ def test_the_lists_of_one_ranking_and_the_success():
 
 
 def test_the_gate_tolerances_must_be_those_of_the_declaration():
-    decl, _ = e2e3.read_declaration(".", approved=False)
+    decl, _ = declarations.read(".", e2e3.DECLARATION, approved=False)
     want = decl["e4"]["tolerance_DB1_B"]
     rec = {"result": {"tolerance": {e: {"position_px": want[e][0], "direction_deg": want[e][1]}
                                     for e in ("mindtct", "iso-extract")}}}

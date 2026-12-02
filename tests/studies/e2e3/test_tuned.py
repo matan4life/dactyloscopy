@@ -5,6 +5,7 @@ import json
 import numpy as np
 import pytest
 
+from implementation.common import declarations
 from implementation.studies.e1 import e1
 from implementation.studies.e2e3 import e4, tuned
 from tests.studies.e2e3.test_e2e3 import VARIANTS, _world
@@ -14,7 +15,7 @@ STEP0 = {"square_side_px": [160.0, "all"], "sigma1_factors": [0.5, 1.0],
 
 
 def test_the_declaration_parses():
-    decl, ref = tuned.read_declaration(".", approved=False)
+    decl, ref = declarations.read(".", tuned.DECLARATION, approved=False)
     assert ref["path"] == tuned.DECLARATION
     assert decl["step0"]["square_side_px"][-1] == "all"
     assert set(decl["e4"]["tolerance_DB1_A"]) == {"mindtct", "iso-extract"}

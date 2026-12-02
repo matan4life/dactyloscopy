@@ -30,7 +30,7 @@ import time
 import numpy as np
 
 from implementation.alignment import alignment, prefilter
-from implementation.common import corpus, pool, rigid, runfiles
+from implementation.common import corpus, declarations, pool, rigid, runfiles
 from implementation.descriptor import baseline, descriptor
 from implementation.extraction import extraction
 from implementation.studies.development import diagnosis
@@ -46,6 +46,7 @@ MODULES = ("implementation/descriptor/baseline.py", "implementation/descriptor/d
            "implementation/studies/e2e3/e2e3.py", "implementation/common/e2e3_stats.py",
            "implementation/studies/e2e3/e4.py", "implementation/alignment/prefilter.py",
            "implementation/alignment/alignment.py", MODULE)
+E1_DECLARATION = "experiments/E1-known-transforms.toml"
 SUBSET = "fvc2002/DB1_A"
 CHECK_SUBSET = "fvc2002/DB1_B"
 SERIAL_VAR = "E2E3_SERIAL"
@@ -677,15 +678,15 @@ def run(repo_root, derived_root, subset_id=SUBSET, log=print):
     if subset_id not in (SUBSET, CHECK_SUBSET):
         raise ValueError("step 1 runs on %s; the check runs on %s" % (SUBSET, CHECK_SUBSET))
     check = subset_id == CHECK_SUBSET
-    decl, decl_ref = e2e3.read_declaration(repo_root)
+    decl, decl_ref = declarations.read(repo_root, e2e3.DECLARATION)
     if decl["step1"]["subset"] != SUBSET:
         raise ValueError("the declaration names step 1 on %s" % decl["step1"]["subset"])
     code, provisional = extraction.provenance()
     tuning_path, tuning = committed(repo_root, decl_ref, "tuning", code, strict=not check)
     gate_path, gate_rec = committed(repo_root, decl_ref, "e4-gate", code, strict=not check)
-    sources = e2e3.check_sources(decl, repo_root, derived_root, SOURCES)
-    lev = e2e3.read_source(decl, repo_root, derived_root, "levels_record")
-    decl_e1, _ = e1.read_declaration(repo_root)
+    sources = declarations.check_sources(decl, repo_root, derived_root, SOURCES)
+    lev = declarations.read_source(decl, repo_root, derived_root, "levels_record")
+    decl_e1, _ = declarations.read(repo_root, E1_DECLARATION)
     lev_sha = corpus.sha256_of(os.path.join(e1_levels.output_dir(derived_root, CHECK_SUBSET),
                                             "record.json"))
     e1.check_levels(decl_e1, lev, lev_sha)

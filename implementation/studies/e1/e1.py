@@ -17,16 +17,14 @@ Outputs: `derived/recs/e1/<subset>/` and `runs/<date>-<subset>-E1-<rev7>/results
 """
 import csv
 import datetime
-import hashlib
 import json
 import math
 import os
 import time
-import tomllib
 
 import numpy as np
 
-from implementation.common import corpus, matching, pool, runfiles
+from implementation.common import corpus, declarations, matching, pool, runfiles
 from implementation.descriptor import descriptor
 from implementation.extraction import cross_extractor, extraction
 from implementation.studies.e1 import e1_copies, e1_levels
@@ -53,18 +51,6 @@ TRUE_FIELDS = ("trial", "anchor_a", "anchor_b", "match_ratio", "score_sum", "cor
 
 
 # ------------------------------------------------------------ declaration
-def read_declaration(repo_root, approved=True):
-    """The declaration and its sha256. Refuses a declaration that the owner
-    has not approved, unless `approved` is False."""
-    with open(os.path.join(repo_root, DECLARATION), "rb") as fp:
-        raw = fp.read()
-    decl = tomllib.loads(raw.decode("utf-8"))
-    if approved and decl["declaration"]["status"] != "approved":
-        raise ValueError("%s: status is %r, not 'approved'"
-                         % (DECLARATION, decl["declaration"]["status"]))
-    return decl, {"path": DECLARATION, "sha256": hashlib.sha256(raw).hexdigest()}
-
-
 def check_levels(decl, levels_record, levels_sha256):
     """The levels of the declaration must be those of the record it names."""
     lev, got = decl["levels"], levels_record["levels"]
@@ -608,7 +594,7 @@ def run(repo_root, subset_id, derived_root, log=print):
     if subset_id not in SUBSETS:
         raise ValueError("%s: E1 runs on %s only (Brief RECS-3)" % (subset_id, ", ".join(SUBSETS)))
     started = time.time()
-    decl, decl_ref = read_declaration(repo_root)
+    decl, decl_ref = declarations.read(repo_root, DECLARATION)
     res = matching.resolve(repo_root, subset_id)
     log("verifying the manifests")
     verified = matching.verify_manifests_first(

@@ -25,7 +25,7 @@ import time
 
 import numpy as np
 
-from implementation.common import corpus, pool, runfiles
+from implementation.common import corpus, declarations, pool, runfiles
 from implementation.extraction import extraction
 from implementation.studies.e1 import e1
 from implementation.studies.e2e3 import e2e3, e4
@@ -50,10 +50,6 @@ ROW_FIELDS = ("pair", "a", "b", "finger", "extractor", "filter", "list", "n",
               "stage1_success", "apart_px", "exhaustive_success", "filter_ns", "verify_ns",
               "exhaustive_ns", "accepted", "final_success", "total_ns", "period_px")
 _JOB = {}
-
-
-def read_declaration(repo_root, approved=True):
-    return e2e3.read_declaration(repo_root, approved, DECLARATION)
 
 
 def k_labels(decl):
@@ -92,7 +88,7 @@ def load_runs(decl, repo_root, derived_root, subset_id):
     tag = subset_id.replace("/", "_")
     out = {}
     for run, (name, kind) in RUNS[subset_id].items():
-        record = e2e3.read_source(decl, repo_root, derived_root, name)
+        record = declarations.read_source(decl, repo_root, derived_root, name)
         e4_sha, t_sha = file_digests(record)
         d = os.path.join(derived_root, "recs", kind, tag)
         out[run] = {"e4": runfiles.read_csv_gz(os.path.join(d, "e4.csv.gz"), e4_sha),
@@ -417,9 +413,9 @@ def run(repo_root, derived_root, subset_id, log=print):
     started = time.time()
     if subset_id not in RUNS:
         raise ValueError("the cascade runs on %s only" % ", ".join(RUNS))
-    decl, decl_ref = read_declaration(repo_root)
+    decl, decl_ref = declarations.read(repo_root, DECLARATION)
     names = [name for name, _ in RUNS[subset_id].values()]
-    sources = e2e3.check_sources(decl, repo_root, derived_root, names)
+    sources = declarations.check_sources(decl, repo_root, derived_root, names)
     code, provisional = extraction.provenance()
     strict = subset_id == TRACKED
     if strict and code["dirty"] is not False:

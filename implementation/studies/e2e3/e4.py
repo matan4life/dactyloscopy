@@ -23,7 +23,7 @@ import time
 import numpy as np
 
 from implementation.alignment import prefilter
-from implementation.common import corpus, pool, rigid, runfiles
+from implementation.common import corpus, declarations, pool, rigid, runfiles
 from implementation.descriptor import baseline, descriptor
 from implementation.extraction import extraction
 from implementation.studies.development import diagnosis
@@ -171,10 +171,10 @@ def gate_tolerances(decl, e0_record, key):
 
 def run_gate(repo_root, derived_root, log=print):
     started = time.time()
-    decl, decl_ref = e2e3.read_declaration(repo_root)
+    decl, decl_ref = declarations.read(repo_root, e2e3.DECLARATION)
     if decl["step0b"]["subset"] != GATE_SUBSET:
         raise ValueError("step 0b runs on %s" % GATE_SUBSET)
-    sources = e2e3.check_sources(decl, repo_root, derived_root, GATE_SOURCES)
+    sources = declarations.check_sources(decl, repo_root, derived_root, GATE_SOURCES)
     data = e2e3.load_subset(repo_root, derived_root, GATE_SUBSET, decl, log)
     e0 = data["e0"]
     tol = gate_tolerances(decl, e0["record"], "tolerance_DB1_B")

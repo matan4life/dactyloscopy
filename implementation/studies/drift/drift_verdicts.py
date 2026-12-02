@@ -26,12 +26,11 @@ import time
 
 import numpy as np
 
-from implementation.common import corpus, runfiles
+from implementation.common import corpus, declarations, runfiles
 from implementation.extraction import extraction
 from implementation.studies.development import diagnosis
 from implementation.studies.drift import drift
 from implementation.studies.e1 import e1
-from implementation.studies.e2e3 import e2e3
 from implementation.common import matching, pool
 from implementation.studies.drift import drift_checks as dk
 from implementation.studies.drift import drift_collapse as dc
@@ -415,7 +414,7 @@ def run(repo_root, derived_root, subset_id, log=print):
     started = time.time()
     if subset_id not in SUBSETS:
         raise ValueError("the verdicts run on %s only" % ", ".join(SUBSETS))
-    decl, decl_ref = e2e3.read_declaration(repo_root, True, drift.DECLARATION_7B)
+    decl, decl_ref = declarations.read(repo_root, drift.DECLARATION_7B)
     res = matching.resolve(repo_root, subset_id)
     log("verifying the manifests")
     verified = matching.verify_manifests_first(

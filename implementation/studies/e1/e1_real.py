@@ -24,7 +24,7 @@ import time
 
 import numpy as np
 
-from implementation.common import corpus, matching, pool, rigid, runfiles
+from implementation.common import corpus, declarations, matching, pool, rigid, runfiles
 from implementation.descriptor import descriptor
 from implementation.extraction import cross_extractor, extraction
 from implementation.studies.e1 import e1
@@ -161,7 +161,7 @@ def run(repo_root, subset_id, derived_root, log=print):
     if subset_id not in SUBSETS:
         raise ValueError("%s: E1 runs on %s only (Brief RECS-3)" % (subset_id, ", ".join(SUBSETS)))
     started = time.time()
-    decl, decl_ref = e1.read_declaration(repo_root)
+    decl, decl_ref = declarations.read(repo_root, e1.DECLARATION)
     res = matching.resolve(repo_root, subset_id)
     log("verifying the manifests")
     verified = matching.verify_manifests_first(

@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from implementation.common import declarations
 from implementation.studies.cascade import cascade
 from implementation.studies.e1 import e1
 
@@ -41,7 +42,7 @@ def _runs(n, success, times, labels=("20",)):
 
 
 def test_the_declaration_parses():
-    decl, ref = cascade.read_declaration(".", approved=False)
+    decl, ref = declarations.read(".", cascade.DECLARATION, approved=False)
     assert ref["path"] == cascade.DECLARATION
     assert cascade.k_labels(decl) == ["1", "5", "10", "20", "50", "100", "all"]
     assert set(decl["cascade"]["k_min_DB1_A"]) == set(EXTRACTORS)

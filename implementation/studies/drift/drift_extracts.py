@@ -21,13 +21,12 @@ import time
 
 import numpy as np
 
-from implementation.common import corpus, matching, runfiles
+from implementation.common import corpus, declarations, matching, runfiles
 from implementation.extraction import extraction
 from implementation.studies.drift import drift
 from implementation.studies.e1 import e1
 from implementation.common import e2e3_stats as st
 from implementation.studies.ground_truth import ground_truth as gt
-from implementation.studies.e2e3 import tuned
 
 MODULE = "implementation/studies/drift/drift_extracts.py"
 NO_DECLARATION = ("none: a measurement after the result; the sources, the seed and the "
@@ -119,7 +118,7 @@ def natural_bins(rows, terms):
 
 def run(repo_root, derived_root, log=print):
     started = time.time()
-    decl, decl_ref = tuned.read_declaration(repo_root)
+    decl, decl_ref = declarations.read(repo_root, drift.TUNED_DECLARATION)
     stat = decl["statistics"]
     res = matching.resolve(repo_root, SUBSET)
     log("verifying the manifests")

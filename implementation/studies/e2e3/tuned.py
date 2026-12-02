@@ -23,7 +23,7 @@ import time
 import numpy as np
 
 from implementation.alignment import alignment, prefilter
-from implementation.common import corpus, pool, rigid, runfiles
+from implementation.common import corpus, declarations, pool, rigid, runfiles
 from implementation.descriptor import baseline, descriptor
 from implementation.extraction import extraction
 from implementation.studies.e1 import e1, e1_real
@@ -62,10 +62,6 @@ def method_of(region, angle):
 
 
 MODEL = method_of("square", "from_x_axis")
-
-
-def read_declaration(repo_root, approved=True):
-    return e2e3.read_declaration(repo_root, approved=approved, path=DECLARATION)
 
 
 def _true(lst, da, db):
@@ -596,10 +592,10 @@ def choose_prefilter(s_cells, s_med, sides, k_list, per_side):
 # ------------------------------------------------------------ step 0
 def run_step0(repo_root, derived_root, log=print):
     started = time.time()
-    decl, decl_ref = read_declaration(repo_root)
+    decl, decl_ref = declarations.read(repo_root, DECLARATION)
     step0 = decl["step0"]
-    sources = e2e3.check_sources(decl, repo_root, derived_root, SOURCES)
-    lev = e2e3.read_source(decl, repo_root, derived_root, "levels_record")
+    sources = declarations.check_sources(decl, repo_root, derived_root, SOURCES)
+    lev = declarations.read_source(decl, repo_root, derived_root, "levels_record")
     data = e2e3.load_subset(repo_root, derived_root, SUBSET_B, decl, log)
     e0, fingers = data["e0"], data["fingers"]
     tol = e4.gate_tolerances(decl, e0["record"], TOLERANCES[SUBSET_B])
@@ -736,11 +732,11 @@ def committed_step0(repo_root, decl_ref, code, strict):
 
 def run_step1(repo_root, derived_root, log=print):
     started = time.time()
-    decl, decl_ref = read_declaration(repo_root)
+    decl, decl_ref = declarations.read(repo_root, DECLARATION)
     code, provisional = extraction.provenance()
     path0, rec0 = committed_step0(repo_root, decl_ref, code, strict=True)
-    sources = e2e3.check_sources(decl, repo_root, derived_root, SOURCES)
-    lev = e2e3.read_source(decl, repo_root, derived_root, "levels_record")
+    sources = declarations.check_sources(decl, repo_root, derived_root, SOURCES)
+    lev = declarations.read_source(decl, repo_root, derived_root, "levels_record")
     data = e2e3.load_subset(repo_root, derived_root, SUBSET_A, decl, log)
     tol = e4.gate_tolerances(decl, data["e0"]["record"], TOLERANCES[SUBSET_A])
     r0, t0 = rec0["result"], rec0["times"]

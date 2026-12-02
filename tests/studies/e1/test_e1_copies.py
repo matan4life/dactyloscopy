@@ -4,12 +4,12 @@ import math
 import numpy as np
 import pytest
 
-from implementation.common import rigid
+from implementation.common import declarations, rigid
 from implementation.studies.e1 import e1, e1_copies
 
 
 def _decl():
-    decl, _ = e1.read_declaration(".", approved=False)
+    decl, _ = declarations.read(".", e1.DECLARATION, approved=False)
     decl["levels"] = dict(decl["levels"], joint_rows=[{"rotation_deg": 10.0,
                                                        "overlap_share": 0.8}])
     return decl

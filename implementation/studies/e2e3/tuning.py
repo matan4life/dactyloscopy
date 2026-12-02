@@ -23,7 +23,7 @@ import time
 
 import numpy as np
 
-from implementation.common import corpus, pool, runfiles
+from implementation.common import corpus, declarations, pool, runfiles
 from implementation.descriptor import descriptor
 from implementation.extraction import extraction
 from implementation.studies.development import development, diagnosis
@@ -161,13 +161,13 @@ def check_part_a(rows, grid_rows):
 
 def run(repo_root, derived_root, log=print):
     started = time.time()
-    decl, decl_ref = e2e3.read_declaration(repo_root)
+    decl, decl_ref = declarations.read(repo_root, e2e3.DECLARATION)
     step0 = decl["step0"]
     if step0["subset"] != SUBSET:
         raise ValueError("step 0 runs on %s, not %s" % (SUBSET, step0["subset"]))
-    sources = e2e3.check_sources(decl, repo_root, derived_root, SOURCES)
-    lev = e2e3.read_source(decl, repo_root, derived_root, "levels_record")
-    dev = e2e3.read_source(decl, repo_root, derived_root, "development_record")
+    sources = declarations.check_sources(decl, repo_root, derived_root, SOURCES)
+    lev = declarations.read_source(decl, repo_root, derived_root, "levels_record")
+    dev = declarations.read_source(decl, repo_root, derived_root, "development_record")
     data = e2e3.load_subset(repo_root, derived_root, SUBSET, decl, log)
     e0, fingers = data["e0"], data["fingers"]
     sd = e2e3.s_d(lev)
@@ -188,8 +188,8 @@ def run(repo_root, derived_root, log=print):
 
     log("checks")
     stops = []
-    dev_dir = e2e3.source_path(repo_root, derived_root,
-                               os.path.dirname(decl["sources"]["development_record"]))
+    dev_dir = declarations.source_path(repo_root, derived_root,
+                                       os.path.dirname(decl["sources"]["development_record"]))
     grid_rows, grid_sha = _read_csv_gz(os.path.join(dev_dir, "grid.csv.gz"))
     if grid_sha != dev["result"]["files_sha256"]["grid.csv.gz"]:
         stops.append("the grid of Part A is not the file its record names")

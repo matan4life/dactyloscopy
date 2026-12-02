@@ -25,17 +25,15 @@ impostor sample, 1 for the other finger of the contamination, 2 for the
 audit. A draw happens in the parent process, in pair order.
 """
 import datetime
-import hashlib
 import json
 import os
 import shutil
 import time
-import tomllib
 
 import numpy as np
 
 from implementation.alignment import alignment, kernels
-from implementation.common import corpus, matching, pool, rigid, runfiles
+from implementation.common import corpus, declarations, matching, pool, rigid, runfiles
 from implementation.extraction import cross_extractor, extraction
 from implementation.studies.ground_truth import finger_map
 
@@ -64,24 +62,6 @@ MODULES = (
 
 
 # ------------------------------------------------------------- the inputs
-def read_declaration(repo_root):
-    """The declaration and its sha256, whatever its status."""
-    with open(os.path.join(repo_root, DECLARATION), "rb") as fp:
-        raw = fp.read()
-    return tomllib.loads(raw.decode("utf-8")), {
-        "path": DECLARATION, "sha256": hashlib.sha256(raw).hexdigest()}
-
-
-def declaration(repo_root):
-    """The declaration and its sha256. Refuses a declaration that the owner
-    has not approved."""
-    decl, ref = read_declaration(repo_root)
-    if decl["declaration"]["status"] != "approved":
-        raise ValueError("%s: status is %r, not 'approved'"
-                         % (DECLARATION, decl["declaration"]["status"]))
-    return decl, ref
-
-
 def finger_of(name):
     return name.split("_")[0]
 
@@ -895,7 +875,7 @@ def run(repo_root, subset_id, derived_root):
     def log(text):
         print("[%6.0f s] %s" % (time.time() - started, text), flush=True)
 
-    decl, decl_ref = declaration(repo_root)
+    decl, decl_ref = declarations.read(repo_root, DECLARATION)
     if subset_id not in decl["scope"]["subsets"]:
         raise ValueError("%s is not in the declaration" % subset_id)
     res = matching.resolve(repo_root, subset_id)

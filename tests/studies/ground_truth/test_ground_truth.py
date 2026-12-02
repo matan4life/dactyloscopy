@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 from implementation.alignment import alignment
-from implementation.common import rigid
+from implementation.common import declarations, rigid
 from implementation.studies.ground_truth import ground_truth as gt
 from tests.synthetic import finger, impression
 
@@ -45,7 +45,7 @@ def world():
              if gt.finger_of(a) == gt.finger_of(b)]
     impostors = [(a, b) for k, a in enumerate(names) for b in names[k + 1:]
                  if gt.finger_of(a) != gt.finger_of(b)]
-    decl = gt.read_declaration(REPO)[0]
+    decl = declarations.read(REPO, gt.DECLARATION, approved=False)[0]
     result, records, lists = gt.build(images, pairs, impostors, decl,
                                       decl["random"]["seed"], log=lambda s: None)
     return {"images": images, "poses": poses, "index": master_index,
@@ -200,12 +200,12 @@ def test_the_declaration_must_be_approved(tmp_path):
         (tmp_path / gt.DECLARATION).write_text(
             text.replace(line, 'status = "%s"' % status), encoding="utf-8")
         if ok:
-            decl, ref = gt.declaration(str(tmp_path))
+            decl, ref = declarations.read(str(tmp_path), gt.DECLARATION)
             assert decl["declaration"]["status"] == "approved"
             assert len(ref["sha256"]) == 64
         else:
             with pytest.raises(ValueError, match="not 'approved'"):
-                gt.declaration(str(tmp_path))
+                declarations.read(str(tmp_path), gt.DECLARATION)
 
 
 def test_the_parallel_evaluation_equals_the_serial_one(world, monkeypatch):

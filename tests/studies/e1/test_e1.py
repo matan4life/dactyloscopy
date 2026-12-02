@@ -7,7 +7,7 @@ import math
 import numpy as np
 import pytest
 
-from implementation.common import rigid
+from implementation.common import declarations, rigid
 from implementation.descriptor import descriptor
 from implementation.studies.e1 import e1, e1_copies, e1_real
 
@@ -23,7 +23,7 @@ def _set(n=45, seed=11):
 
 
 def _decl():
-    decl, _ = e1.read_declaration(".", approved=False)
+    decl, _ = declarations.read(".", e1.DECLARATION, approved=False)
     decl["levels"] = dict(decl["levels"], joint_rows=[{"rotation_deg": 10.0,
                                                        "overlap_share": 0.8}])
     return decl
@@ -53,15 +53,15 @@ def test_the_interval_is_by_finger():
 
 
 def test_the_declaration_needs_the_approval_of_the_owner():
-    decl, ref = e1.read_declaration(".", approved=False)
+    decl, ref = declarations.read(".", e1.DECLARATION, approved=False)
     assert decl["declaration"]["id"] == "E1-known-transforms" and len(ref["sha256"]) == 64
     if decl["declaration"]["status"] != "approved":
         with pytest.raises(ValueError, match="not 'approved'"):
-            e1.read_declaration(".")
+            declarations.read(".", e1.DECLARATION)
 
 
 def test_the_levels_must_be_those_of_the_record():
-    decl, _ = e1.read_declaration(".", approved=False)
+    decl, _ = declarations.read(".", e1.DECLARATION, approved=False)
     lev = decl["levels"]
     record = {"levels": {"sigma_pos_px": lev["sigma_pos_px"], "sigma_dir_deg": lev["sigma_dir_deg"],
                          "u": {e: {"median": v} for e, v in lev["u"].items()},
