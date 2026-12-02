@@ -1,6 +1,6 @@
 """Run the E0 image pilot of one subset.
 
-Usage: python3 scripts/gt_pilot.py <subset>
+Usage: python3 -m implementation.studies.ground_truth pilot <subset>
 
 Run it through `make gt-pilot`, after `make ground-truth`. The record goes
 to `$LABDATA/derived/recs/pilot/<subset>/`; see

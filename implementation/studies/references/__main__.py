@@ -1,8 +1,8 @@
 """Brief RECS-6: step 0 on fvc2002/DB1_B (choose c and m), and step 1 of
 experiments/REFERENCES-DB1A.toml on one subset.
 
-Usage: python3 scripts/references.py step0
-       python3 scripts/references.py step1 <subset>
+Usage: python3 -m implementation.studies.references step0
+       python3 -m implementation.studies.references step1 <subset>
 
 Run it through `make references-step0`, `make references-check`
 (fvc2002/DB1_B) or `make references-step1` (fvc2002/DB1_A). See

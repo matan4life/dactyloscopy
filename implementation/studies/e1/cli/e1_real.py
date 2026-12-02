@@ -1,6 +1,6 @@
 """E1, step 6: the six variants on the real pairs of fvc2002/DB1_B, and P7.
 
-Usage: python3 scripts/e1_real.py <subset>
+Usage: python3 -m implementation.studies.e1 real <subset>
 
 Run it through `make e1-real`, after `make e1`. See
 `implementation/studies/e1/e1_real.py`. Exit 0; 1 on a stop condition or when

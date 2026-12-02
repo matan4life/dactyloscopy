@@ -1,6 +1,6 @@
 """The tolerance area on fvc2002/DB1_B: an analysis after the result.
 
-Usage: python3 scripts/tolerance_area.py
+Usage: python3 -m implementation.studies.e2e3 tolerance-area
 
 Run it through `make tolerance-area`. See
 `implementation/studies/e2e3/tolerance_area.py`. Exit 0; 1 when the result

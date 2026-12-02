@@ -1,6 +1,6 @@
 """Build the E0 ground truth of one subset.
 
-Usage: python3 scripts/ground_truth.py <subset>
+Usage: python3 -m implementation.studies.ground_truth run <subset>
 
 Run it through `make ground-truth`, after `make extract` for both
 extractors. The rules are in `experiments/E0-ground-truth.toml`; the code is

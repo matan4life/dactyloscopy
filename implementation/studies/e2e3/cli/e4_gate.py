@@ -1,7 +1,7 @@
 """Step 0b of experiments/E2E3-DB1A.toml: the E4 search against the E0 search
 on fvc2002/DB1_B.
 
-Usage: python3 scripts/e4_gate.py
+Usage: python3 -m implementation.studies.e2e3 e4-gate
 
 Run it through `make e4-gate`, after the owner approves the declaration. See
 `implementation/studies/e2e3/e4.py`. Exit 0; 1 on a stop condition or when the

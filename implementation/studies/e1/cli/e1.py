@@ -1,6 +1,6 @@
 """E1, steps 2 to 5: the six variants against known copies, fvc2002/DB1_B only.
 
-Usage: python3 scripts/e1.py <subset>
+Usage: python3 -m implementation.studies.e1 run <subset>
 
 Run it through `make e1`, after `make e1-levels` and the approval of
 `experiments/E1-known-transforms.toml`. See `implementation/studies/e1/e1.py`.

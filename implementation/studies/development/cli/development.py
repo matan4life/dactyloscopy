@@ -1,6 +1,6 @@
 """Part A of Brief RECS-4 on fvc2002/DB1_B: development, report only.
 
-Usage: python3 scripts/development.py <subset>
+Usage: python3 -m implementation.studies.development run <subset>
 
 Run it through `make development`, after `make e1-real`. See
 `implementation/studies/development/development.py`. Exit 0; 1 on a stop condition or

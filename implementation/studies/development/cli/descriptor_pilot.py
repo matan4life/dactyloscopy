@@ -1,6 +1,6 @@
 """The speed pilot of the descriptor on one subset: fvc2002/DB1_B only.
 
-Usage: python3 scripts/descriptor_pilot.py <subset>
+Usage: python3 -m implementation.studies.development descriptor-pilot <subset>
 
 Run it through `make descriptor-pilot`, after `make extract` with both
 extractors, on a machine that runs nothing else. The record goes to

@@ -165,7 +165,7 @@ extract: ## Extract SUBSET with EXTRACTOR and keep the templates under LABDATA/d
 	  exit 1; \
 	fi
 	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
-	  $(PROVENANCE) "$(IMAGE)" python3 scripts/extract.py "$(SUBSET)" "$(EXTRACTOR)"
+	  $(PROVENANCE) "$(IMAGE)" python3 -m implementation.extraction extract "$(SUBSET)" "$(EXTRACTOR)"
 
 compare-extractors: ## Compare the mindtct and iso-extract templates of SUBSET, with no transform
 	@if [ -z "$(LABDATA)" ] || [ -z "$(SUBSET)" ]; then \
@@ -178,7 +178,7 @@ compare-extractors: ## Compare the mindtct and iso-extract templates of SUBSET, 
 	  exit 1; \
 	fi
 	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
-	  $(PROVENANCE) "$(IMAGE)" python3 scripts/compare_extractors.py "$(SUBSET)"
+	  $(PROVENANCE) "$(IMAGE)" python3 -m implementation.extraction compare "$(SUBSET)"
 
 ground-truth: ## Build the E0 ground truth of SUBSET under LABDATA/derived/recs/gt
 	@if [ -z "$(LABDATA)" ] || [ -z "$(SUBSET)" ]; then \
@@ -192,7 +192,7 @@ ground-truth: ## Build the E0 ground truth of SUBSET under LABDATA/derived/recs/
 	fi
 	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
 	  -e GT_BACKEND="$(GT_BACKEND)" \
-	  $(PROVENANCE) "$(IMAGE)" python3 scripts/ground_truth.py "$(SUBSET)"
+	  $(PROVENANCE) "$(IMAGE)" python3 -m implementation.studies.ground_truth run "$(SUBSET)"
 
 gt-backends: ## Compare the Rust and numpy searches of the E0 run of SUBSET
 	@if [ -z "$(LABDATA)" ] || [ -z "$(SUBSET)" ]; then \
@@ -204,7 +204,7 @@ gt-backends: ## Compare the Rust and numpy searches of the E0 run of SUBSET
 	  exit 1; \
 	fi
 	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
-	  $(PROVENANCE) "$(IMAGE)" python3 scripts/gt_backends.py "$(SUBSET)"
+	  $(PROVENANCE) "$(IMAGE)" python3 -m implementation.alignment "$(SUBSET)"
 
 descriptor-backends: ## Compare the Rust descriptor with its numpy check on fvc2002/DB1_B
 	@if [ -z "$(LABDATA)" ]; then \
@@ -216,7 +216,7 @@ descriptor-backends: ## Compare the Rust descriptor with its numpy check on fvc2
 	  exit 1; \
 	fi
 	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
-	  $(PROVENANCE) "$(IMAGE)" python3 scripts/descriptor_backends.py fvc2002/DB1_B
+	  $(PROVENANCE) "$(IMAGE)" python3 -m implementation.descriptor fvc2002/DB1_B
 
 descriptor-pilot: ## Time the descriptor on fvc2002/DB1_B and estimate the loads to come
 	@if [ -z "$(LABDATA)" ]; then \
@@ -228,7 +228,7 @@ descriptor-pilot: ## Time the descriptor on fvc2002/DB1_B and estimate the loads
 	  exit 1; \
 	fi
 	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
-	  $(PROVENANCE) "$(IMAGE)" python3 scripts/descriptor_pilot.py fvc2002/DB1_B
+	  $(PROVENANCE) "$(IMAGE)" python3 -m implementation.studies.development descriptor-pilot fvc2002/DB1_B
 
 e1-levels: ## Measure the E1 levels from the frozen E0 run of fvc2002/DB1_B
 	@if [ -z "$(LABDATA)" ]; then \
@@ -240,7 +240,7 @@ e1-levels: ## Measure the E1 levels from the frozen E0 run of fvc2002/DB1_B
 	  exit 1; \
 	fi
 	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
-	  $(PROVENANCE) "$(IMAGE)" python3 scripts/e1_levels.py fvc2002/DB1_B
+	  $(PROVENANCE) "$(IMAGE)" python3 -m implementation.studies.e1 levels fvc2002/DB1_B
 
 e1: ## Run E1 on fvc2002/DB1_B: the six variants against known copies
 	@if [ -z "$(LABDATA)" ]; then \
@@ -252,7 +252,7 @@ e1: ## Run E1 on fvc2002/DB1_B: the six variants against known copies
 	  exit 1; \
 	fi
 	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
-	  $(PROVENANCE) "$(IMAGE)" python3 scripts/e1.py fvc2002/DB1_B
+	  $(PROVENANCE) "$(IMAGE)" python3 -m implementation.studies.e1 run fvc2002/DB1_B
 
 e1-real: ## Run step 6 of E1: the six variants on the real pairs of fvc2002/DB1_B
 	@if [ -z "$(LABDATA)" ]; then \
@@ -264,7 +264,7 @@ e1-real: ## Run step 6 of E1: the six variants on the real pairs of fvc2002/DB1_
 	  exit 1; \
 	fi
 	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
-	  $(PROVENANCE) "$(IMAGE)" python3 scripts/e1_real.py fvc2002/DB1_B
+	  $(PROVENANCE) "$(IMAGE)" python3 -m implementation.studies.e1 real fvc2002/DB1_B
 
 development: ## Run Part A of Brief RECS-4 on fvc2002/DB1_B: development, report only
 	@if [ -z "$(LABDATA)" ]; then \
@@ -276,7 +276,7 @@ development: ## Run Part A of Brief RECS-4 on fvc2002/DB1_B: development, report
 	  exit 1; \
 	fi
 	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
-	  $(PROVENANCE) "$(IMAGE)" python3 scripts/development.py fvc2002/DB1_B
+	  $(PROVENANCE) "$(IMAGE)" python3 -m implementation.studies.development run fvc2002/DB1_B
 
 tuning: ## Run step 0 of experiments/E2E3-DB1A.toml: the extended grid on fvc2002/DB1_B
 	@if [ -z "$(LABDATA)" ]; then \
@@ -288,7 +288,7 @@ tuning: ## Run step 0 of experiments/E2E3-DB1A.toml: the extended grid on fvc200
 	  exit 1; \
 	fi
 	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
-	  $(PROVENANCE) "$(IMAGE)" python3 scripts/tuning.py
+	  $(PROVENANCE) "$(IMAGE)" python3 -m implementation.studies.e2e3 tuning
 
 e4-gate: ## Run step 0b of experiments/E2E3-DB1A.toml: the E4 search against E0 on fvc2002/DB1_B
 	@if [ -z "$(LABDATA)" ]; then \
@@ -300,7 +300,7 @@ e4-gate: ## Run step 0b of experiments/E2E3-DB1A.toml: the E4 search against E0 
 	  exit 1; \
 	fi
 	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
-	  $(PROVENANCE) "$(IMAGE)" python3 scripts/e4_gate.py
+	  $(PROVENANCE) "$(IMAGE)" python3 -m implementation.studies.e2e3 e4-gate
 
 e2e3: ## Run step 1 of experiments/E2E3-DB1A.toml: E2, E3 and E4 on fvc2002/DB1_A, once
 	@if [ -z "$(LABDATA)" ]; then \
@@ -312,7 +312,7 @@ e2e3: ## Run step 1 of experiments/E2E3-DB1A.toml: E2, E3 and E4 on fvc2002/DB1_
 	  exit 1; \
 	fi
 	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
-	  $(PROVENANCE) "$(IMAGE)" python3 scripts/e2e3.py fvc2002/DB1_A
+	  $(PROVENANCE) "$(IMAGE)" python3 -m implementation.studies.e2e3 run fvc2002/DB1_A
 
 e2e3-check: ## Check the code of step 1 on fvc2002/DB1_B; no tracked file
 	@if [ -z "$(LABDATA)" ]; then \
@@ -324,7 +324,7 @@ e2e3-check: ## Check the code of step 1 on fvc2002/DB1_B; no tracked file
 	  exit 1; \
 	fi
 	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
-	  $(PROVENANCE) "$(IMAGE)" python3 scripts/e2e3.py fvc2002/DB1_B
+	  $(PROVENANCE) "$(IMAGE)" python3 -m implementation.studies.e2e3 run fvc2002/DB1_B
 
 tuned-step0: ## Run step 0 of experiments/E2E3-DB1A-tuned.toml on fvc2002/DB1_B
 	@if [ -z "$(LABDATA)" ]; then \
@@ -336,7 +336,7 @@ tuned-step0: ## Run step 0 of experiments/E2E3-DB1A-tuned.toml on fvc2002/DB1_B
 	  exit 1; \
 	fi
 	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
-	  $(PROVENANCE) "$(IMAGE)" python3 scripts/tuned.py step0
+	  $(PROVENANCE) "$(IMAGE)" python3 -m implementation.studies.e2e3 tuned step0
 
 tuned-step1: ## Run step 1 of experiments/E2E3-DB1A-tuned.toml on fvc2002/DB1_A, once
 	@if [ -z "$(LABDATA)" ]; then \
@@ -348,7 +348,7 @@ tuned-step1: ## Run step 1 of experiments/E2E3-DB1A-tuned.toml on fvc2002/DB1_A,
 	  exit 1; \
 	fi
 	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
-	  $(PROVENANCE) "$(IMAGE)" python3 scripts/tuned.py step1
+	  $(PROVENANCE) "$(IMAGE)" python3 -m implementation.studies.e2e3 tuned step1
 
 tolerance-area: ## The tolerance area on fvc2002/DB1_B: an analysis after the result
 	@if [ -z "$(LABDATA)" ]; then \
@@ -360,7 +360,7 @@ tolerance-area: ## The tolerance area on fvc2002/DB1_B: an analysis after the re
 	  exit 1; \
 	fi
 	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
-	  $(PROVENANCE) "$(IMAGE)" python3 scripts/tolerance_area.py
+	  $(PROVENANCE) "$(IMAGE)" python3 -m implementation.studies.e2e3 tolerance-area
 
 cascade: ## The cascade of experiments/CASCADE-DB1A.toml on fvc2002/DB1_A, once
 	@if [ -z "$(LABDATA)" ]; then \
@@ -372,7 +372,7 @@ cascade: ## The cascade of experiments/CASCADE-DB1A.toml on fvc2002/DB1_A, once
 	  exit 1; \
 	fi
 	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
-	  $(PROVENANCE) "$(IMAGE)" python3 scripts/cascade.py fvc2002/DB1_A
+	  $(PROVENANCE) "$(IMAGE)" python3 -m implementation.studies.cascade fvc2002/DB1_A
 
 cascade-check: ## Check the code of the cascade on fvc2002/DB1_B; no tracked file
 	@if [ -z "$(LABDATA)" ]; then \
@@ -384,7 +384,7 @@ cascade-check: ## Check the code of the cascade on fvc2002/DB1_B; no tracked fil
 	  exit 1; \
 	fi
 	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
-	  $(PROVENANCE) "$(IMAGE)" python3 scripts/cascade.py fvc2002/DB1_B
+	  $(PROVENANCE) "$(IMAGE)" python3 -m implementation.studies.cascade fvc2002/DB1_B
 
 reference-backends: ## Compare the Rust reference kernels with their numpy references on fvc2002/DB1_B
 	@if [ -z "$(LABDATA)" ]; then \
@@ -396,7 +396,7 @@ reference-backends: ## Compare the Rust reference kernels with their numpy refer
 	  exit 1; \
 	fi
 	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
-	  $(PROVENANCE) "$(IMAGE)" python3 scripts/reference_backends.py fvc2002/DB1_B
+	  $(PROVENANCE) "$(IMAGE)" python3 -m implementation.references fvc2002/DB1_B
 
 references-step0: ## Step 0 of Brief RECS-6 on fvc2002/DB1_B: choose c and m
 	@if [ -z "$(LABDATA)" ]; then \
@@ -408,7 +408,7 @@ references-step0: ## Step 0 of Brief RECS-6 on fvc2002/DB1_B: choose c and m
 	  exit 1; \
 	fi
 	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
-	  $(PROVENANCE) "$(IMAGE)" python3 scripts/references.py step0
+	  $(PROVENANCE) "$(IMAGE)" python3 -m implementation.studies.references step0
 
 references-check: ## Step 1 of experiments/REFERENCES-DB1A.toml on fvc2002/DB1_B, the check before approval
 	@if [ -z "$(LABDATA)" ]; then \
@@ -420,7 +420,7 @@ references-check: ## Step 1 of experiments/REFERENCES-DB1A.toml on fvc2002/DB1_B
 	  exit 1; \
 	fi
 	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
-	  $(PROVENANCE) "$(IMAGE)" python3 scripts/references.py step1 fvc2002/DB1_B
+	  $(PROVENANCE) "$(IMAGE)" python3 -m implementation.studies.references step1 fvc2002/DB1_B
 
 references-step1: ## Step 1 of experiments/REFERENCES-DB1A.toml on fvc2002/DB1_A, once, after approved
 	@if [ -z "$(LABDATA)" ]; then \
@@ -432,7 +432,7 @@ references-step1: ## Step 1 of experiments/REFERENCES-DB1A.toml on fvc2002/DB1_A
 	  exit 1; \
 	fi
 	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
-	  $(PROVENANCE) "$(IMAGE)" python3 scripts/references.py step1 fvc2002/DB1_A
+	  $(PROVENANCE) "$(IMAGE)" python3 -m implementation.studies.references step1 fvc2002/DB1_A
 
 drift-terms: ## Brief RECS-7, Part 1: the terms of the centroid drift of SUBSET
 	@if [ -z "$(LABDATA)" ] || [ -z "$(SUBSET)" ]; then \
@@ -444,7 +444,7 @@ drift-terms: ## Brief RECS-7, Part 1: the terms of the centroid drift of SUBSET
 	  exit 1; \
 	fi
 	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
-	  $(PROVENANCE) "$(IMAGE)" python3 scripts/drift.py terms "$(SUBSET)"
+	  $(PROVENANCE) "$(IMAGE)" python3 -m implementation.studies.drift terms "$(SUBSET)"
 
 drift-controlled: ## Brief RECS-7, Part 2: the controlled displacement of the centre on fvc2002/DB1_B
 	@if [ -z "$(LABDATA)" ]; then \
@@ -456,7 +456,7 @@ drift-controlled: ## Brief RECS-7, Part 2: the controlled displacement of the ce
 	  exit 1; \
 	fi
 	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
-	  $(PROVENANCE) "$(IMAGE)" python3 scripts/drift.py controlled
+	  $(PROVENANCE) "$(IMAGE)" python3 -m implementation.studies.drift controlled
 
 drift-extracts: ## Brief RECS-7: two extracts from the recorded drift runs on fvc2002/DB1_B
 	@if [ -z "$(LABDATA)" ]; then \
@@ -468,7 +468,7 @@ drift-extracts: ## Brief RECS-7: two extracts from the recorded drift runs on fv
 	  exit 1; \
 	fi
 	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
-	  $(PROVENANCE) "$(IMAGE)" python3 scripts/drift.py extracts
+	  $(PROVENANCE) "$(IMAGE)" python3 -m implementation.studies.drift extracts
 
 drift-collapse: ## Brief RECS-7: the collapse check of link 3 on the recorded comparisons of fvc2002/DB1_B
 	@if [ -z "$(LABDATA)" ]; then \
@@ -480,7 +480,7 @@ drift-collapse: ## Brief RECS-7: the collapse check of link 3 on the recorded co
 	  exit 1; \
 	fi
 	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
-	  $(PROVENANCE) "$(IMAGE)" python3 scripts/drift.py collapse
+	  $(PROVENANCE) "$(IMAGE)" python3 -m implementation.studies.drift collapse
 
 drift-decompose: ## Brief RECS-7: the two halves of the model of link 3 on the recorded comparisons of fvc2002/DB1_B
 	@if [ -z "$(LABDATA)" ]; then \
@@ -492,7 +492,7 @@ drift-decompose: ## Brief RECS-7: the two halves of the model of link 3 on the r
 	  exit 1; \
 	fi
 	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
-	  $(PROVENANCE) "$(IMAGE)" python3 scripts/drift.py decompose
+	  $(PROVENANCE) "$(IMAGE)" python3 -m implementation.studies.drift decompose
 
 drift-controlled-ext: ## Brief RECS-7B, Step 1b: Part 2 on fvc2002/DB1_B with the extended recording
 	@if [ -z "$(LABDATA)" ]; then \
@@ -504,7 +504,7 @@ drift-controlled-ext: ## Brief RECS-7B, Step 1b: Part 2 on fvc2002/DB1_B with th
 	  exit 1; \
 	fi
 	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
-	  $(PROVENANCE) "$(IMAGE)" python3 scripts/drift.py controlled-ext
+	  $(PROVENANCE) "$(IMAGE)" python3 -m implementation.studies.drift controlled-ext
 
 drift-step1: ## Brief RECS-7B, Step 1: the truncated sides, the Step 1b report and the Step 1c extracts on fvc2002/DB1_B
 	@if [ -z "$(LABDATA)" ]; then \
@@ -516,7 +516,7 @@ drift-step1: ## Brief RECS-7B, Step 1: the truncated sides, the Step 1b report a
 	  exit 1; \
 	fi
 	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
-	  $(PROVENANCE) "$(IMAGE)" python3 scripts/drift.py step1
+	  $(PROVENANCE) "$(IMAGE)" python3 -m implementation.studies.drift step1
 
 drift-checks: ## Brief RECS-7B: the checks of P14 and P12 on the recorded comparisons of fvc2002/DB1_B
 	@if [ -z "$(LABDATA)" ]; then \
@@ -528,7 +528,7 @@ drift-checks: ## Brief RECS-7B: the checks of P14 and P12 on the recorded compar
 	  exit 1; \
 	fi
 	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
-	  $(PROVENANCE) "$(IMAGE)" python3 scripts/drift.py checks
+	  $(PROVENANCE) "$(IMAGE)" python3 -m implementation.studies.drift checks
 
 drift-part2: ## experiments/RECS7-part2-DB1A.toml: the declared Part 2 of SUBSET with the Step 1d record
 	@if [ -z "$(LABDATA)" ] || [ -z "$(SUBSET)" ]; then \
@@ -540,7 +540,7 @@ drift-part2: ## experiments/RECS7-part2-DB1A.toml: the declared Part 2 of SUBSET
 	  exit 1; \
 	fi
 	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
-	  $(PROVENANCE) "$(IMAGE)" python3 scripts/drift.py part2 "$(SUBSET)"
+	  $(PROVENANCE) "$(IMAGE)" python3 -m implementation.studies.drift part2 "$(SUBSET)"
 
 drift-verdicts: ## experiments/RECS7-part2-DB1A.toml: the verdicts of P1-P18 on the declared Part 2 of SUBSET
 	@if [ -z "$(LABDATA)" ] || [ -z "$(SUBSET)" ]; then \
@@ -552,7 +552,7 @@ drift-verdicts: ## experiments/RECS7-part2-DB1A.toml: the verdicts of P1-P18 on 
 	  exit 1; \
 	fi
 	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
-	  $(PROVENANCE) "$(IMAGE)" python3 scripts/drift.py verdicts "$(SUBSET)"
+	  $(PROVENANCE) "$(IMAGE)" python3 -m implementation.studies.drift verdicts "$(SUBSET)"
 
 gt-audit: ## Draw the E0 audit overlays of SUBSET under LABDATA/derived/recs/audit
 	@if [ -z "$(LABDATA)" ] || [ -z "$(SUBSET)" ]; then \
@@ -564,7 +564,7 @@ gt-audit: ## Draw the E0 audit overlays of SUBSET under LABDATA/derived/recs/aud
 	  exit 1; \
 	fi
 	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
-	  "$(IMAGE)" python3 scripts/gt_audit.py "$(SUBSET)"
+	  "$(IMAGE)" python3 -m implementation.studies.ground_truth audit "$(SUBSET)"
 
 gt-diagnose: ## Diagnose the E0 run of SUBSET under LABDATA/derived/recs/diagnose
 	@if [ -z "$(LABDATA)" ] || [ -z "$(SUBSET)" ]; then \
@@ -574,7 +574,7 @@ gt-diagnose: ## Diagnose the E0 run of SUBSET under LABDATA/derived/recs/diagnos
 	  exit 1; \
 	fi
 	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
-	  "$(IMAGE)" python3 scripts/gt_diagnose.py "$(SUBSET)"
+	  "$(IMAGE)" python3 -m implementation.studies.ground_truth diagnose "$(SUBSET)"
 
 gt-pilot: ## Run the E0 image pilot of SUBSET under LABDATA/derived/recs/pilot
 	@if [ -z "$(LABDATA)" ] || [ -z "$(SUBSET)" ]; then \
@@ -586,7 +586,7 @@ gt-pilot: ## Run the E0 image pilot of SUBSET under LABDATA/derived/recs/pilot
 	  exit 1; \
 	fi
 	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
-	  $(PROVENANCE) "$(IMAGE)" python3 scripts/gt_pilot.py "$(SUBSET)"
+	  $(PROVENANCE) "$(IMAGE)" python3 -m implementation.studies.ground_truth pilot "$(SUBSET)"
 
 rerun-all: ## Run every target that writes a record, for the snapshot SESSION before or after a refactor
 	@if [ -z "$(LABDATA)" ] || [ -z "$(SESSION)" ]; then \

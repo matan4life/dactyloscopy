@@ -1,7 +1,7 @@
 """Compare the two implementations of the E0 search on every search of the
 published ground-truth run of one subset.
 
-Usage: python3 scripts/gt_backends.py <subset>
+Usage: python3 -m implementation.alignment <subset>
 
 Run it through `make gt-backends`, after `make ground-truth`. The record
 goes to `$LABDATA/derived/recs/backends/<subset>/record.json`; see

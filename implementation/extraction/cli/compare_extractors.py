@@ -1,6 +1,6 @@
 """Compare the kept templates of mindtct and iso-extract on one subset.
 
-Usage: python3 scripts/compare_extractors.py <subset>
+Usage: python3 -m implementation.extraction compare <subset>
 
 Run it through `make compare-extractors`, after `make extract` for both
 extractors. The record goes to `$LABDATA/derived/checks/`; see

@@ -1,7 +1,7 @@
 """Compare the Rust kernels of the reference methods with their numpy
 references on fvc2002/DB1_B.
 
-Usage: python3 scripts/reference_backends.py fvc2002/DB1_B
+Usage: python3 -m implementation.references fvc2002/DB1_B
 
 Run it through `make reference-backends`. See
 `implementation/references/references_backends.py`. Exit 0 when every output

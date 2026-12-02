@@ -1,7 +1,7 @@
 """Diagnose an E0 run of one subset: unstable pairs, overlays, true pairs
 with the direction check.
 
-Usage: python3 scripts/gt_diagnose.py <subset>
+Usage: python3 -m implementation.studies.ground_truth diagnose <subset>
 
 Run it through `make gt-diagnose`, after `make ground-truth`. The outputs go
 to `$LABDATA/derived/recs/diagnose/<subset>/`; see

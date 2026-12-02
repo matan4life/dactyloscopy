@@ -1,7 +1,7 @@
 """experiments/E2E3-DB1A-tuned.toml: step 0 on fvc2002/DB1_B or step 1 on
 fvc2002/DB1_A.
 
-Usage: python3 scripts/tuned.py step0|step1
+Usage: python3 -m implementation.studies.e2e3 tuned step0|step1
 
 Run it through `make tuned-step0` or `make tuned-step1`, after the owner
 approves the declaration. See `implementation/studies/e2e3/tuned.py`. Exit 0; 1

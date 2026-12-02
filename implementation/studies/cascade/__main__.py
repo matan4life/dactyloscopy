@@ -1,6 +1,6 @@
 """The cascade of experiments/CASCADE-DB1A.toml on one subset.
 
-Usage: python3 scripts/cascade.py <subset>
+Usage: python3 -m implementation.studies.cascade <subset>
 
 Run it through `make cascade` (fvc2002/DB1_A) or `make cascade-check`
 (fvc2002/DB1_B). See `implementation/studies/cascade/cascade.py`. Exit 0; 1 when

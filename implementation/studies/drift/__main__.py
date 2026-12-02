@@ -1,16 +1,16 @@
 """Brief RECS-7: the drift terms of one subset, or the controlled
 displacement of the centre on fvc2002/DB1_B.
 
-Usage: python3 scripts/drift.py terms <subset>
-       python3 scripts/drift.py controlled
-       python3 scripts/drift.py extracts
-       python3 scripts/drift.py collapse
-       python3 scripts/drift.py decompose
-       python3 scripts/drift.py controlled-ext
-       python3 scripts/drift.py step1
-       python3 scripts/drift.py checks
-       python3 scripts/drift.py part2 <subset>
-       python3 scripts/drift.py verdicts <subset>
+Usage: python3 -m implementation.studies.drift terms <subset>
+       python3 -m implementation.studies.drift controlled
+       python3 -m implementation.studies.drift extracts
+       python3 -m implementation.studies.drift collapse
+       python3 -m implementation.studies.drift decompose
+       python3 -m implementation.studies.drift controlled-ext
+       python3 -m implementation.studies.drift step1
+       python3 -m implementation.studies.drift checks
+       python3 -m implementation.studies.drift part2 <subset>
+       python3 -m implementation.studies.drift verdicts <subset>
 
 Run it through the make target of the same name: `make drift-terms
 SUBSET=...`, `make drift-controlled`, `make drift-extracts`, `make

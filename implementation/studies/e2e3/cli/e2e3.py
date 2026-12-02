@@ -1,6 +1,6 @@
 """Step 1 of experiments/E2E3-DB1A.toml: E2, E3 and E4 on fvc2002/DB1_A.
 
-Usage: python3 scripts/e2e3.py <subset>
+Usage: python3 -m implementation.studies.e2e3 run <subset>
 
 <subset> is fvc2002/DB1_A for the run, or fvc2002/DB1_B for the check of
 the code. Run it through `make e2e3` or `make e2e3-check`, after step 0 and

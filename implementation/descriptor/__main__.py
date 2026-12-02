@@ -1,7 +1,7 @@
 """Compare the Rust kernel of the descriptor with its numpy check on every
 comparison of one subset: fvc2002/DB1_B only.
 
-Usage: python3 scripts/descriptor_backends.py <subset>
+Usage: python3 -m implementation.descriptor <subset>
 
 Run it through `make descriptor-backends`, after `make extract` with both
 extractors. The record goes to

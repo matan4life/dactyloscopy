@@ -1,6 +1,6 @@
 """Draw the E0 audit overlays of one subset.
 
-Usage: python3 scripts/gt_audit.py <subset>
+Usage: python3 -m implementation.studies.ground_truth audit <subset>
 
 Run it through `make gt-audit`, after `make ground-truth`. The overlays go
 to `$LABDATA/derived/recs/audit/<subset>/`; see

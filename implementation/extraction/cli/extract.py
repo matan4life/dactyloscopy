@@ -1,6 +1,6 @@
 """Extract the minutiae of one subset with one extractor and keep them.
 
-Usage: python3 scripts/extract.py <subset> <extractor>
+Usage: python3 -m implementation.extraction extract <subset> <extractor>
 
 Run it through `make extract`. The templates go to
 `$LABDATA/derived/minutiae/<subset>_<extractor>/`; see

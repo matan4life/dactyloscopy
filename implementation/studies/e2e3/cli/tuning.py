@@ -1,6 +1,6 @@
 """Step 0 of experiments/E2E3-DB1A.toml: the extended grid on fvc2002/DB1_B.
 
-Usage: python3 scripts/tuning.py
+Usage: python3 -m implementation.studies.e2e3 tuning
 
 Run it through `make tuning`, after the owner approves the declaration. See
 `implementation/studies/e2e3/tuning.py`. Exit 0; 1 on a stop condition or when

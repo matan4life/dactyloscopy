@@ -1,7 +1,7 @@
 """Step 1 of E1: the perturbation levels from the frozen E0 run of one
 subset, fvc2002/DB1_B only.
 
-Usage: python3 scripts/e1_levels.py <subset>
+Usage: python3 -m implementation.studies.e1 levels <subset>
 
 Run it through `make e1-levels`, after `make ground-truth` on the subset.
 The record goes to `$LABDATA/derived/recs/e1-levels/<subset>/record.json`;
