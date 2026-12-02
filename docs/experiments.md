@@ -321,6 +321,19 @@ run experiments. The rules of an experiment are in its declaration under
 - Outputs: `derived/recs/cascade/<subset>/` (record, rows, `figure.svg`) and
   `runs/<date>-fvc2002_DB1_A-cascade-<rev7>/results.json`.
 
+## `make reference-backends` and `make references-step0` (Brief RECS-6)
+
+- Definitions: `docs/references.md`. Code: `implementation/library/references.py`
+  (the Rust kernels of `rust/references/` and their numpy references).
+- `make reference-backends` runs both backends on every genuine and impostor
+  pair of fvc2002/DB1_B and compares each output by `repr`. It feeds nothing.
+- `make references-step0` chooses c and m on fvc2002/DB1_B by the rules of
+  the brief. It reads the sources, the seed and the E4 tolerances of
+  `experiments/E2E3-DB1A-tuned.toml`.
+- Outputs: `derived/recs/reference-backends/fvc2002_DB1_B/`,
+  `derived/recs/references/fvc2002_DB1_B/` and
+  `runs/<date>-fvc2002_DB1_B-references-<rev7>/results.json`.
+
 ## `make gt-backends`
 
 - Code: `implementation/library/gt_backends.py`. It feeds nothing.

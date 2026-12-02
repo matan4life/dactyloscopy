@@ -60,3 +60,9 @@ translation, as in E0.
 | hypothesis | over the votes of the neighbourhood of a peak, in the order h = i n_b + j: the circular mean of phi, atan2(sum sin, sum cos), and the mean of t | Brief RECS-6; the order: convention |
 | verification | as E4: each hypothesis is counted, refined once and counted again; the best in the E0 order is refined until its match set is stable, at most 3 passes | Brief RECS-6 |
 | tie in verification | more matches, then the smaller RMS, then the earlier peak | convention |
+
+## Implementation
+
+The Rust kernels are in `rust/references/`. The numpy references are in
+`implementation/library/references.py`. `make reference-backends` compares them on
+fvc2002/DB1_B. See `docs/experiments.md`.

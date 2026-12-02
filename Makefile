@@ -23,7 +23,7 @@ DATA_MOUNTS := -v "$(LABDATA_HOST)/raw:/data/raw:ro" -v "$(LABDATA_HOST)/derived
 REPO_MOUNT := -v "$(REPO):/work"
 
 .DEFAULT_GOAL := help
-.PHONY: help image shell test check-tools verify extract compare-extractors ground-truth gt-audit gt-backends gt-diagnose gt-pilot rust rust-descriptor rust-prefilter descriptor-backends descriptor-pilot e1-levels e1 e1-real development tuning e4-gate e2e3 e2e3-check tuned-step0 tuned-step1 tolerance-area cascade cascade-check
+.PHONY: help image shell test check-tools verify extract compare-extractors ground-truth gt-audit gt-backends gt-diagnose gt-pilot rust rust-descriptor rust-prefilter rust-references descriptor-backends descriptor-pilot e1-levels e1 e1-real development tuning e4-gate e2e3 e2e3-check tuned-step0 tuned-step1 tolerance-area cascade cascade-check reference-backends references-step0
 
 help: ## List the targets
 	@echo "Targets:"
@@ -66,7 +66,7 @@ shell: ## Interactive session in the container, with the data mounted
 # longer the expected state and is not swallowed. It would mean the mount, the
 # working directory or the suite itself is wrong, and that is a failure worth
 # stopping on rather than a message.
-test: rust rust-descriptor rust-prefilter ## Build the kernels, then run pytest in the container; needs no data
+test: rust rust-descriptor rust-prefilter rust-references ## Build the kernels, then run pytest in the container; needs no data
 	$(DOCKER) run --rm $(REPO_MOUNT) -w /work "$(IMAGE)" python -m pytest tests
 
 # LABDATA is optional here. Without it, verify prints the corpus checks as not
@@ -144,6 +144,14 @@ rust-prefilter: ## Build the E4 search kernel into build/
 	  && mkdir -p /work/build \
 	  && cp /work/rust/target/release/libprefilter.so /work/build/libprefilter.so \
 	  && { echo "image $(RUST_IMAGE)"; rustc -V; cargo -V; } > /work/build/prefilter-TOOLCHAIN'
+
+# The kernels of the two reference methods are a crate of their own, too.
+rust-references: ## Build the Jiang-Yau and Hough kernels into build/
+	$(DOCKER) run --rm $(REPO_MOUNT) -w /work/rust/references -e CARGO_TARGET_DIR=/work/rust/target \
+	  "$(RUST_IMAGE)" sh -c 'cargo build --release --locked --offline \
+	  && mkdir -p /work/build \
+	  && cp /work/rust/target/release/libreferences.so /work/build/libreferences.so \
+	  && { echo "image $(RUST_IMAGE)"; rustc -V; cargo -V; } > /work/build/references-TOOLCHAIN'
 
 extract: ## Extract SUBSET with EXTRACTOR and keep the templates under LABDATA/derived/minutiae
 	@if [ -z "$(LABDATA)" ] || [ -z "$(SUBSET)" ]; then \
@@ -377,6 +385,30 @@ cascade-check: ## Check the code of the cascade on fvc2002/DB1_B; no tracked fil
 	fi
 	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
 	  $(PROVENANCE) "$(IMAGE)" python3 scripts/cascade.py fvc2002/DB1_B
+
+reference-backends: ## Compare the Rust reference kernels with their numpy references on fvc2002/DB1_B
+	@if [ -z "$(LABDATA)" ]; then \
+	  echo "LABDATA is required, for example:"; \
+	  echo ""; \
+	  echo "  make reference-backends LABDATA=/path/to/labdata"; \
+	  echo ""; \
+	  echo "The check runs on fvc2002/DB1_B only."; \
+	  exit 1; \
+	fi
+	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
+	  $(PROVENANCE) "$(IMAGE)" python3 scripts/reference_backends.py fvc2002/DB1_B
+
+references-step0: ## Step 0 of Brief RECS-6 on fvc2002/DB1_B: choose c and m
+	@if [ -z "$(LABDATA)" ]; then \
+	  echo "LABDATA is required, for example:"; \
+	  echo ""; \
+	  echo "  make references-step0 LABDATA=/path/to/labdata"; \
+	  echo ""; \
+	  echo "It runs on fvc2002/DB1_B only."; \
+	  exit 1; \
+	fi
+	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
+	  $(PROVENANCE) "$(IMAGE)" python3 scripts/references.py step0
 
 gt-audit: ## Draw the E0 audit overlays of SUBSET under LABDATA/derived/recs/audit
 	@if [ -z "$(LABDATA)" ] || [ -z "$(SUBSET)" ]; then \
