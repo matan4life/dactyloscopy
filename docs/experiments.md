@@ -294,6 +294,19 @@ run experiments. The rules of an experiment are in its declaration under
 - Outputs: `derived/recs/tuned/<subset>/` and
   `runs/<date>-<subset>-tuned-<rev7>/results.json`.
 
+## `make tolerance-area` (after the result)
+
+- Code: `implementation/library/tolerance_area.py`. It runs on
+  fvc2002/DB1_B only and tunes nothing.
+- It reads the three grids of DB1_B: Part A A4, step 0 of the first run
+  and step 0 of the tuned run. Each grid must digest to the sha256 in its
+  committed run record.
+- It also counts, for each neighbour, the neighbours of the other
+  impression inside both windows, at the windows of the earlier draft and
+  at the tuned windows.
+- Outputs: `derived/recs/tolerance-area/<subset>/` and
+  `runs/<date>-<subset>-tolerance-area-<rev7>/results.json`.
+
 ## `make gt-backends`
 
 - Code: `implementation/library/gt_backends.py`. It feeds nothing.
