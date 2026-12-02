@@ -291,3 +291,8 @@ def read_trials(path):
             r[k] = int(r[k])
         r["oracle"] = r["oracle"] == "True"
     return rows
+
+
+def s_d(levels_record):
+    """s_d = sqrt(2) x sigma_pos_px of the levels record."""
+    return math.sqrt(2.0) * float(levels_record["levels"]["sigma_pos_px"])

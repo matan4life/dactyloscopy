@@ -3,7 +3,7 @@ subset, against the descriptor variants that runs 1 and 2 recorded.
 
 On fvc2002/DB1_B it is the check that the declaration asks for before it is
 signed: its comparisons give the direction of each prediction, by the rule
-of the earlier runs (`tuned.direction`). On fvc2002/DB1_A it runs once,
+of the earlier runs (`stats.direction`). On fvc2002/DB1_A it runs once,
 after approval, from a clean tree, and checks the predictions that the
 committed DB1_B record holds.
 
@@ -25,14 +25,11 @@ import time
 
 import numpy as np
 
-from implementation.alignment import alignment, prefilter, transforms
+from implementation.alignment import alignment, cascades, prefilter, transforms
 from implementation.common import corpus, declarations, pool, runfiles, stats
 from implementation.descriptor import descriptor, filters, truth
 from implementation.extraction import extraction, templates
 from implementation.references import references
-from implementation.studies.cascade import cascade
-from implementation.studies.e2e3 import e2e3
-from implementation.studies.e2e3 import tuned
 
 DECLARATION = "experiments/REFERENCES-DB1A.toml"
 MODULES = ("implementation/references/references.py",
@@ -273,7 +270,7 @@ def ranking_tables(jy, comp, fingers, idx):
 
 
 def cascade_rows(rows, times):
-    """The rows of `cascade.cells`: stage 1 of each filter and K, with the
+    """The rows of `cascades.cells`: stage 1 of each filter and K, with the
     exhaustive row of the pair and the three times."""
     ex = {(r["pair"], r["extractor"]): r for r in rows if r["filter"] == "exhaustive"}
     tx = {(t["pair"], t["extractor"]): t for t in times if t["filter"] == "exhaustive"}
@@ -304,7 +301,7 @@ def time_comparisons(crows, times, kmin, fingers, idx):
         pairs = sorted(p for f, l_, x, p in by if f == "jiang_yau" and l_ == "20" and x == e)
         x = [by[("jiang_yau", "20", e, p)] for p in pairs]
         y = [by[("manuscript", "20", e, p)] for p in pairs]
-        d = np.array([cascade.outcome(a, kmin[e])[3] - cascade.outcome(b, kmin[e])[3]
+        d = np.array([cascades.outcome(a, kmin[e])[3] - cascades.outcome(b, kmin[e])[3]
                       for a, b in zip(x, y)], float)
         comps.append(_comparison("J4: cascade time at K = 20, Jiang-Yau minus the manuscript",
                                  e, d, x, fingers, idx))
@@ -359,7 +356,7 @@ def run(repo_root, derived_root, subset_id, log=print):
     if strict and code["dirty"] is not False:
         raise ValueError("step 1 on %s runs from a clean tree" % subset_id)
     c, m = settings(decl, repo_root, derived_root)
-    data = e2e3.load_subset(repo_root, derived_root, subset_id, decl, log)
+    data = templates.load_subset(repo_root, derived_root, subset_id, decl, log)
     levels = declarations.read_source(decl, repo_root, derived_root, "levels_record")["levels"]
     e0rec = data["e0"]["record"]
     fingers, main = data["fingers"], data["main"]
@@ -387,9 +384,9 @@ def run(repo_root, derived_root, subset_id, log=print):
         _JOB.clear()
 
     tables, comps = ranking_tables(ranks, comp, fingers, idx)
-    e4_cells, _ = tuned.success_cells(rows, fingers, idx)
+    e4_cells, _ = cascades.success_cells(rows, fingers, idx)
     crows = cascade_rows(rows, times)
-    ccells = cascade.cells(crows, {"main": kmin}, {}, fingers, idx)
+    ccells = cascades.cells(crows, {"main": kmin}, {}, fingers, idx)
     tcomps = time_comparisons(crows, times, kmin, fingers, idx)
     result = {"label": "step 1 of experiments/REFERENCES-DB1A.toml"
                        + ("" if strict else ", the check on fvc2002/DB1_B"),
@@ -400,14 +397,16 @@ def run(repo_root, derived_root, subset_id, log=print):
                      for (f, l_, e), cell in sorted(e4_cells.items())]}
     timing = {"cpu": None, "pass": "one process, one warm-up pair, after all other work",
               "tables": time_tables(times), "cascade": ccells,
-              "pays_off": cascade.payoff_list(ccells, "main"), "comparisons": tcomps}
+              "pays_off": cascades.payoff_list(ccells, "main"), "comparisons": tcomps}
     if strict:
         chk = committed_check(decl, repo_root, derived_root)
-        result["predictions"] = tuned.check(_unkeyed(chk["result"]["directions"]), comps)
-        timing["predictions"] = tuned.check(_unkeyed(chk["times"]["directions"]), tcomps)
+        result["predictions"] = stats.check_predictions(_unkeyed(chk["result"]["directions"]),
+                                                        comps)
+        timing["predictions"] = stats.check_predictions(_unkeyed(chk["times"]["directions"]),
+                                                        tcomps)
     else:
-        result["directions"] = _keyed(tuned.predictions_from(comps))
-        timing["directions"] = _keyed(tuned.predictions_from(tcomps))
+        result["directions"] = _keyed(stats.predictions_from(comps))
+        timing["directions"] = _keyed(stats.predictions_from(tcomps))
     timing["cpu"] = runfiles.cpu_model()
 
     code["modules"] = {x: corpus.sha256_of(os.path.join(repo_root, x)) for x in MODULES}

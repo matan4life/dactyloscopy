@@ -11,7 +11,7 @@ when the pair falls back. Each part is the time E4 recorded for that pair.
 Step 1 of the declaration is `assemble`: it stops and lists what is missing.
 Nothing of E4 is computed again. The one new computation reads the images:
 the ridge period of the overlap zone at the ground-truth transform, by
-`gt_pilot.Pair` as in point 4 of `gt_diagnose`, for the false accepts only.
+`pixels.Pair` as in point 4 of `gt_diagnose`, for the false accepts only.
 
 Outputs: `derived/recs/cascade/<subset>/`; on fvc2002/DB1_A also
 `runs/<date>-<subset>-cascade-<rev7>/results.json`. On fvc2002/DB1_B the run
@@ -25,10 +25,9 @@ import time
 
 import numpy as np
 
-from implementation.alignment import prefilter
+from implementation.alignment import cascades, pixels, prefilter
 from implementation.common import corpus, declarations, pool, runfiles, stats
 from implementation.extraction import extraction, templates
-from implementation.studies.e2e3 import e2e3
 
 DECLARATION = "experiments/CASCADE-DB1A.toml"
 MODULE = "implementation/studies/cascade/cascade.py"
@@ -41,7 +40,6 @@ RUNS = {"fvc2002/DB1_A": {"run1": ("run1_DB1_A", "e2e3"), "run2": ("run2_DB1_A",
 # the name in [filters] -> (its run, its name in the E4 output); the order of the report
 FILTERS = (("manuscript", "run1", "published"), ("prefilter", "run2", "prefilter"),
            ("baseline", "run1", "baseline"), ("random", "run1", "random"))
-ONE_RIDGE = (0.75, 1.25)     # [measures] one_ridge: the bin of the E0 diagnostic
 C2_SHARE = 0.001             # [predictions] C2
 C3_SHARE = 0.5               # [predictions] C3: more than half
 ROW_FIELDS = ("pair", "a", "b", "finger", "extractor", "filter", "list", "n",
@@ -165,78 +163,14 @@ def assemble(runs, pairs, main, labels):
 
 
 # ------------------------------------------------------------ the cascade
-def outcome(row, k_min):
-    """(accepted, final success, false accept, total time) of one row."""
-    acc = row["n"] >= k_min
-    final = row["stage1_success"] if acc else row["exhaustive_success"]
-    t = row["filter_ns"] + row["verify_ns"] + (0 if acc else row["exhaustive_ns"])
-    return acc, final, acc and not row["stage1_success"], t
-
-
 def false_accept_pairs(rows, levels):
     """The pairs that are a false accept in some cell at some level."""
     out = set()
     for r in rows:
         for km in levels.values():
-            if outcome(r, km[r["extractor"]])[2]:
+            if cascades.outcome(r, km[r["extractor"]])[2]:
                 out.add(r["pair"])
     return sorted(out)
-
-
-def about_one_ridge(apart_px, period_px):
-    """apart / period in [0.75, 1.25); a false accept without a period is
-    not about one ridge period."""
-    if apart_px is None or not period_px:
-        return False
-    return ONE_RIDGE[0] <= apart_px / period_px < ONE_RIDGE[1]
-
-
-def _q(v):
-    v = np.asarray(v, float)
-    return {"mean": float(v.mean()), "median": float(np.median(v))}
-
-
-def cells(rows, levels, periods, fingers, idx):
-    """One cell per filter, K, extractor and level, in the order of rows."""
-    by = {}
-    for r in rows:
-        by.setdefault((r["filter"], r["list"], r["extractor"]), []).append(r)
-    out = []
-    for (name, label, e), rs in by.items():
-        f = stats.fid(rs, fingers)
-        ex_s = np.array([r["exhaustive_success"] for r in rs], float)
-        ex_t = np.array([r["exhaustive_ns"] for r in rs], float)
-        stage = np.array([r["filter_ns"] + r["verify_ns"] for r in rs], float)
-        for level, km in levels.items():
-            res = [outcome(r, km[e]) for r in rs]
-            acc = np.array([x[0] for x in res], bool)
-            final = np.array([x[1] for x in res], float)
-            t = np.array([x[3] for x in res], float)
-            fa = [r for r, x in zip(rs, res) if x[2]]
-            ridge = [about_one_ridge(r["apart_px"], periods.get(r["pair"])) for r in fa]
-            d = final - ex_s
-            boot = stats.boot_mean(d, f, len(fingers), idx)
-            minus = dict(stats.interval(float(d.mean()), boot), p=stats.p_value(float(d.mean()),
-                                                                                boot))
-            saving = float(ex_t.mean() - t.mean())
-            extra = float(stage.mean())
-            out.append({
-                "filter": name, "list": label, "extractor": e, "level": level,
-                "k_min": km[e], "pairs": len(rs),
-                "success": stats.interval(float(final.mean()),
-                                          stats.boot_mean(final, f, len(fingers), idx)),
-                "minus_exhaustive": minus,
-                "accepted": float(acc.mean()), "fallback": float(1.0 - acc.mean()),
-                "false_accepts": {"count": len(fa), "share": len(fa) / len(rs)},
-                "one_ridge": {"count": int(sum(ridge)),
-                              "share_of_false_accepts": sum(ridge) / len(fa) if fa else None,
-                              "without_period": sum(not periods.get(r["pair"]) for r in fa)},
-                "time_ns": _q(t), "exhaustive_ns": _q(ex_t),
-                "speed_up": float(ex_t.mean() / t.mean()),
-                "break_even": {"extra_ns": extra, "saving_ns": saving,
-                               "p_star": extra / (extra + saving) if saving > 0 else None},
-                "pays_off": bool(minus["hi"] >= 0.0 and t.mean() < ex_t.mean())})
-    return out
 
 
 def exhaustive_cells(rows, fingers, idx):
@@ -255,17 +189,8 @@ def exhaustive_cells(rows, fingers, idx):
                                               stats.boot_mean(s, stats.fid(rs, fingers),
                                                               len(fingers),
                                                               idx)),
-                    "time_ns": _q([r["exhaustive_ns"] for r in rs])})
+                    "time_ns": cascades._q([r["exhaustive_ns"] for r in rs])})
     return out
-
-
-def payoff_list(cs, main):
-    """The (filter, K) that pay off for both extractors at the main level."""
-    by = {}
-    for c in cs:
-        if c["level"] == main:
-            by.setdefault((c["filter"], c["list"]), []).append(c["pays_off"])
-    return [list(k) for k, v in by.items() if len(v) == len(templates.EXTRACTORS) and all(v)]
 
 
 def _both(per):
@@ -306,9 +231,8 @@ def predictions(cs, main):
 
 # ------------------------------------------------------------ ridge period
 def _period_task(k):
-    from implementation.studies.ground_truth import gt_pilot as gp
     rec = _JOB["pairs"][k]
-    p = gp.Pair(_JOB["gray"], _JOB["images"], rec["a"], rec["b"], tuple(rec["transform"]))
+    p = pixels.Pair(_JOB["gray"], _JOB["images"], rec["a"], rec["b"], tuple(rec["transform"]))
     return k, (float(p.period) if p.ok else None)
 
 
@@ -420,7 +344,7 @@ def run(repo_root, derived_root, subset_id, log=print):
     strict = subset_id == TRACKED
     if strict and code["dirty"] is not False:
         raise ValueError("the cascade on %s runs from a clean tree" % subset_id)
-    data = e2e3.load_subset(repo_root, derived_root, subset_id, decl, log)
+    data = templates.load_subset(repo_root, derived_root, subset_id, decl, log)
     fingers = data["fingers"]
     stat = decl["statistics"]
     idx = stats.draws(stat["seed"], stat["streams"]["bootstrap"], fingers)
@@ -435,14 +359,14 @@ def run(repo_root, derived_root, subset_id, log=print):
     log("the ridge period of %d pairs with a false accept" % len(ks))
     periods = ridge_periods(ks, data["e0"]["pairs"], data["images"], data["res"]["subset_dir"])
     log("the cells")
-    cs = cells(rows, levels, periods, fingers, idx)
+    cs = cascades.cells(rows, levels, periods, fingers, idx)
     ex = exhaustive_cells(rows, fingers, idx)
     result = {"label": ("the cascade from the recorded E4 outputs"
                         + ("" if strict else "; a check of the code, no decision")),
               "k_min": levels, "main_level": main,
               "periods": {"pairs": len(ks), "without_period": sum(v is None for v in
                                                                   periods.values())},
-              "exhaustive": ex, "cells": cs, "pays_off": payoff_list(cs, main),
+              "exhaustive": ex, "cells": cs, "pays_off": cascades.payoff_list(cs, main),
               "predictions": predictions(cs, main)}
 
     code["modules"] = {m: corpus.sha256_of(os.path.join(repo_root, m)) for m in (MODULE,)}
@@ -454,7 +378,7 @@ def run(repo_root, derived_root, subset_id, log=print):
     os.makedirs(partial, exist_ok=True)
     flat = []
     for r in rows:
-        acc, final, _, t = outcome(r, levels[main][r["extractor"]])
+        acc, final, _, t = cascades.outcome(r, levels[main][r["extractor"]])
         flat.append(dict(r, accepted=acc, final_success=final, total_ns=t,
                          period_px=periods.get(r["pair"])))
     svg = figure(cs, ex, main, "%s: the cascade, k_min at %s" % (subset_id, main))

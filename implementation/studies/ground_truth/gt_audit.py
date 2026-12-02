@@ -19,6 +19,7 @@ import os
 import numpy as np
 from PIL import Image, ImageDraw
 
+from implementation.alignment import pixels
 from implementation.common import corpus, declarations, runfiles
 from implementation.extraction import templates
 from implementation.studies.ground_truth import ground_truth as gt
@@ -59,22 +60,10 @@ def choose(records, seed):
     return out
 
 
-def _affine(T, height_a, height_b):
-    """PIL AFFINE coefficients: a pixel (col, row) of b to a pixel of a."""
-    inv = rigid.inverse(T)
-
-    def to_a(col, row):
-        x, y = rigid.apply(inv, [[col, height_b - row]])[0]
-        return x, height_a - y
-
-    o, ex, ey = to_a(0, 0), to_a(1, 0), to_a(0, 1)
-    return (ex[0] - o[0], ey[0] - o[0], o[0], ex[1] - o[1], ey[1] - o[1], o[1])
-
-
 def overlay(img_a, img_b, T, mins_a, mins_b, caption):
     """The overlay image of one pair."""
     ha, hb = img_a.size[1], img_b.size[1]
-    moved = img_a.transform(img_b.size, Image.AFFINE, _affine(T, ha, hb),
+    moved = img_a.transform(img_b.size, Image.AFFINE, pixels.affine(T, ha, hb),
                             resample=Image.BILINEAR, fillcolor=255)
     rgb = Image.merge("RGB", (moved, img_b, img_b))
     rgb = rgb.resize((rgb.size[0] * SCALE, rgb.size[1] * SCALE), Image.NEAREST)

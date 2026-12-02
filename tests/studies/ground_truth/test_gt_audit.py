@@ -2,6 +2,7 @@
 import numpy as np
 from PIL import Image
 
+from implementation.alignment import pixels
 from implementation.common import rigid
 from implementation.studies.ground_truth import gt_audit
 
@@ -11,7 +12,7 @@ def test_the_moved_image_lands_where_the_transform_says():
     a = np.full((ha, w), 255, np.uint8)
     a[10:14, 20:24] = 0                     # a dark block: rows 10-13, cols 20-23
     T = (30.0, 15.0, -5.0)                  # in the .xyt frame, y up
-    coef = gt_audit._affine(T, ha, hb)
+    coef = pixels.affine(T, ha, hb)
     moved = np.array(Image.fromarray(a).transform(
         (w, hb), Image.AFFINE, coef, resample=Image.NEAREST, fillcolor=255))
     # the centre of the block in the .xyt frame of a, then under T

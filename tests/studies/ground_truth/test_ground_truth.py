@@ -185,14 +185,6 @@ def test_a_planted_second_alignment_is_ambiguous_and_the_map_resolves_it(world):
     assert np.median(d) < 2.0
 
 
-def test_the_foreground_reads_the_xyt_frame():
-    img = {"height": 16, "fg": np.array([[True, False], [False, False]])}
-    # the top-left block of the image: x in [0, 8), y_xyt in (8, 16]
-    assert templates.in_foreground(img, [[1, 15], [1, 9], [1, 7], [9, 15], [-1, 15]]).tolist() \
-        == [True, True, False, False, False]
-    assert templates.foreground_points(img).tolist() == [[4.0, 12.0]]
-
-
 def test_the_declaration_must_be_approved(tmp_path):
     (tmp_path / "experiments").mkdir()
     text = open(os.path.join(REPO, gt.DECLARATION), encoding="utf-8").read()

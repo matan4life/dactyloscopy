@@ -22,9 +22,9 @@ import time
 
 import numpy as np
 
-from implementation.alignment import alignment, prefilter, transforms
+from implementation.alignment import alignment, cascades, prefilter, transforms
 from implementation.common import corpus, declarations, pool, rigid, runfiles, stats
-from implementation.descriptor import baseline, descriptor, truth
+from implementation.descriptor import baseline, descriptor, trial, truth
 from implementation.extraction import extraction, templates
 from implementation.studies.e2e3 import e2e3
 from implementation.studies.e2e3 import e2e3_run as run1
@@ -388,28 +388,6 @@ def medians(times):
     return out
 
 
-def success_cells(rows, fingers, idx):
-    """Success of each filter, list and extractor, and against the
-    exhaustive search, paired by pair."""
-    by = {}
-    for r in rows:
-        by.setdefault((r["filter"], r["list"], r["extractor"]), []).append(r)
-    for key in by:
-        by[key].sort(key=lambda r: r["pair"])
-    out = {}
-    for (name, label, e), rs in by.items():
-        v = np.array([1.0 if r["success"] else 0.0 for r in rs])
-        cell = {"pairs": len(rs), "skipped": int(sum(r["skipped"] for r in rs)),
-                "success": stats.interval(float(v.mean()), stats.boot_mean(v, stats.fid(rs,
-                                                                                        fingers),
-                                                                           len(fingers), idx))}
-        if name != "exhaustive":
-            cell["minus_exhaustive"] = stats.paired(rs, by[("exhaustive", "all", e)],
-                                                    run1._success, fingers, idx)
-        out[(name, label, e)] = cell
-    return out, by
-
-
 def pays_off(cells, med, name, label):
     """For both extractors: the interval of success minus the exhaustive
     success does not lie below 0, and the median total time is below the
@@ -479,7 +457,7 @@ def evaluate(data, S, pre, decl, tol, log):
     res["holm"] = {"hit20": run1.holm_family(rows, variants, 20, fingers, idx),
                    "hit1": run1.holm_family(rows, variants, 1, fingers, idx)}
     res["impostors"] = run1.impostor_tables(rows, imp_rows, variants, fingers, idx)
-    cells, by = success_cells(e4_rows, fingers, idx)
+    cells, by = cascades.success_cells(e4_rows, fingers, idx)
     res["e4"] = {"cells": [dict(filter=n, list=l, extractor=e, **c)
                            for (n, l, e), c in sorted(cells.items())],
                  "tuned_minus_baseline_K20": run1.e4_versus(by, "tuned", "baseline", "20",
@@ -521,39 +499,6 @@ def comparisons(res):
     return out
 
 
-def direction(c):
-    if c["lo"] is not None and c["lo"] > 0.0:
-        return "above 0"
-    if c["hi"] is not None and c["hi"] < 0.0:
-        return "below 0"
-    return "no prediction"
-
-
-def predictions_from(comps_b):
-    return {(c["name"], c["extractor"]): direction(c) for c in comps_b}
-
-
-def check(preds, comps_a):
-    """Each comparison: the predicted direction per extractor and whether it
-    holds on DB1_A; a comparison holds when every predicted extractor holds."""
-    out = {}
-    for c in comps_a:
-        want = preds[(c["name"], c["extractor"])]
-        if want == "no prediction":
-            ok = None
-        elif c["holm"]:
-            ok = bool(c["rejected"]) and ((c["mean"] > 0.0) == (want == "above 0"))
-        else:
-            ok = direction(c) == want
-        cell = out.setdefault(c["name"], {"extractors": {}})
-        cell["extractors"][c["extractor"]] = {"predicted": want, "holds": ok,
-                                              "mean": c["mean"], "lo": c["lo"], "hi": c["hi"]}
-    for cell in out.values():
-        got = [v["holds"] for v in cell["extractors"].values() if v["holds"] is not None]
-        cell["holds"] = None if not got else all(got)
-    return out
-
-
 def choose_prefilter(s_cells, s_med, sides, k_list, per_side):
     """[step0.prefilter]: the (side, K) with the highest success, mean of
     the two extractors, among those faster than the exhaustive search for
@@ -592,10 +537,10 @@ def run_step0(repo_root, derived_root, log=print):
     step0 = decl["step0"]
     sources = declarations.check_sources(decl, repo_root, derived_root, SOURCES)
     lev = declarations.read_source(decl, repo_root, derived_root, "levels_record")
-    data = e2e3.load_subset(repo_root, derived_root, SUBSET_B, decl, log)
+    data = templates.load_subset(repo_root, derived_root, SUBSET_B, decl, log)
     e0, fingers = data["e0"], data["fingers"]
     tol = prefilter.gate_tolerances(decl, e0["record"], TOLERANCES[SUBSET_B])
-    sd = e2e3.s_d(lev)
+    sd = trial.s_d(lev)
     stat = decl["statistics"]
     idx = stats.draws(stat["seed"], stat["streams"]["bootstrap"], fingers)
     variants = [tuple(v) for v in decl["methods"]["variants"]]
@@ -656,7 +601,7 @@ def run_step0(repo_root, derived_root, log=print):
         side_times = timing(main, side_specs, lambda name: _labels(k_list), log)
     finally:
         _JOB.clear()
-    s_cells, _ = success_cells(side_rows, fingers, idx)
+    s_cells, _ = cascades.success_cells(side_rows, fingers, idx)
     s_med = medians(side_times)
     pre, options = choose_prefilter(s_cells, s_med, [side_key(x) for x in
                                                      step0["square_side_px"]], k_list, per_side)
@@ -664,7 +609,7 @@ def run_step0(repo_root, derived_root, log=print):
     log("the arms of step 1 on DB1_B")
     S = settings_from(chosen, sd)
     res_b, rows_b, imp_b, e4_b, times_b, tm_b = evaluate(data, S, pre, decl, tol, log)
-    preds = predictions_from(res_b["comparisons"])
+    preds = stats.predictions_from(res_b["comparisons"])
     e4_pred = ("pays off" if pre is not None and tm_b.get("prefilter_pays_off", {})
                .get("pays_off") else "no prediction")
     top = {m: sorted(c, key=lambda x: -x["hit20_mean_of_extractors"])[:5]
@@ -733,14 +678,14 @@ def run_step1(repo_root, derived_root, log=print):
     path0, rec0 = committed_step0(repo_root, decl_ref, code, strict=True)
     sources = declarations.check_sources(decl, repo_root, derived_root, SOURCES)
     lev = declarations.read_source(decl, repo_root, derived_root, "levels_record")
-    data = e2e3.load_subset(repo_root, derived_root, SUBSET_A, decl, log)
+    data = templates.load_subset(repo_root, derived_root, SUBSET_A, decl, log)
     tol = prefilter.gate_tolerances(decl, data["e0"]["record"], TOLERANCES[SUBSET_A])
     r0, t0 = rec0["result"], rec0["times"]
     S = settings_from(r0["chosen"], r0["s_d_px"])
     pre = t0["prefilter"]
     res, rows, imp, e4_rows, times, tm = evaluate(data, S, pre, decl, tol, log)
     preds = {(p["name"], p["extractor"]): p["predicted"] for p in r0["predictions"]}
-    checked = check(preds, res["comparisons"])
+    checked = stats.check_predictions(preds, res["comparisons"])
     g = {(c["method"], c["oracle"], c["extractor"]): c for c in res["genuine"]}
     p1 = {e: g[(MODEL, False,
                 e)]["main_set"]["hit_minus_chance"]["20"] for e in templates.EXTRACTORS}

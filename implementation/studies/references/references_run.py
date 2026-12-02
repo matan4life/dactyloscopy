@@ -29,7 +29,6 @@ from implementation.common import corpus, declarations, pool, runfiles, stats
 from implementation.descriptor import truth
 from implementation.extraction import extraction, templates
 from implementation.references import references
-from implementation.studies.e2e3 import e2e3
 
 MODULES = (
     "implementation/references/references.py",
@@ -146,7 +145,7 @@ def run_step0(repo_root, derived_root, log=print):
     decl, decl_ref = declarations.read(repo_root, TUNED_DECLARATION)
     sources = declarations.check_sources(decl, repo_root, derived_root, ("levels_record",
                                                                   "e0_record_DB1_B"))
-    data = e2e3.load_subset(repo_root, derived_root, SUBSET, decl, log)
+    data = templates.load_subset(repo_root, derived_root, SUBSET, decl, log)
     levels = declarations.read_source(decl, repo_root, derived_root, "levels_record")["levels"]
     tol = prefilter.gate_tolerances(decl, data["e0"]["record"], "tolerance_DB1_B")
     fingers = data["fingers"]

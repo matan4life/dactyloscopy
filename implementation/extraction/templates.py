@@ -3,6 +3,11 @@ extractors in the `.xyt` frame, and the foreground of `mindtct`.
 
 A reader refuses a directory whose files differ from its checksum list, and
 a template whose `.xyt` rows disagree with its `.min` or its `.ist`.
+
+`load_subset` loads the inputs of a subset for the steps of a declaration:
+the manifests, the E0 run, the templates and the pairs. It refuses an E0
+record that does not digest to the sha256 of the declaration, and templates
+that differ from those of the E0 run.
 """
 import hashlib
 import json
@@ -11,7 +16,7 @@ import re
 
 import numpy as np
 
-from implementation.common import matching, rigid
+from implementation.common import corpus, matching, rigid, runfiles
 from implementation.extraction import extraction, iso_xyt
 
 EXTRACTORS = ("mindtct", "iso-extract")
@@ -19,6 +24,7 @@ MINDTCT_TYPE = {"RIG": "ending", "BIF": "bifurcation"}
 ISO_TYPE = {1: "ending", 2: "bifurcation"}
 TYPED = ("ending", "bifurcation")
 BLOCK = 8        # px: the block of the mindtct maps, MAP_BLOCKSIZE_V2
+E0_SOURCE = {"fvc2002/DB1_B": "e0_record_DB1_B", "fvc2002/DB1_A": "e0_record_DB1_A"}
 
 _MIN_SIZE = re.compile(r"^Image \(w,h\) (\d+) (\d+)\s*$")
 _MIN_ROW = re.compile(r"^\s*(\d+)\s*:\s*(\d+),\s*(\d+)\s*:\s*(\d+)\s*:"
@@ -162,3 +168,40 @@ def load_images(dirs, names):
             "iso-extract": {"all": iso, "align": rigid.subset(iso, typed),
                             "kind": [r[3] for r in rows_i]}}
     return images
+
+
+def load_subset(repo_root, derived_root, subset_id, decl, log=print):
+    """The manifests, the E0 run, the templates and the pairs of a subset."""
+    res = matching.resolve(repo_root, subset_id)
+    log("verifying the manifests")
+    verified = matching.verify_manifests_first(
+        repo_root, os.path.dirname(os.path.dirname(res["subset_dir"])))
+    expected = res["checksum_list"].pop("expected")
+    e0 = runfiles.read_ground_truth(derived_root, subset_id)
+    want = decl["sources"][E0_SOURCE[subset_id] + "_sha256"]
+    if e0["record_sha256"] != want:
+        raise ValueError("%s: the E0 record digests to %s, the declaration says %s"
+                         % (subset_id, e0["record_sha256"], want))
+    loaded = {e: load_input(derived_root, subset_id, e) for e in EXTRACTORS}
+    inputs = {e: loaded[e][2] for e in EXTRACTORS}
+    for e in EXTRACTORS:
+        if inputs[e]["templates_sha256"] != e0["record"]["inputs"][e]["templates_sha256"]:
+            raise ValueError("%s: the templates differ from those of the E0 run" % e)
+    names = sorted(expected)
+    images = load_images({e: loaded[e][0] for e in EXTRACTORS}, names)
+    genuine = matching.read_index(res["index"]["MFR"]["path"])
+    pairs = [tuple(p) for p in genuine if expected[p[0]] != expected[p[1]]]
+    for k, (rec, p) in enumerate(zip(e0["pairs"], pairs)):
+        if (rec["a"], rec["b"]) != p:
+            raise ValueError("pairs.json row %d is not the pair of the index" % k)
+    impostors = [tuple(p) for p in matching.read_index(res["index"]["MFA"]["path"])
+                 if expected[p[0]] != expected[p[1]]]
+    fingers = sorted({corpus.finger_of(n) for n in names}, key=int)
+    main = [k for k, rec in enumerate(e0["pairs"]) if rec.get("main_set")]
+    return {"res": res, "verified": verified, "e0": e0, "inputs": inputs, "names": names,
+            "images": images, "pairs": pairs, "impostors": impostors, "fingers": fingers,
+            "main": main,
+            "dataset": {"id": subset_id, "manifest": res["corpus_manifest"],
+                        "set": res["checksum_list"],
+                        "index": {k: {"name": v["name"], "sha256": v["sha256"]}
+                                  for k, v in res["index"].items()}}}

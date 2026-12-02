@@ -39,7 +39,7 @@ from PIL import Image, ImageDraw
 
 from collections import Counter
 
-from implementation.alignment import alignment, transforms
+from implementation.alignment import alignment, pixels, transforms
 from implementation.common import corpus, declarations, runfiles
 from implementation.extraction import templates
 from implementation.studies.ground_truth import ground_truth as gt
@@ -78,7 +78,7 @@ def image_agreement(gray, images, data, main_key, rows):
                "main_run_is": ("first" if first == main_key else
                                "second" if second == main_key else "neither")}
         if T1 and T2:
-            p = gp.Pair(gray, images, row["a"], row["b"], T1)
+            p = pixels.Pair(gray, images, row["a"], row["b"], T1)
             if p.ok:
                 out.update(first=p.correlation(), second=p.correlation(tuple(T2)))
         v = _verdict(out.get("first"), out.get("second"))
@@ -89,7 +89,7 @@ def image_agreement(gray, images, data, main_key, rows):
     for r in records:
         if not r["transform"]:
             continue
-        p = gp.Pair(gray, images, r["a"], r["b"], r["transform"])
+        p = pixels.Pair(gray, images, r["a"], r["b"], r["transform"])
         if not p.ok:
             continue
         g = p.correlation()
@@ -154,7 +154,7 @@ def alternatives_vs_ridge(gray, images, data):
                     if gt.disagrees(images, a, b, tuple(H), T, tol)]
             if not gaps:
                 continue
-            p = gp.Pair(gray, images, a, b, T)
+            p = pixels.Pair(gray, images, a, b, T)
             period = p.period if p.ok else None
             gap = min(gaps)
             rows.append({"run": key, "a": a, "b": b, "classes": cls,
@@ -252,7 +252,7 @@ def unstable_in_periods(gray, images, data):
     index = {(r["a"], r["b"]): k for k, r in enumerate(records)}
 
     def period(a, b, T):
-        p = gp.Pair(gray, images, a, b, tuple(T))
+        p = pixels.Pair(gray, images, a, b, tuple(T))
         return p.period if p.ok else None
 
     pair_rows = []

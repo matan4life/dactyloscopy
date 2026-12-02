@@ -24,7 +24,7 @@ import time
 import numpy as np
 
 from implementation.common import corpus, declarations, pool, runfiles, stats
-from implementation.descriptor import descriptor, filters, truth
+from implementation.descriptor import descriptor, filters, trial, truth
 from implementation.extraction import extraction, templates
 from implementation.studies.e2e3 import e2e3
 
@@ -165,9 +165,9 @@ def run(repo_root, derived_root, log=print):
     sources = declarations.check_sources(decl, repo_root, derived_root, SOURCES)
     lev = declarations.read_source(decl, repo_root, derived_root, "levels_record")
     dev = declarations.read_source(decl, repo_root, derived_root, "development_record")
-    data = e2e3.load_subset(repo_root, derived_root, SUBSET, decl, log)
+    data = templates.load_subset(repo_root, derived_root, SUBSET, decl, log)
     e0, fingers = data["e0"], data["fingers"]
-    sd = e2e3.s_d(lev)
+    sd = trial.s_d(lev)
     setting_list = settings(step0, sd)
     idx = stats.draws(decl["statistics"]["seed"], decl["statistics"]["streams"]["bootstrap"],
                       fingers)

@@ -5,7 +5,7 @@ import json
 import numpy as np
 import pytest
 
-from implementation.alignment import prefilter
+from implementation.alignment import cascades, prefilter
 from implementation.common import declarations, stats
 from implementation.studies.e2e3 import tuned
 from tests.studies.e2e3.test_e2e3 import VARIANTS, _world
@@ -70,7 +70,7 @@ def test_the_arms_at_chosen_settings_and_the_predictions():
     assert all(r["rank"] == 1 for r in rows if r["method"] == tuned.MODEL and not r["oracle"]
                and r["tau"] == "delta")
     assert len(imp) == 2 * 7
-    cells, by = tuned.success_cells(e4_rows, ["1", "2"], stats.draws(1, 1, ["1", "2"], B=50))
+    cells, by = cascades.success_cells(e4_rows, ["1", "2"], stats.draws(1, 1, ["1", "2"], B=50))
     assert cells[("exhaustive", "all", "mindtct")]["success"]["mean"] == 1.0
     med = tuned.medians(times)
     p = tuned.pays_off(cells, med, "prefilter", "20")
@@ -87,13 +87,13 @@ def test_the_direction_rule_and_the_check():
                 "mean": -0.1, "lo": -0.2, "hi": -0.05},
                {"name": "y", "extractor": "iso-extract", "holm": True, "rejected": False,
                 "mean": -0.1, "lo": -0.2, "hi": -0.05}]
-    preds = tuned.predictions_from(comps_b)
+    preds = stats.predictions_from(comps_b)
     assert preds[("x", "mindtct")] == "above 0"
     assert preds[("x", "iso-extract")] == "no prediction"
     assert preds[("y", "mindtct")] == "below 0"
     comps_a = [dict(c) for c in comps_b]
     comps_a[0].update(lo=-0.01)
-    out = tuned.check(preds, comps_a)
+    out = stats.check_predictions(preds, comps_a)
     assert out["x"]["holds"] is False and out["x"]["extractors"]["iso-extract"]["holds"] is None
     # under Holm: holds only when Holm rejects with the predicted sign
     assert out["y"]["extractors"]["mindtct"]["holds"] is True

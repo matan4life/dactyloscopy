@@ -317,7 +317,7 @@ run experiments. The rules of an experiment are in its declaration under
 - Each csv.gz must digest to the sha256 in its run record. Step 1 stops and
   lists each filter, K and extractor that lacks a row.
 - The one new computation is the ridge period of the pairs with a false
-  accept, by `gt_pilot.Pair` from the images.
+  accept, by `pixels.Pair` from the images.
 - The times come from recorded files, so they stay in `result`.
 - `make cascade` runs on fvc2002/DB1_A and refuses a dirty tree.
   `make cascade-check` runs on fvc2002/DB1_B and writes no tracked file.
@@ -343,7 +343,7 @@ run experiments. The rules of an experiment are in its declaration under
   the committed step 0 record, and the ranks of the descriptor variants from
   the recorded `genuine.csv.gz` of runs 1 and 2.
 - `make references-check` runs on fvc2002/DB1_B before approval. Its record
-  holds the direction of each prediction, by `tuned.direction`.
+  holds the direction of each prediction, by `stats.direction`.
 - `make references-step1` runs on fvc2002/DB1_A once. It needs `approved`, a
   clean tree and the committed check record, and checks its directions.
 - The timing pass runs last, alone. The times, the cascade, J4 and H1 go to

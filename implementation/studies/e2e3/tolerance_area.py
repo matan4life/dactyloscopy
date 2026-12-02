@@ -193,7 +193,7 @@ def run(repo_root, derived_root, log=print):
     decl, decl_ref = declarations.read(repo_root, tuned.DECLARATION)
     sources = declarations.check_sources(decl, repo_root, derived_root, ("levels_record",
                                                                   "e0_record_DB1_B"))
-    data = e2e3.load_subset(repo_root, derived_root, SUBSET, decl, log)
+    data = templates.load_subset(repo_root, derived_root, SUBSET, decl, log)
     fingers = data["fingers"]
     stat = decl["statistics"]
     idx = stats.draws(stat["seed"], stat["streams"]["bootstrap"], fingers)

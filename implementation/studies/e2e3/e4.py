@@ -61,7 +61,7 @@ def run_gate(repo_root, derived_root, log=print):
     if decl["step0b"]["subset"] != GATE_SUBSET:
         raise ValueError("step 0b runs on %s" % GATE_SUBSET)
     sources = declarations.check_sources(decl, repo_root, derived_root, GATE_SOURCES)
-    data = e2e3.load_subset(repo_root, derived_root, GATE_SUBSET, decl, log)
+    data = templates.load_subset(repo_root, derived_root, GATE_SUBSET, decl, log)
     e0 = data["e0"]
     tol = prefilter.gate_tolerances(decl, e0["record"], "tolerance_DB1_B")
     main = data["main"]

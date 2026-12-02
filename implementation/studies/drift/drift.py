@@ -43,9 +43,8 @@ import time
 import numpy as np
 
 from implementation.common import corpus, declarations, pool, rigid, runfiles, stats
-from implementation.descriptor import descriptor, truth
+from implementation.descriptor import descriptor, trial, truth
 from implementation.extraction import extraction, templates
-from implementation.studies.e2e3 import e2e3
 
 MODULE = "implementation/studies/drift/drift.py"
 NO_DECLARATION = ("none: a measurement after the result; the sources, the seed and the "
@@ -197,7 +196,7 @@ def _common(repo_root, derived_root, subset_id, log):
     names = ["levels_record", "e0_record_DB1_B" if subset_id.endswith("DB1_B")
              else "e0_record_DB1_A"]
     sources = declarations.check_sources(decl, repo_root, derived_root, names)
-    data = e2e3.load_subset(repo_root, derived_root, subset_id, decl, log)
+    data = templates.load_subset(repo_root, derived_root, subset_id, decl, log)
     stat = decl["statistics"]
     idx = stats.draws(stat["seed"], stat["streams"]["bootstrap"], data["fingers"])
     return decl, decl_ref, sources, data, stat, idx
@@ -554,7 +553,7 @@ def run_controlled(repo_root, derived_root, log=print, extended_recording=False,
             raise ValueError("Part 2 on %s runs from a clean tree" % subset_id)
     decl, decl_ref, sources, data, stat, idx = _common(repo_root, derived_root, subset_id, log)
     levels = declarations.read_source(decl, repo_root, derived_root, "levels_record")
-    s_d = e2e3.s_d(levels)
+    s_d = trial.s_d(levels)
     n = len(data["main"]) * 2 * len(SETTINGS) * (len(D_GRID) * len(PSI) + 1)
     log("%d comparisons on %d main-set pairs" % (n, len(data["main"])))
     _JOB.clear()

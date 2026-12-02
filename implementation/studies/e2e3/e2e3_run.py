@@ -29,7 +29,7 @@ import time
 
 import numpy as np
 
-from implementation.alignment import alignment, prefilter, transforms
+from implementation.alignment import alignment, cascades, prefilter, transforms
 from implementation.common import corpus, declarations, pool, rigid, runfiles, stats
 from implementation.descriptor import baseline, descriptor, filters, perturb, trial, truth
 from implementation.extraction import extraction, templates
@@ -550,19 +550,16 @@ def e4_tables(rows, fingers, idx):
                 "hypotheses_median": float(np.median([r["hypotheses"] for r in rs]))}
         if name != "exhaustive":
             ex = by[("exhaustive", "all", e)]
-            cell["minus_exhaustive"] = stats.paired(rs, ex, _success, fingers, idx)
+            cell["minus_exhaustive"] = stats.paired(rs, ex, cascades.success_value, fingers, idx)
         out.append(cell)
     return out, by
-
-
-def _success(r):
-    return 1.0 if r["success"] else 0.0
 
 
 def e4_versus(by, x, y, label, fingers, idx):
     out = {}
     for e in templates.EXTRACTORS:
-        out[e] = stats.paired(by[(x, label, e)], by[(y, label, e)], _success, fingers, idx)
+        out[e] = stats.paired(by[(x, label, e)], by[(y, label, e)], cascades.success_value,
+                              fingers, idx)
     return out
 
 
@@ -683,7 +680,7 @@ def run(repo_root, derived_root, subset_id=SUBSET, log=print):
                                             "record.json"))
     trial.check_levels(decl_e1, lev, lev_sha)
     decl_e1["levels"] = dict(decl_e1["levels"], joint_rows=lev["pairs"])
-    data = e2e3.load_subset(repo_root, derived_root, subset_id, decl, log)
+    data = templates.load_subset(repo_root, derived_root, subset_id, decl, log)
     e0, images, names, fingers = data["e0"], data["images"], data["names"], data["fingers"]
     tol = prefilter.gate_tolerances(decl, e0["record"], TOLERANCE_KEY[subset_id])
     d = decl["descriptor"]

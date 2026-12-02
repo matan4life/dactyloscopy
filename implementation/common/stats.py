@@ -257,3 +257,37 @@ def boot_means(values, finger_ids, n_fingers, idx):
     s = np.bincount(f, weights=v, minlength=n_fingers)
     n = np.bincount(f, minlength=n_fingers).astype(float)
     return s[idx].sum(1) / np.maximum(n[idx].sum(1), 1)
+
+
+# ------------------------------------------------------------ predictions
+def direction(c):
+    if c["lo"] is not None and c["lo"] > 0.0:
+        return "above 0"
+    if c["hi"] is not None and c["hi"] < 0.0:
+        return "below 0"
+    return "no prediction"
+
+
+def predictions_from(comps_b):
+    return {(c["name"], c["extractor"]): direction(c) for c in comps_b}
+
+
+def check_predictions(preds, comps_a):
+    """Each comparison: the predicted direction per extractor and whether it
+    holds on DB1_A; a comparison holds when every predicted extractor holds."""
+    out = {}
+    for c in comps_a:
+        want = preds[(c["name"], c["extractor"])]
+        if want == "no prediction":
+            ok = None
+        elif c["holm"]:
+            ok = bool(c["rejected"]) and ((c["mean"] > 0.0) == (want == "above 0"))
+        else:
+            ok = direction(c) == want
+        cell = out.setdefault(c["name"], {"extractors": {}})
+        cell["extractors"][c["extractor"]] = {"predicted": want, "holds": ok,
+                                              "mean": c["mean"], "lo": c["lo"], "hi": c["hi"]}
+    for cell in out.values():
+        got = [v["holds"] for v in cell["extractors"].values() if v["holds"] is not None]
+        cell["holds"] = None if not got else all(got)
+    return out
