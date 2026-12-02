@@ -25,10 +25,9 @@ import numpy as np
 
 from implementation.common import corpus, declarations, pool, runfiles, stats
 from implementation.descriptor import descriptor
-from implementation.extraction import extraction
+from implementation.extraction import extraction, templates
 from implementation.studies.development import development
 from implementation.studies.e2e3 import e2e3
-from implementation.studies.ground_truth import ground_truth as gt
 
 MODULE = "implementation/studies/e2e3/tuning.py"
 MODULES = (
@@ -73,9 +72,9 @@ def choose(cells):
 def _task(k):
     rec = _JOB["records"][k]
     a, b = rec["a"], rec["b"]
-    head = {"pair": k, "a": a, "b": b, "finger": gt.finger_of(a)}
+    head = {"pair": k, "a": a, "b": b, "finger": corpus.finger_of(a)}
     rows = []
-    for e in gt.EXTRACTORS:
+    for e in templates.EXTRACTORS:
         A, B = _JOB["images"][a][e]["all"], _JOB["images"][b][e]["all"]
         lst = _JOB["lists"][str(k)][e]["delta"]
         for side in _JOB["sides"]:
@@ -106,11 +105,11 @@ def tables(rows, setting_list, fingers, idx):
     for side, f, s1, s2 in setting_list:
         rs = by[(side, f, s2)]
         parts = [sorted([r for r in rs if r["extractor"] == e], key=lambda r: r["pair"])
-                 for e in gt.EXTRACTORS]
+                 for e in templates.EXTRACTORS]
         if [r["pair"] for r in parts[0]] != [r["pair"] for r in parts[1]]:
             raise ValueError("the extractors do not cover the same pairs")
         cell = {"side_px": side, "sigma1_factor": f, "sigma1_px": s1, "sigma2_deg": s2}
-        for e, p in zip(gt.EXTRACTORS, parts):
+        for e, p in zip(templates.EXTRACTORS, parts):
             fi = [fid[r["finger"]] for r in p]
             cell[e] = {"hit20": stats.mean_interval(stats.hits(p, 20), fi, len(fingers), idx),
                        "chance20": float(stats.chances(p, 20).mean()),

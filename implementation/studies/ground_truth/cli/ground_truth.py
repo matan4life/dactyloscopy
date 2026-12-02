@@ -12,6 +12,7 @@ when the result differs from the kept one, 2 on usage.
 import os
 import sys
 
+from implementation.extraction import templates
 from implementation.studies.ground_truth import ground_truth as gt
 
 
@@ -72,7 +73,7 @@ def main(argv):
               % (s["map"]["p95_all_px"], s["map"]["p95_smaller_overlap_half_px"],
                  s["map"]["passes"]))
         _line("eligible by the map rule", s["eligible_by_the_map_rule"])
-        for e in gt.EXTRACTORS:
+        for e in templates.EXTRACTORS:
             tp = s["true_pairs"][e]["delta"]["all"]
             _line("true pairs at delta, %s" % e, "median %s, mean %s"
                   % (tp.get("median"), tp.get("mean")))

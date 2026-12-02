@@ -26,7 +26,7 @@ import numpy as np
 
 from implementation.common import corpus, declarations, matching, pool, runfiles, stats
 from implementation.descriptor import descriptor
-from implementation.extraction import cross_extractor, extraction
+from implementation.extraction import extraction, templates
 from implementation.studies.e1 import e1_copies, e1_levels
 from implementation.studies.ground_truth import ground_truth as gt
 
@@ -269,7 +269,7 @@ def _task(task):
                 elif p2_applies(c["condition"], c["value"], variant):
                     differ, allowed, failed = check_anchors(ident[v], lists, prm, variant[0], a, da)
                 shift = float(np.hypot(*(np.asarray(row.pop("centre_b")) - c["oracle"])))
-                row.update(impression=name, finger=gt.finger_of(name), extractor=e,
+                row.update(impression=name, finger=corpus.finger_of(name), extractor=e,
                            condition=c["condition"], level=c["level"],
                            value=json.dumps(c["value"]), repeat=c["repeat"], oracle=oracle,
                            region=variant[0], angle=variant[1], centre_shift_px=shift,
@@ -288,7 +288,7 @@ def draw_copies(images, names, decl, centres):
     conds = e1_copies.conditions(decl)
     out = {}
     for ni, name in enumerate(names):
-        for ei, e in enumerate(gt.EXTRACTORS):
+        for ei, e in enumerate(templates.EXTRACTORS):
             a = images[name][e]["all"]
             perm = e1_copies.generator(seed, stream, ni, ei, "identity", 0, 0).permutation(len(a.t))
             got = []
@@ -363,7 +363,7 @@ def predictions(rows, decl, fingers, idx, variants):
     Ks = [int(k) for k in decl["record"]["K"]]
     fid = {f: k for k, f in enumerate(fingers)}
     out = {}
-    exts = gt.EXTRACTORS
+    exts = templates.EXTRACTORS
 
     # P1
     tr = _sel(rows, condition="translation")
@@ -559,13 +559,13 @@ def run(repo_root, subset_id, derived_root, log=print):
     e0 = gt.read_published(derived_root, subset_id)
     if e0["record_sha256"] != decl["levels"]["e0_record_sha256"]:
         raise ValueError("the E0 record is not the one the declaration names")
-    loaded = {e: cross_extractor._load_input(derived_root, subset_id, e) for e in gt.EXTRACTORS}
-    inputs = {e: loaded[e][2] for e in gt.EXTRACTORS}
-    for e in gt.EXTRACTORS:
+    loaded = {e: templates.load_input(derived_root, subset_id, e) for e in templates.EXTRACTORS}
+    inputs = {e: loaded[e][2] for e in templates.EXTRACTORS}
+    for e in templates.EXTRACTORS:
         if inputs[e]["templates_sha256"] != e0["record"]["inputs"][e]["templates_sha256"]:
             raise ValueError("%s: the templates differ from those of the E0 run" % e)
     names = sorted(expected)
-    images = gt.load_images({e: loaded[e][0] for e in gt.EXTRACTORS}, names)
+    images = templates.load_images({e: loaded[e][0] for e in templates.EXTRACTORS}, names)
     decl["levels"] = dict(decl["levels"], joint_rows=lev_rec["pairs"])
     prm = params(decl)
     variants = [tuple(v) for v in decl["scope"]["variants"]]
@@ -574,13 +574,13 @@ def run(repo_root, subset_id, derived_root, log=print):
     log("drawing the copies")
     describe_a, centres = {}, {}
     for name in names:
-        for e in gt.EXTRACTORS:
+        for e in templates.EXTRACTORS:
             for v, (region, angle) in enumerate(variants):
                 describe_a[(name, e, v)] = descriptor.describe(images[name][e]["all"], region,
                                                                angle, prm[0])
             centres[(name, e)] = describe_a[(name, e, 0)]["centre"]
     copies = draw_copies(images, names, decl, centres)
-    tasks = [(name, e) for name in names for e in gt.EXTRACTORS]
+    tasks = [(name, e) for name in names for e in templates.EXTRACTORS]
     _JOB.clear()
     _JOB.update(images=images, copies=copies, params=prm, variants=variants, threshold=thr,
                 describe_a=describe_a)
@@ -630,7 +630,7 @@ def run(repo_root, subset_id, derived_root, log=print):
     if over:
         stops.append("%d true anchor pairs have more correct matches than their bound" % over)
 
-    fingers = sorted({gt.finger_of(n) for n in names}, key=int)
+    fingers = sorted({corpus.finger_of(n) for n in names}, key=int)
     idx = stats.draws(decl["random"]["seed"], decl["random"]["streams"]["bootstrap"], fingers)
     Ks = [int(k) for k in decl["record"]["K"]]
     cells = tables(rows, fingers, idx, Ks)

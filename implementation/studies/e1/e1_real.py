@@ -26,7 +26,7 @@ import numpy as np
 
 from implementation.common import corpus, declarations, matching, pool, rigid, runfiles, stats
 from implementation.descriptor import descriptor
-from implementation.extraction import cross_extractor, extraction
+from implementation.extraction import extraction, templates
 from implementation.studies.e1 import e1
 from implementation.studies.ground_truth import ground_truth as gt
 
@@ -86,7 +86,7 @@ def _task(k):
     prm, variants = _JOB["params"], _JOB["variants"]
     side, tol_d, tol_a = prm
     rows, a3, drift = [], {}, {}
-    for e in gt.EXTRACTORS:
+    for e in templates.EXTRACTORS:
         A, B = _JOB["images"][a][e]["all"], _JOB["images"][b][e]["all"]
         lists = _JOB["lists"][str(k)][e]
         for region, angle in variants:
@@ -96,7 +96,7 @@ def _task(k):
             for tau in TAUS:
                 true = (true_anchors(lists[tau], da["region_minutiae"], db["region_minutiae"])
                         if out["anchor_pairs_defined"] else [])
-                rows.append({"a": a, "b": b, "finger": gt.finger_of(a), "extractor": e,
+                rows.append({"a": a, "b": b, "finger": corpus.finger_of(a), "extractor": e,
                              "region": region, "angle": angle, "tau": tau,
                              "main_set": bool(rec.get("main_set")),
                              "provenance": rec["provenance"], "tercile": rec.get("tercile"),
@@ -177,13 +177,13 @@ def run(repo_root, subset_id, derived_root, log=print):
         raise ValueError("the E1 trials were run under another declaration")
     if e1_rec["result"]["stops"]:
         raise ValueError("the E1 trials stopped: %s" % e1_rec["result"]["stops"])
-    loaded = {e: cross_extractor._load_input(derived_root, subset_id, e) for e in gt.EXTRACTORS}
-    inputs = {e: loaded[e][2] for e in gt.EXTRACTORS}
-    for e in gt.EXTRACTORS:
+    loaded = {e: templates.load_input(derived_root, subset_id, e) for e in templates.EXTRACTORS}
+    inputs = {e: loaded[e][2] for e in templates.EXTRACTORS}
+    for e in templates.EXTRACTORS:
         if inputs[e]["templates_sha256"] != e0["record"]["inputs"][e]["templates_sha256"]:
             raise ValueError("%s: the templates differ from those of the E0 run" % e)
     names = sorted(expected)
-    images = gt.load_images({e: loaded[e][0] for e in gt.EXTRACTORS}, names)
+    images = templates.load_images({e: loaded[e][0] for e in templates.EXTRACTORS}, names)
     genuine = matching.read_index(res["index"]["MFR"]["path"])
     pairs = [tuple(p) for p in genuine if expected[p[0]] != expected[p[1]]]
     for k, (rec, p) in enumerate(zip(e0["pairs"], pairs)):
@@ -229,13 +229,13 @@ def run(repo_root, subset_id, derived_root, log=print):
     if not gate_ok:
         stops.append("the from_minutia_direction gate fails")
 
-    fingers = sorted({gt.finger_of(n) for n in names}, key=int)
+    fingers = sorted({corpus.finger_of(n) for n in names}, key=int)
     idx = stats.draws(decl["random"]["seed"], decl["random"]["streams"]["bootstrap"], fingers)
     Ks = [int(k) for k in decl["record"]["K"]]
     trials = read_trials(os.path.join(e1_dir, "trials.csv.gz"))
     tables, p7_out = [], []
     for region, angle in variants:
-        for e in gt.EXTRACTORS:
+        for e in templates.EXTRACTORS:
             sel = [r for r in rows if r["region"] == region and r["angle"] == angle
                    and r["extractor"] == e]
             main = [r for r in sel if r["main_set"]]
@@ -259,7 +259,7 @@ def run(repo_root, subset_id, derived_root, log=print):
             p7_out.append(dict(p7(md, joint, fingers, idx), region=region, angle=angle,
                                extractor=e))
     drift_summary = {e: stats.summary([d[e] for d in drift if d["main_set"]])
-                     for e in gt.EXTRACTORS}
+                     for e in templates.EXTRACTORS}
 
     code, provisional = extraction.provenance()
     code["modules"] = {m: corpus.sha256_of(os.path.join(repo_root, m)) for m in MODULES}

@@ -2,7 +2,8 @@
 on made-up minutiae."""
 import numpy as np
 
-from implementation.common import rigid
+from implementation.common import corpus, rigid
+from implementation.extraction import templates
 from implementation.studies.ground_truth import ground_truth as gt
 from tests.synthetic import finger, impression
 
@@ -76,17 +77,17 @@ def test_k_min_on_subsets_of_fingers(monkeypatch):
     images = {n: None for n in names}
 
     def search_all(images, pairs, tol, keep=0, full=True):
-        return {(k, e): {"n": (int(gt.finger_of(a)) + int(gt.finger_of(b))) % 7}
-                for k, (a, b) in enumerate(pairs) for e in gt.EXTRACTORS}
+        return {(k, e): {"n": (int(corpus.finger_of(a)) + int(corpus.finger_of(b))) % 7}
+                for k, (a, b) in enumerate(pairs) for e in templates.EXTRACTORS}
     monkeypatch.setattr(gt, "search_all", search_all)
     res = {"tolerance": {e: {"position_px": 7.5, "direction_deg": 15.0}
-                         for e in gt.EXTRACTORS},
+                         for e in templates.EXTRACTORS},
            "alpha": 0.01, "k": 3.0, "grid": {"k=3 alpha=0.01": {"k_min": {}}}}
     data = {"record": {"result": res}}
     got = gd.k_min_spread(images, data, {"random": {"seed": 5}})
     assert got["of"] == 12 and got["fingers"] == 10
     assert got["impostor_pairs_per_draw"] == [45 * 4]
-    for e in gt.EXTRACTORS:
+    for e in templates.EXTRACTORS:
         assert sum(got["k_min_by_draw"][e].values()) == gd.SUBSAMPLE_DRAWS
-    small = {n: None for n in names if int(gt.finger_of(n)) <= 10}
+    small = {n: None for n in names if int(corpus.finger_of(n)) <= 10}
     assert gd.k_min_spread(small, data, {"random": {"seed": 5}}) is None

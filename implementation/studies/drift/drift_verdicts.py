@@ -27,14 +27,13 @@ import time
 import numpy as np
 
 from implementation.common import corpus, declarations, runfiles, stats
-from implementation.extraction import extraction
+from implementation.extraction import extraction, templates
 from implementation.studies.drift import drift
 from implementation.common import matching, pool
 from implementation.studies.drift import drift_checks as dk
 from implementation.studies.drift import drift_collapse as dc
 from implementation.studies.drift import drift_decompose as dd
 from implementation.studies.drift import drift_step1 as s1
-from implementation.studies.ground_truth import ground_truth as gt
 
 MODULE = "implementation/studies/drift/drift_verdicts.py"
 SUBSETS = ("fvc2002/DB1_B", "fvc2002/DB1_A")
@@ -183,7 +182,7 @@ def p1(col, nf, idx):
     ratio = np.where(col["true_a"] > 0, col["G"] / np.where(col["true_a"] > 0, col["true_a"], 1),
                      np.nan)
     for s in drift.SETTINGS:
-        for e in gt.EXTRACTORS:
+        for e in templates.EXTRACTORS:
             for d in P1_D:
                 m = _sel(col, setting=s[0], extractor=e, natural=False, d=d)
                 c = per_pair_ci(ratio[m], col["pair"][m], col["f"][m], nf, idx)
@@ -200,7 +199,7 @@ def p2(col, nf, idx):
     ratio = np.where(col["true_a"] > 0, col["G"] / np.where(col["true_a"] > 0, col["true_a"], 1),
                      np.nan)
     for s in SQUARES:
-        for e in gt.EXTRACTORS:
+        for e in templates.EXTRACTORS:
             for d in P2_D:
                 for group, psis in (("axes", AXES), ("diagonals", DIAGONALS)):
                     m = _sel(col, setting=s, extractor=e, natural=False, d=d, psi=psis)
@@ -218,7 +217,7 @@ def _curves(col):
     out = []
     for s in drift.SETTINGS:
         for natural in (False, True):
-            for e in gt.EXTRACTORS:
+            for e in templates.EXTRACTORS:
                 out.append(((s[0], natural, e), _sel(col, setting=s[0], natural=natural,
                                                      extractor=e)))
     return out
@@ -280,7 +279,7 @@ def p6(col, mc):
 def p7_p8(col, mc, nf, idx):
     c7, c8, ok7, ok8 = [], [], True, True
     for s in drift.SETTINGS:
-        for e in gt.EXTRACTORS:
+        for e in templates.EXTRACTORS:
             mean = {}
             for d in (0.0, 80.0):
                 m = _sel(col, setting=s[0], extractor=e, natural=False, d=d)
@@ -313,7 +312,7 @@ def p7_p8(col, mc, nf, idx):
 def p11_p16_p17(col, nf, idx):
     c11, c16, c17 = [], [], []
     ok11 = ok16 = ok17 = True
-    for e in gt.EXTRACTORS:
+    for e in templates.EXTRACTORS:
         short, eps, over = {}, {}, {}
         for s in drift.SETTINGS:
             m = _sel(col, setting=s[0], extractor=e, natural=False)
@@ -358,7 +357,7 @@ def p13(col, mc):
 
 def p18(pairs):
     cells, ok = [], True
-    for e in gt.EXTRACTORS:
+    for e in templates.EXTRACTORS:
         rho = {}
         for s in drift.STEP1D_SETTINGS:
             rs = [r for r in pairs if r["extractor"] == e and r["setting"] == s]

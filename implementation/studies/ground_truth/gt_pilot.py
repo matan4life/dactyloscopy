@@ -27,7 +27,7 @@ import numpy as np
 from PIL import Image
 
 from implementation.common import corpus, declarations, runfiles
-from implementation.extraction import cross_extractor
+from implementation.extraction import templates
 from implementation.studies.ground_truth import ground_truth as gt
 from implementation.common import matching, rigid
 from implementation.studies.ground_truth.gt_audit import _affine
@@ -81,7 +81,7 @@ def _move(arr, T, height_a, shape_b, nearest=False):
 
 
 def pixel_foreground(entry, shape):
-    m = np.kron(entry["fg"], np.ones((gt.BLOCK, gt.BLOCK), bool))
+    m = np.kron(entry["fg"], np.ones((templates.BLOCK, templates.BLOCK), bool))
     return m[:shape[0], :shape[1]]
 
 
@@ -176,14 +176,14 @@ def run(repo_root, subset_id, derived_root):
     res = matching.resolve(repo_root, subset_id)
     corpus.verify_images(res)
     names = sorted(res["checksum_list"]["expected"])
-    dirs = {e: cross_extractor._load_input(derived_root, subset_id, e)[0]
-            for e in gt.EXTRACTORS}
-    images = gt.load_images(dirs, names)
+    dirs = {e: templates.load_input(derived_root, subset_id, e)[0]
+            for e in templates.EXTRACTORS}
+    images = templates.load_images(dirs, names)
     gray = {n: np.asarray(Image.open(os.path.join(res["subset_dir"], n)).convert("L"),
                           np.float64) for n in names}
 
     per_pair, skipped = [], 0
-    patches = {e: {"true": [], "second": {}} for e in gt.EXTRACTORS}
+    patches = {e: {"true": [], "second": {}} for e in templates.EXTRACTORS}
     for k, r in enumerate(records):
         if not r["provenance"]:
             continue
@@ -195,7 +195,7 @@ def run(repo_root, subset_id, derived_root):
                "period_px": p.period, "zone_pixels": int(p.zone.sum()),
                "ncc": p.correlation(), "ncc_shifted": p.correlation(p.shifted())}
         per_pair.append(row)
-        for e in gt.EXTRACTORS:
+        for e in templates.EXTRACTORS:
             A, B = images[r["a"]][e]["all"], images[r["b"]][e]["all"]
             TA = rigid.apply(p.T, A.p) if len(A.p) else np.zeros((0, 2))
             for i, j in lists[str(k)][e]["delta"]:
@@ -211,7 +211,7 @@ def run(repo_root, subset_id, derived_root):
                     _patch_ncc(own, p.patch(B.p[j2], False)))
 
     impostors = [(a, b) for k, a in enumerate(names) for b in names[k + 1:]
-                 if gt.finger_of(a) != gt.finger_of(b)]
+                 if corpus.finger_of(a) != corpus.finger_of(b)]
     found = gt.search_all(images, impostors, tol, keep=0)
     imp = []
     for k, (a, b) in enumerate(impostors):
@@ -241,7 +241,7 @@ def run(repo_root, subset_id, derived_root):
                             b: _sep(patches[e]["true"], v) for b, v in
                             sorted(patches[e]["second"].items(),
                                    key=lambda kv: float(kv[0]))}}
-                    for e in gt.EXTRACTORS},
+                    for e in templates.EXTRACTORS},
         "period_px": gt.dist([r["period_px"] for r in per_pair]),
     }
     code, provisional = gt.extraction.provenance()

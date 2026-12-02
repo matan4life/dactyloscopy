@@ -25,11 +25,10 @@ import numpy as np
 from implementation.alignment import alignment, prefilter
 from implementation.common import corpus, declarations, pool, rigid, runfiles, stats
 from implementation.descriptor import baseline, descriptor
-from implementation.extraction import extraction
+from implementation.extraction import extraction, templates
 from implementation.studies.e1 import e1_real
 from implementation.studies.e2e3 import e2e3, e4
 from implementation.studies.e2e3 import e2e3_run as run1
-from implementation.studies.ground_truth import ground_truth as gt
 
 DECLARATION = "experiments/E2E3-DB1A-tuned.toml"
 MODULE = "implementation/studies/e2e3/tuned.py"
@@ -86,10 +85,10 @@ def baseline_settings(step0):
 def _grid_task(k):
     rec = _JOB["records"][k]
     a, b = rec["a"], rec["b"]
-    head = {"pair": k, "a": a, "b": b, "finger": gt.finger_of(a)}
+    head = {"pair": k, "a": a, "b": b, "finger": corpus.finger_of(a)}
     rows = []
     sides = [side_key(s) for s in _JOB["step0"]["square_side_px"]]
-    for e in gt.EXTRACTORS:
+    for e in templates.EXTRACTORS:
         A, B = _JOB["images"][a][e]["all"], _JOB["images"][b][e]["all"]
         lst = _JOB["lists"][str(k)][e]["delta"]
         for region in ("square", "disk"):
@@ -142,12 +141,12 @@ def grid_cells(rows, method, order, fingers, idx):
     for key in order:
         rs = by[key]
         parts = [sorted([r for r in rs if r["extractor"] == e], key=lambda r: r["pair"])
-                 for e in gt.EXTRACTORS]
+                 for e in templates.EXTRACTORS]
         h = np.mean([stats.hits(p, 20) for p in parts], axis=0)
         boot = stats.boot_mean(h, stats.fid(parts[0], fingers), len(fingers), idx)
         cell = {"setting": list(key), "hit20_mean_of_extractors": float(h.mean()),
                 "hit20_mean_interval": stats.interval(float(h.mean()), boot)}
-        for e, p in zip(gt.EXTRACTORS, parts):
+        for e, p in zip(templates.EXTRACTORS, parts):
             cell[e] = {"hit20": float(stats.hits(p, 20).mean()),
                        "chance20": float(stats.chances(p, 20).mean())}
         cells.append(cell)
@@ -184,11 +183,11 @@ def _genuine_task(k):
     rec = _JOB["records"][k]
     a, b = rec["a"], rec["b"]
     S = _JOB["settings"]
-    head = {"pair": k, "a": a, "b": b, "finger": gt.finger_of(a),
+    head = {"pair": k, "a": a, "b": b, "finger": corpus.finger_of(a),
             "main_set": bool(rec.get("main_set")), "provenance": rec["provenance"],
             "tercile": rec.get("tercile")}
     rows, a3, drift = [], {}, {}
-    for e in gt.EXTRACTORS:
+    for e in templates.EXTRACTORS:
         A, B = _JOB["images"][a][e]["all"], _JOB["images"][b][e]["all"]
         lists = _JOB["lists"][str(k)][e]
 
@@ -235,9 +234,9 @@ def _genuine_task(k):
 def _impostor_task(q):
     a, b = _JOB["impostors"][q]
     S = _JOB["settings"]
-    head = {"a": a, "b": b, "finger_a": gt.finger_of(a), "finger_b": gt.finger_of(b)}
+    head = {"a": a, "b": b, "finger_a": corpus.finger_of(a), "finger_b": corpus.finger_of(b)}
     rows = []
-    for e in gt.EXTRACTORS:
+    for e in templates.EXTRACTORS:
         A, B = _JOB["images"][a][e]["all"], _JOB["images"][b][e]["all"]
         for region, angle in _JOB["variants"]:
             m = method_of(region, angle)
@@ -307,9 +306,9 @@ def _e4_rows(k, specs, labels_of):
     list. `labels_of(name)` gives the [(label, K)] of a filter."""
     rec = _JOB["records"][k]
     a, b = rec["a"], rec["b"]
-    head = {"pair": k, "a": a, "b": b, "finger": gt.finger_of(a)}
+    head = {"pair": k, "a": a, "b": b, "finger": corpus.finger_of(a)}
     rows = []
-    for ei, e in enumerate(gt.EXTRACTORS):
+    for ei, e in enumerate(templates.EXTRACTORS):
         A, B = _JOB["images"][a][e]["all"], _JOB["images"][b][e]["all"]
         Aal, Bal = _JOB["images"][a][e]["align"], _JOB["images"][b][e]["align"]
         ma, mb = e4.align_map(_JOB["images"], a, e), e4.align_map(_JOB["images"], b, e)
@@ -337,7 +336,7 @@ def _e4_times(k, specs, labels_of, keep):
     rec = _JOB["records"][k]
     a, b = rec["a"], rec["b"]
     clock = time.perf_counter_ns
-    for ei, e in enumerate(gt.EXTRACTORS):
+    for ei, e in enumerate(templates.EXTRACTORS):
         A, B = _JOB["images"][a][e]["all"], _JOB["images"][b][e]["all"]
         Aal, Bal = _JOB["images"][a][e]["align"], _JOB["images"][b][e]["align"]
         ma, mb = e4.align_map(_JOB["images"], a, e), e4.align_map(_JOB["images"], b, e)
@@ -420,7 +419,7 @@ def pays_off(cells, med, name, label):
     success does not lie below 0, and the median total time is below the
     exhaustive one."""
     out = {}
-    for e in gt.EXTRACTORS:
+    for e in templates.EXTRACTORS:
         d = cells[(name, label, e)]["minus_exhaustive"]
         t, x = med[(name, label, e)]["total_ns"]["median"], med[("exhaustive", "all", e)][
             "total_ns"]["median"]
@@ -472,7 +471,8 @@ def evaluate(data, S, pre, decl, tol, log):
                                         "holds": med is not None and med < tol[e][1]}
     res = {"pairs": len(e0["pairs"]), "pairs_with_ground_truth": len(with_gt),
            "main_set": len(main), "impostor_pairs": len(data["impostors"]), "a3_gate": gate,
-           "centroid_drift_px": {e: stats.summary([x[e] for x in drift]) for e in gt.EXTRACTORS}}
+           "centroid_drift_px": {e: stats.summary([x[e] for x in drift])
+                                 for e in templates.EXTRACTORS}}
     res["genuine"] = run1.genuine_tables(rows, fingers, idx)
     res["oracle_gain"] = run1.gains(rows, [method_of(*v) for v in variants] + ["baseline"],
                                     fingers, idx)
@@ -500,7 +500,7 @@ def evaluate(data, S, pre, decl, tol, log):
 def comparisons(res):
     """Each comparison of [step1.comparisons], per extractor."""
     out = []
-    for e in gt.EXTRACTORS:
+    for e in templates.EXTRACTORS:
         v = res["versus"]["model_minus_baseline"][e]
         for K in ("20", "1"):
             out.append(dict(name="model_minus_baseline hit@%s" % K, extractor=e, holm=False,
@@ -568,10 +568,10 @@ def choose_prefilter(s_cells, s_med, sides, k_list, per_side):
         for n_k, K in enumerate(k_list):
             label = e4.k_label(K)
             succ = float(np.mean([s_cells[(name, label, e)]["success"]["mean"]
-                                  for e in gt.EXTRACTORS]))
+                                  for e in templates.EXTRACTORS]))
             faster = all(s_med[(name, label, e)]["total_ns"]["median"]
                          < s_med[("exhaustive", "all", e)]["total_ns"]["median"]
-                         for e in gt.EXTRACTORS)
+                         for e in templates.EXTRACTORS)
             options.append({"side_px": s, "K": label, "success_mean_of_extractors": succ,
                             "faster": faster, "order": (n_side, n_k)})
     fast = [o for o in options if o["faster"]]
@@ -746,7 +746,8 @@ def run_step1(repo_root, derived_root, log=print):
     preds = {(p["name"], p["extractor"]): p["predicted"] for p in r0["predictions"]}
     checked = check(preds, res["comparisons"])
     g = {(c["method"], c["oracle"], c["extractor"]): c for c in res["genuine"]}
-    p1 = {e: g[(MODEL, False, e)]["main_set"]["hit_minus_chance"]["20"] for e in gt.EXTRACTORS}
+    p1 = {e: g[(MODEL, False,
+                e)]["main_set"]["hit_minus_chance"]["20"] for e in templates.EXTRACTORS}
     res["predictions"] = {"P1": {"cells": p1, "holds": all(stats.above(c) for c in p1.values())},
                           "comparisons": checked}
     stops = [] if all(x["holds"] for x in res["a3_gate"].values()) else [

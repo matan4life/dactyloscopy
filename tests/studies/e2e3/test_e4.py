@@ -2,8 +2,8 @@
 import numpy as np
 
 from implementation.common import declarations, rigid
+from implementation.extraction import templates
 from implementation.studies.e2e3 import e2e3, e4
-from implementation.studies.ground_truth import ground_truth
 
 PUBLISHED = (160.0, 9.0, 48.0)
 
@@ -12,7 +12,7 @@ def _image(m, kinds):
     return {"height": 400, "fg": np.ones((50, 50), bool),
             "mindtct": {"all": m, "align": m, "kind": kinds},
             "iso-extract": {"all": m, "align": rigid.subset(m, np.array(
-                [k in ground_truth.TYPED for k in kinds])), "kind": kinds}}
+                [k in templates.TYPED for k in kinds])), "kind": kinds}}
 
 
 def _pair(seed=6, n=40):

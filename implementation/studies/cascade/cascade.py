@@ -26,9 +26,8 @@ import time
 import numpy as np
 
 from implementation.common import corpus, declarations, pool, runfiles, stats
-from implementation.extraction import extraction
+from implementation.extraction import extraction, templates
 from implementation.studies.e2e3 import e2e3, e4
-from implementation.studies.ground_truth import ground_truth as gt
 
 DECLARATION = "experiments/CASCADE-DB1A.toml"
 MODULE = "implementation/studies/cascade/cascade.py"
@@ -67,8 +66,8 @@ def k_min_levels(decl, e0_record, subset_id):
     out = {}
     for level, values in want.items():
         key = "k=%g %s" % (res["k"], level.replace(" ", "="))
-        got = {e: int(res["grid"][key]["k_min"][e]) for e in gt.EXTRACTORS}
-        if got != {e: int(values[e]) for e in gt.EXTRACTORS}:
+        got = {e: int(res["grid"][key]["k_min"][e]) for e in templates.EXTRACTORS}
+        if got != {e: int(values[e]) for e in templates.EXTRACTORS}:
             raise ValueError("k_min at %s: the E0 record says %s, the declaration %s"
                              % (key, got, values))
         out[level] = got
@@ -128,7 +127,7 @@ def assemble(runs, pairs, main, labels):
     rows = []
     for k in main:
         a, b = pairs[k]["a"], pairs[k]["b"]
-        for e in gt.EXTRACTORS:
+        for e in templates.EXTRACTORS:
             ex = {}
             for run in runs:
                 key = ("exhaustive", "all", e, k)
@@ -265,7 +264,7 @@ def payoff_list(cs, main):
     for c in cs:
         if c["level"] == main:
             by.setdefault((c["filter"], c["list"]), []).append(c["pays_off"])
-    return [list(k) for k, v in by.items() if len(v) == len(gt.EXTRACTORS) and all(v)]
+    return [list(k) for k, v in by.items() if len(v) == len(templates.EXTRACTORS) and all(v)]
 
 
 def _both(per):
@@ -288,9 +287,9 @@ def predictions(cs, main):
     out["C1"]["holds"] = out["C1"]["extractors"]["mindtct"]["holds"]
     out["C2"] = _both({e: {"share": m(e)["false_accepts"]["share"],
                            "holds": m(e)["false_accepts"]["share"] > C2_SHARE}
-                       for e in gt.EXTRACTORS})
+                       for e in templates.EXTRACTORS})
     per = {}
-    for e in gt.EXTRACTORS:
+    for e in templates.EXTRACTORS:
         fa, one = m(e)["false_accepts"]["count"], m(e)["one_ridge"]
         per[e] = {"false_accepts": fa, "about_one_ridge": one["count"],
                   "share": one["share_of_false_accepts"],
@@ -300,7 +299,7 @@ def predictions(cs, main):
                            "baseline_mean_ns": c[("baseline", "20", e)]["time_ns"]["mean"],
                            "holds": m(e)["time_ns"]["mean"]
                            >= c[("baseline", "20", e)]["time_ns"]["mean"]}
-                       for e in gt.EXTRACTORS})
+                       for e in templates.EXTRACTORS})
     return out
 
 
@@ -356,7 +355,7 @@ def figure(cs, ex, main, title):
         out.append('<text x="%.1f" y="44" fill="#191919">%s</text>' % (lx + 12, name))
         lx += 24 + 8 * len(name)
     out.append('<text x="%.1f" y="44" fill="#191919">&#215; exhaustive</text>' % (lx + 4))
-    for p, e in enumerate(gt.EXTRACTORS):
+    for p, e in enumerate(templates.EXTRACTORS):
         ox = L + p * (pw + gap)
 
         def X(v):

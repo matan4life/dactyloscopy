@@ -41,7 +41,7 @@ from collections import Counter
 
 from implementation.alignment import alignment
 from implementation.common import corpus, declarations, runfiles
-from implementation.extraction import cross_extractor
+from implementation.extraction import templates
 from implementation.studies.ground_truth import ground_truth as gt
 from implementation.common import matching, rigid
 from implementation.studies.ground_truth import gt_audit
@@ -141,15 +141,15 @@ def alternatives_vs_ridge(gray, images, data):
         for key, k in items:
             a, b = pairs[k]
             kmin = grid[key]["k_min"]
-            g = {e: found[(local[k], e)] for e in gt.EXTRACTORS}
+            g = {e: found[(local[k], e)] for e in templates.EXTRACTORS}
             cls = {e: alignment.edge_class(g[e]["n"], g[e]["n2"], kmin[e])
-                   for e in gt.EXTRACTORS}
-            reliable = [e for e in gt.EXTRACTORS if cls[e] == "reliable"]
+                   for e in templates.EXTRACTORS}
+            reliable = [e for e in templates.EXTRACTORS if cls[e] == "reliable"]
             if not reliable:
                 continue
-            e0 = max(reliable, key=lambda e: (g[e]["n"], -gt.EXTRACTORS.index(e)))
+            e0 = max(reliable, key=lambda e: (g[e]["n"], -templates.EXTRACTORS.index(e)))
             T, _, _ = gt.joint(images, a, b, g[e0]["T"], tol)
-            against = [H for e in gt.EXTRACTORS for H in gt.strong(g[e], kmin[e])]
+            against = [H for e in templates.EXTRACTORS for H in gt.strong(g[e], kmin[e])]
             gaps = [gt.apart(images, a, b, T, tuple(H)) for H in against
                     if gt.disagrees(images, a, b, tuple(H), T, tol)]
             if not gaps:
@@ -327,39 +327,39 @@ def k_min_spread(images, data, decl):
     """Point 9."""
     res = data["record"]["result"]
     names = sorted(images)
-    fingers = sorted({gt.finger_of(n) for n in names})
+    fingers = sorted({corpus.finger_of(n) for n in names})
     if len(fingers) <= SUBSAMPLE_FINGERS:
         return None
     tol = {e: (v["position_px"], v["direction_deg"]) for e, v in res["tolerance"].items()}
     impostors = [(a, b) for k, a in enumerate(names) for b in names[k + 1:]
-                 if gt.finger_of(a) != gt.finger_of(b)]
+                 if corpus.finger_of(a) != corpus.finger_of(b)]
     found = gt.search_all(images, impostors, tol, full=False)
     counts = {e: np.array([found[(k, e)]["n"] for k in range(len(impostors))])
-              for e in gt.EXTRACTORS}
+              for e in templates.EXTRACTORS}
     alpha = res["alpha"]
     at = {f: i for i, f in enumerate(fingers)}
-    fa = np.array([at[gt.finger_of(a)] for a, _ in impostors])
-    fb = np.array([at[gt.finger_of(b)] for _, b in impostors])
+    fa = np.array([at[corpus.finger_of(a)] for a, _ in impostors])
+    fb = np.array([at[corpus.finger_of(b)] for _, b in impostors])
     seed = [decl["random"]["seed"], 2]
     rng = np.random.default_rng(seed)
-    draws = {e: [] for e in gt.EXTRACTORS}
+    draws = {e: [] for e in templates.EXTRACTORS}
     sizes = set()
     for _ in range(SUBSAMPLE_DRAWS):
         chosen = np.zeros(len(fingers), bool)
         chosen[rng.choice(len(fingers), SUBSAMPLE_FINGERS, replace=False)] = True
         mask = chosen[fa] & chosen[fb]
         sizes.add(int(mask.sum()))
-        for e in gt.EXTRACTORS:
+        for e in templates.EXTRACTORS:
             draws[e].append(alignment.k_min(counts[e][mask], alpha))
     return {"fingers": SUBSAMPLE_FINGERS, "of": len(fingers), "draws": SUBSAMPLE_DRAWS,
             "seed": seed, "alpha": alpha, "impostor_pairs_per_draw": sorted(sizes),
             "k_min_of_the_whole_subset": {e: alignment.k_min(counts[e], alpha)
-                                          for e in gt.EXTRACTORS},
+                                          for e in templates.EXTRACTORS},
             "k_min_of_the_run": res["grid"][_main_key(res)]["k_min"],
-            "k_min_by_draw": {e: gt.histogram(draws[e]) for e in gt.EXTRACTORS},
+            "k_min_by_draw": {e: gt.histogram(draws[e]) for e in templates.EXTRACTORS},
             "k_min_central_95": {e: [float(np.percentile(draws[e], 2.5)),
                                      float(np.percentile(draws[e], 97.5))]
-                                 for e in gt.EXTRACTORS}}
+                                 for e in templates.EXTRACTORS}}
 
 
 def _load(repo_root, subset_id, derived_root):
@@ -389,20 +389,20 @@ def unstable(images, data):
             tol = gt.tolerances({e: (v["position_px"], v["direction_deg"])
                                  for e, v in grid[key]["tolerance"].items()})
             kmin = grid[key]["k_min"]
-            best = {e: p["per_extractor"][e]["best_transform"] for e in gt.EXTRACTORS}
+            best = {e: p["per_extractor"][e]["best_transform"] for e in templates.EXTRACTORS}
             zone_pts = gt.zone(images, a, b, tuple(p["transform"] or best["mindtct"]))
             entry = {"edge_status": p["edge_status"], "provenance": p["provenance"],
                      "edge_from": p["edge_from"], "k_min": kmin,
                      "per_extractor": {e: {f: p["per_extractor"][e][f]
                                            for f in ("n_star", "n2", "class")}
-                                       for e in gt.EXTRACTORS}}
-            if all(best[e] for e in gt.EXTRACTORS):
+                                       for e in templates.EXTRACTORS}}
+            if all(best[e] for e in templates.EXTRACTORS):
                 d = rigid.displacement(tuple(best["mindtct"]), tuple(best["iso-extract"]),
                                        zone_pts)
                 entry["extractors_apart_px"] = float(np.median(d)) if len(d) else None
                 ex = {}
                 for one, other in (("iso-extract", "mindtct"), ("mindtct", "iso-extract")):
-                    for e in gt.EXTRACTORS:
+                    for e in templates.EXTRACTORS:
                         A, B = images[a][e]["align"], images[b][e]["align"]
                         ex["%s against %s, on %s" % (one, other, e)] = rigid.exclusive(
                             rigid.match(tuple(best[one]), A, B, *tol[e]),
@@ -417,7 +417,7 @@ def unstable(images, data):
 
 
 def _panel(gray, dirs, a, b, T, caption):
-    mins = [rigid.minutiae(cross_extractor.read_mindtct(
+    mins = [rigid.minutiae(templates.read_mindtct(
         dirs["mindtct"], os.path.splitext(n)[0])[0]) for n in (a, b)]
     return gt_audit.overlay(gray[a], gray[b], tuple(T), mins[0], mins[1], caption)
 
@@ -443,18 +443,18 @@ def position_only(images, data, decl):
     keys = ["delta"] + ["%g" % v for v in taus[1:]]
     names = sorted(images)
     rng = np.random.default_rng([decl["random"]["seed"], 1])
-    true = {e: {key: [] for key in keys} for e in gt.EXTRACTORS}
-    rule = {e: {key: [] for key in keys} for e in gt.EXTRACTORS}
-    chance = {e: {key: [] for key in keys} for e in gt.EXTRACTORS}
+    true = {e: {key: [] for key in keys} for e in templates.EXTRACTORS}
+    rule = {e: {key: [] for key in keys} for e in templates.EXTRACTORS}
+    chance = {e: {key: [] for key in keys} for e in templates.EXTRACTORS}
     for r in data["pairs"]:
         if not r["provenance"]:
             continue
         a, b, T = r["a"], r["b"], tuple(r["transform"])
-        others = [n for n in names if gt.finger_of(n) != gt.finger_of(a)]
+        others = [n for n in names if corpus.finger_of(n) != corpus.finger_of(a)]
         other = others[int(rng.integers(len(others)))]
-        for e in gt.EXTRACTORS:
+        for e in templates.EXTRACTORS:
             A, B, C = (images[n][e]["all"] for n in (a, b, other))
-            C = rigid.subset(C, gt.in_foreground(images[b], rigid.apply(T, C.p)))
+            C = rigid.subset(C, templates.in_foreground(images[b], rigid.apply(T, C.p)))
             for tau, key in zip(taus, keys):
                 true[e][key].append(len(rigid.match(T, A, B, tau)))
                 rule[e][key].append(r["per_extractor"][e]["true_pairs"][key])
@@ -465,7 +465,7 @@ def position_only(images, data, decl):
         "contamination_share_by_position": (float(np.mean(chance[e][key])
                                                   / np.mean(true[e][key]))
                                             if np.mean(true[e][key]) else None)}
-        for key in keys} for e in gt.EXTRACTORS}
+        for key in keys} for e in templates.EXTRACTORS}
 
 
 def run(repo_root, subset_id, derived_root):
@@ -474,9 +474,9 @@ def run(repo_root, subset_id, derived_root):
     res = matching.resolve(repo_root, subset_id)
     corpus.verify_images(res)
     names = sorted(res["checksum_list"]["expected"])
-    dirs = {e: cross_extractor._load_input(derived_root, subset_id, e)[0]
-            for e in gt.EXTRACTORS}
-    images = gt.load_images(dirs, names)
+    dirs = {e: templates.load_input(derived_root, subset_id, e)[0]
+            for e in templates.EXTRACTORS}
+    images = templates.load_images(dirs, names)
     out = os.path.join(derived_root, "recs", "diagnose", subset_id.replace("/", "_"))
     os.makedirs(os.path.join(out, "overlays"), exist_ok=True)
 

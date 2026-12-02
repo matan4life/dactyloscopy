@@ -7,8 +7,8 @@ the declaration, or when the templates differ from those of the E0 run.
 import math
 import os
 
-from implementation.common import matching
-from implementation.extraction import cross_extractor
+from implementation.common import corpus, matching
+from implementation.extraction import templates
 from implementation.studies.ground_truth import ground_truth as gt
 
 DECLARATION = "experiments/E2E3-DB1A.toml"
@@ -39,13 +39,13 @@ def load_subset(repo_root, derived_root, subset_id, decl, log=print):
     if e0["record_sha256"] != want:
         raise ValueError("%s: the E0 record digests to %s, the declaration says %s"
                          % (subset_id, e0["record_sha256"], want))
-    loaded = {e: cross_extractor._load_input(derived_root, subset_id, e) for e in gt.EXTRACTORS}
-    inputs = {e: loaded[e][2] for e in gt.EXTRACTORS}
-    for e in gt.EXTRACTORS:
+    loaded = {e: templates.load_input(derived_root, subset_id, e) for e in templates.EXTRACTORS}
+    inputs = {e: loaded[e][2] for e in templates.EXTRACTORS}
+    for e in templates.EXTRACTORS:
         if inputs[e]["templates_sha256"] != e0["record"]["inputs"][e]["templates_sha256"]:
             raise ValueError("%s: the templates differ from those of the E0 run" % e)
     names = sorted(expected)
-    images = gt.load_images({e: loaded[e][0] for e in gt.EXTRACTORS}, names)
+    images = templates.load_images({e: loaded[e][0] for e in templates.EXTRACTORS}, names)
     genuine = matching.read_index(res["index"]["MFR"]["path"])
     pairs = [tuple(p) for p in genuine if expected[p[0]] != expected[p[1]]]
     for k, (rec, p) in enumerate(zip(e0["pairs"], pairs)):
@@ -53,7 +53,7 @@ def load_subset(repo_root, derived_root, subset_id, decl, log=print):
             raise ValueError("pairs.json row %d is not the pair of the index" % k)
     impostors = [tuple(p) for p in matching.read_index(res["index"]["MFA"]["path"])
                  if expected[p[0]] != expected[p[1]]]
-    fingers = sorted({gt.finger_of(n) for n in names}, key=int)
+    fingers = sorted({corpus.finger_of(n) for n in names}, key=int)
     main = [k for k, rec in enumerate(e0["pairs"]) if rec.get("main_set")]
     return {"res": res, "verified": verified, "e0": e0, "inputs": inputs, "names": names,
             "images": images, "pairs": pairs, "impostors": impostors, "fingers": fingers,

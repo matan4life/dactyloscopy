@@ -25,7 +25,7 @@ import numpy as np
 from implementation.alignment import prefilter
 from implementation.common import corpus, declarations, pool, rigid, runfiles
 from implementation.descriptor import baseline, descriptor
-from implementation.extraction import extraction
+from implementation.extraction import extraction, templates
 from implementation.studies.development import diagnosis
 from implementation.studies.e2e3 import e2e3
 from implementation.studies.ground_truth import ground_truth as gt
@@ -47,7 +47,7 @@ def align_map(images, name, e):
     or -1."""
     kinds = images[name][e]["kind"]
     if e == "iso-extract":
-        keep = np.array([k in gt.TYPED for k in kinds], bool)
+        keep = np.array([k in templates.TYPED for k in kinds], bool)
     else:
         keep = np.ones(len(kinds), bool)
     out = np.full(len(kinds), -1, np.int64)
@@ -140,7 +140,7 @@ def success(images, a, b, T, T_gt, limit):
 def _gate_task(k):
     rec = _JOB["records"][k]
     out = []
-    for e in gt.EXTRACTORS:
+    for e in templates.EXTRACTORS:
         A = _JOB["images"][rec["a"]][e]["align"]
         B = _JOB["images"][rec["b"]][e]["align"]
         ii, jj = prefilter.every_pair(len(A.t), len(B.t))
@@ -160,7 +160,7 @@ def gate_tolerances(decl, e0_record, key):
     want = decl["e4"][key]
     got = e0_record["result"]["tolerance"]
     out = {}
-    for e in gt.EXTRACTORS:
+    for e in templates.EXTRACTORS:
         t = (float(got[e]["position_px"]), float(got[e]["direction_deg"]))
         if list(t) != [float(v) for v in want[e]]:
             raise ValueError("%s: the E0 tolerances %s are not those of [e4] %s"

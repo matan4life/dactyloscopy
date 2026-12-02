@@ -12,7 +12,8 @@ import numpy as np
 import pytest
 
 from implementation.alignment import alignment
-from implementation.common import declarations, rigid
+from implementation.common import corpus, declarations, rigid
+from implementation.extraction import templates
 from implementation.studies.ground_truth import ground_truth as gt
 from tests.synthetic import finger, impression
 
@@ -35,16 +36,16 @@ def world():
             name = "%d_%d.tif" % (f, k)
             poses[name] = (psi, float(t[0]), float(t[1]))
             img = {"height": CROP, "fg": np.ones((-(-CROP // 8),) * 2, bool)}
-            for e in gt.EXTRACTORS:
+            for e in templates.EXTRACTORS:
                 m, idx = impression(rng, master, poses[name], crop=CROP)
                 img[e] = {"all": m, "align": m}
                 master_index[(name, e)] = (f, idx)
             images[name] = img
     names = sorted(images)
     pairs = [(a, b) for k, a in enumerate(names) for b in names[k + 1:]
-             if gt.finger_of(a) == gt.finger_of(b)]
+             if corpus.finger_of(a) == corpus.finger_of(b)]
     impostors = [(a, b) for k, a in enumerate(names) for b in names[k + 1:]
-                 if gt.finger_of(a) != gt.finger_of(b)]
+                 if corpus.finger_of(a) != corpus.finger_of(b)]
     decl = declarations.read(REPO, gt.DECLARATION, approved=False)[0]
     result, records, lists = gt.build(images, pairs, impostors, decl,
                                       decl["random"]["seed"], log=lambda s: None)
@@ -63,7 +64,7 @@ def test_the_widths_are_measured_and_the_grid_runs(world):
     # each impression moves a point by N(0, 1) px per axis and a direction by
     # N(0, 4) deg, so a residual has sigma sqrt(2) px and 4 sqrt(2) deg
     assert w["position_sigma_px"] == pytest.approx(np.sqrt(2), rel=0.1)
-    for e in gt.EXTRACTORS:
+    for e in templates.EXTRACTORS:
         assert w["direction"][e]["sigma_deg"] == pytest.approx(4 * np.sqrt(2), rel=0.15)
         assert r["tolerance"][e]["position_px"] == pytest.approx(3 * w["position_sigma_px"])
         assert r["tolerance"][e]["direction_deg"] == pytest.approx(
@@ -76,7 +77,7 @@ def test_the_widths_are_measured_and_the_grid_runs(world):
     assert ev["main_set"] == sum(ev["tercile_sizes"]) > 40
     assert ev["main_set"] == sum(r_["main_set"] for r_ in world["records"])
     assert all(r_["tercile"] in (1, 2, 3) for r_ in world["records"] if r_["main_set"])
-    for e in gt.EXTRACTORS:
+    for e in templates.EXTRACTORS:
         rep = r["residuals_report"][e]
         assert rep["within_tolerance"] + rep["beyond_tolerance"] == rep["pairs"]
 
@@ -119,7 +120,7 @@ def test_the_poses_are_recovered(world):
 
 def test_the_true_pairs_are_true(world):
     s = world["result"]["summary"]
-    for e in gt.EXTRACTORS:
+    for e in templates.EXTRACTORS:
         right = total = 0
         for k, r in enumerate(world["records"]):
             _, ia = world["index"][(r["a"], e)]
@@ -147,7 +148,7 @@ def test_a_planted_wrong_edge_is_caught_by_the_map(world):
     k0 = world["pairs"].index(("1_2.tif", "1_5.tif"))
     bad = rigid.compose((40.0, 30.0, 0.0), truth(world, "1_2.tif", "1_5.tif"))
     gen = copy.deepcopy(gen)
-    for e in gt.EXTRACTORS:
+    for e in templates.EXTRACTORS:
         gen[(k0, e)].update(T=bad, n=50, n2=0, candidates=[])
     recs, _, _ = gt.evaluate(world["images"], world["pairs"], gen, kmin, tol,
                              world["decl"], 1)
@@ -168,7 +169,7 @@ def test_a_planted_second_alignment_is_ambiguous_and_the_map_resolves_it(world):
     kmin = world["result"]["summary"]["k_min"]
     k1 = world["pairs"].index(("1_3.tif", "1_7.tif"))
     gen = copy.deepcopy(gen)
-    for e in gt.EXTRACTORS:
+    for e in templates.EXTRACTORS:
         g = gen[(k1, e)]
         right = {"T": g["T"], "n": g["n"], "exclusive": g["n"],
                  "matches": g["matches"]}
@@ -187,9 +188,9 @@ def test_a_planted_second_alignment_is_ambiguous_and_the_map_resolves_it(world):
 def test_the_foreground_reads_the_xyt_frame():
     img = {"height": 16, "fg": np.array([[True, False], [False, False]])}
     # the top-left block of the image: x in [0, 8), y_xyt in (8, 16]
-    assert gt.in_foreground(img, [[1, 15], [1, 9], [1, 7], [9, 15], [-1, 15]]).tolist() \
+    assert templates.in_foreground(img, [[1, 15], [1, 9], [1, 7], [9, 15], [-1, 15]]).tolist() \
         == [True, True, False, False, False]
-    assert gt.foreground_points(img).tolist() == [[4.0, 12.0]]
+    assert templates.foreground_points(img).tolist() == [[4.0, 12.0]]
 
 
 def test_the_declaration_must_be_approved(tmp_path):
@@ -229,7 +230,7 @@ def test_an_impression_on_wrong_edges_only_leaves_the_map(world):
             # only the check of each edge can catch it
             bad = rigid.compose((float(rng.uniform(30, 60)),
                                  *map(float, rng.uniform(20, 40, 2))), truth(world, a, b))
-            for e in gt.EXTRACTORS:
+            for e in templates.EXTRACTORS:
                 gen[(k, e)].update(T=bad, n=50, n2=0, candidates=[])
     recs, _, _ = gt.evaluate(world["images"], world["pairs"], gen, kmin, tol,
                              world["decl"], 1)
@@ -238,5 +239,5 @@ def test_an_impression_on_wrong_edges_only_leaves_the_map(world):
     assert all(r["provenance"] is None for r in mine)
     assert sum(r["edge_status"] == "disputed" for r in mine) >= 6
     others = [r for r in recs if "1_4.tif" not in (r["a"], r["b"])
-              and gt.finger_of(r["a"]) == "1"]
+              and corpus.finger_of(r["a"]) == "1"]
     assert all(r["provenance"] for r in others)

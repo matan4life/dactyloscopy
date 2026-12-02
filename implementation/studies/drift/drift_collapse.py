@@ -33,9 +33,8 @@ from statistics import NormalDist
 import numpy as np
 
 from implementation.common import corpus, declarations, matching, runfiles
-from implementation.extraction import extraction
+from implementation.extraction import extraction, templates
 from implementation.studies.drift import drift
-from implementation.studies.ground_truth import ground_truth as gt
 
 MODULE = "implementation/studies/drift/drift_collapse.py"
 NO_DECLARATION = ("none: a measurement after the result; the sources, the seed and the "
@@ -122,7 +121,7 @@ def curves(rows):
     groups = []
     for s in drift.SETTINGS:
         for natural in (False, True):
-            for e in gt.EXTRACTORS:
+            for e in templates.EXTRACTORS:
                 groups.append(({"setting": s[0], "natural": natural, "extractor": e},
                                [r for r in rows if r["setting"] == s[0]
                                 and r["natural"] == natural and r["extractor"] == e]))

@@ -20,7 +20,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from implementation.common import corpus, declarations
-from implementation.extraction import cross_extractor
+from implementation.extraction import templates
 from implementation.studies.ground_truth import ground_truth as gt
 from implementation.common import matching, rigid
 
@@ -46,8 +46,8 @@ def choose(records, seed):
         sorted(mo, key=lambda k: (records[k]["overlap_share"], k))[:5])
 
     def margin(r):
-        e0 = max(gt.EXTRACTORS, key=lambda e: (r["per_extractor"][e]["n_star"],
-                                                -gt.EXTRACTORS.index(e)))
+        e0 = max(templates.EXTRACTORS, key=lambda e: (r["per_extractor"][e]["n_star"],
+                                                -templates.EXTRACTORS.index(e)))
         return r["per_extractor"][e0]["margin"]
 
     edges = [k for k, r in enumerate(records) if r["edge_status"].startswith("map")]
@@ -103,8 +103,8 @@ def run(repo_root, subset_id, derived_root):
         tol = json.load(fp)["result"]["tolerance"]
     res = matching.resolve(repo_root, subset_id)
     corpus.verify_images(res)
-    dirs = {e: cross_extractor._load_input(derived_root, subset_id, e)[0]
-            for e in gt.EXTRACTORS}
+    dirs = {e: templates.load_input(derived_root, subset_id, e)[0]
+            for e in templates.EXTRACTORS}
     out_dir = os.path.join(derived_root, "recs", "audit", subset_id.replace("/", "_"))
     os.makedirs(out_dir, exist_ok=True)
     drawn = []
@@ -116,7 +116,7 @@ def run(repo_root, subset_id, derived_root):
         T = tuple(T)
         imgs = [Image.open(os.path.join(res["subset_dir"], n)).convert("L")
                 for n in (r["a"], r["b"])]
-        mins = [rigid.minutiae(cross_extractor.read_mindtct(
+        mins = [rigid.minutiae(templates.read_mindtct(
             dirs["mindtct"], os.path.splitext(n)[0])[0]) for n in (r["a"], r["b"])]
         caption = [
             "%s -> %s   [%s]" % (r["a"], r["b"], reason),
@@ -141,12 +141,12 @@ def _best_direct(r, dirs, a, b, tol):
     """For a pair without a ground truth: the best direct transform of the
     extractor with the larger N*, searched again at the tolerances."""
     from implementation.alignment import alignment
-    e0 = max(gt.EXTRACTORS, key=lambda e: (r["per_extractor"][e]["n_star"],
-                                           -gt.EXTRACTORS.index(e)))
-    read = cross_extractor.read_mindtct if e0 == "mindtct" else cross_extractor.read_iso
+    e0 = max(templates.EXTRACTORS, key=lambda e: (r["per_extractor"][e]["n_star"],
+                                                  -templates.EXTRACTORS.index(e)))
+    read = templates.read_mindtct if e0 == "mindtct" else templates.read_iso
     rows = [read(dirs[e0], os.path.splitext(n)[0])[0] for n in (a, b)]
     if e0 == "iso-extract":
-        rows = [[x for x in rs if x[3] in gt.TYPED] for rs in rows]
+        rows = [[x for x in rs if x[3] in templates.TYPED] for rs in rows]
     got = alignment.search(rigid.minutiae(rows[0]), rigid.minutiae(rows[1]),
                            tol[e0]["position_px"], tol[e0]["direction_deg"])
     return got["T"] or (0.0, 0.0, 0.0)

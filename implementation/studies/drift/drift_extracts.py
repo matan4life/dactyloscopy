@@ -22,9 +22,8 @@ import time
 import numpy as np
 
 from implementation.common import corpus, declarations, matching, runfiles, stats
-from implementation.extraction import extraction
+from implementation.extraction import extraction, templates
 from implementation.studies.drift import drift
-from implementation.studies.ground_truth import ground_truth as gt
 
 MODULE = "implementation/studies/drift/drift_extracts.py"
 NO_DECLARATION = ("none: a measurement after the result; the sources, the seed and the "
@@ -67,7 +66,7 @@ def read_sources(repo_root, derived_root):
 
 def by_direction(rows, fingers, idx):
     out = []
-    for e in gt.EXTRACTORS:
+    for e in templates.EXTRACTORS:
         for d in D:
             for group, psis in GROUPS:
                 rs = [r for r in rows if r["setting"] == SETTING and r["natural"] == "False"
@@ -93,7 +92,7 @@ def natural_bins(rows, terms):
     for t in terms:
         share[(int(t["pair"]), t["extractor"])] = _num(t["overlap_share"])
     out = []
-    for e in gt.EXTRACTORS:
+    for e in templates.EXTRACTORS:
         nat = [r for r in rows if r["setting"] == SETTING and r["natural"] == "True"
                and r["extractor"] == e]
         bins = []

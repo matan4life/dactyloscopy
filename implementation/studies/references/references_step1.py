@@ -28,12 +28,11 @@ import numpy as np
 from implementation.alignment import alignment, prefilter
 from implementation.common import corpus, declarations, pool, runfiles, stats
 from implementation.descriptor import descriptor
-from implementation.extraction import extraction
+from implementation.extraction import extraction, templates
 from implementation.references import references
 from implementation.studies.cascade import cascade
 from implementation.studies.e1 import e1_real
 from implementation.studies.e2e3 import e2e3, e4
-from implementation.studies.ground_truth import ground_truth as gt
 from implementation.studies.e2e3 import tuned
 from implementation.studies.e2e3.e2e3_run import _rank
 
@@ -78,13 +77,13 @@ def settings(decl, repo_root, derived_root):
 def k_min(e0_record):
     res = e0_record["result"]
     key = "k=%g alpha=%g" % (res["k"], res["alpha"])
-    return {e: int(res["grid"][key]["k_min"][e]) for e in gt.EXTRACTORS}
+    return {e: int(res["grid"][key]["k_min"][e]) for e in templates.EXTRACTORS}
 
 
 def tolerances(e0_record):
     got = e0_record["result"]["tolerance"]
     return {e: (float(got[e]["position_px"]), float(got[e]["direction_deg"]))
-            for e in gt.EXTRACTORS}
+            for e in templates.EXTRACTORS}
 
 
 def comparator_ranks(decl, repo_root, derived_root, subset_id, main):
@@ -109,7 +108,7 @@ def comparator_ranks(decl, repo_root, derived_root, subset_id, main):
                 "pair": k, "finger": r["finger"], "extractor": r["extractor"],
                 "n_a": int(r["n_a"]), "n_b": int(r["n_b"]), "G": int(r["G"]),
                 "rank": None if r["rank"] == "" else int(r["rank"])}
-    missing = [(n, k, e) for n, _, _ in COMPARATORS for k in main for e in gt.EXTRACTORS
+    missing = [(n, k, e) for n, _, _ in COMPARATORS for k in main for e in templates.EXTRACTORS
                if (n, k, e) not in out]
     if missing:
         raise ValueError("the recorded ranks lack %d rows, for example %s"
@@ -146,9 +145,9 @@ def _task(k):
     rec = _JOB["records"][k]
     a, b = rec["a"], rec["b"]
     images, ctx = _JOB["images"], _JOB["ctx"]
-    head = {"pair": k, "a": a, "b": b, "finger": gt.finger_of(a)}
+    head = {"pair": k, "a": a, "b": b, "finger": corpus.finger_of(a)}
     ranks, rows = [], []
-    for e in gt.EXTRACTORS:
+    for e in templates.EXTRACTORS:
         A, B = images[a][e]["all"], images[b][e]["all"]
         Aal, Bal = images[a][e]["align"], images[b][e]["align"]
         ma, mb = e4.align_map(images, a, e), e4.align_map(images, b, e)
@@ -178,7 +177,7 @@ def _timed_pair(k, keep):
     a, b = rec["a"], rec["b"]
     images, ctx = _JOB["images"], _JOB["ctx"]
     clock = time.perf_counter_ns
-    for e in gt.EXTRACTORS:
+    for e in templates.EXTRACTORS:
         A, B = images[a][e]["all"], images[b][e]["all"]
         Aal, Bal = images[a][e]["align"], images[b][e]["align"]
         ma, mb = e4.align_map(images, a, e), e4.align_map(images, b, e)
@@ -244,7 +243,7 @@ def ranking_tables(jy, comp, fingers, idx):
     """hit@K and chance of Jiang-Yau and each comparator, the paired
     differences, and the comparisons J1, J2 and J3."""
     tables, comps = [], []
-    for e in gt.EXTRACTORS:
+    for e in templates.EXTRACTORS:
         x = _by([r for r in jy if r["extractor"] == e])
         methods = [("jiang_yau", x)] + [
             (n, [comp[(n, r["pair"], e)] for r in x]) for n, _, _ in COMPARATORS]
@@ -301,7 +300,7 @@ def time_comparisons(crows, times, kmin, fingers, idx):
     comps = []
     by = {(r["filter"], r["list"], r["extractor"], r["pair"]): r for r in crows}
     tx = {(t["pair"], t["extractor"]): t["total_ns"] for t in times if t["filter"] == "exhaustive"}
-    for e in gt.EXTRACTORS:
+    for e in templates.EXTRACTORS:
         pairs = sorted(p for f, l_, x, p in by if f == "jiang_yau" and l_ == "20" and x == e)
         x = [by[("jiang_yau", "20", e, p)] for p in pairs]
         y = [by[("manuscript", "20", e, p)] for p in pairs]

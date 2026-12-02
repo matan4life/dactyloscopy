@@ -125,3 +125,11 @@ def verify_images(sub, names=None):
             raise ValueError("%s: sha256 %s, the checksum list says %s"
                              % (name, got, expected[name]))
     return len(names)
+
+
+def finger_of(name):
+    return name.split("_")[0]
+
+
+def impression_of(name):
+    return int(os.path.splitext(name)[0].split("_")[1])

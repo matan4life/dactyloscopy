@@ -44,11 +44,10 @@ import numpy as np
 
 from implementation.common import corpus, declarations, pool, rigid, runfiles, stats
 from implementation.descriptor import descriptor
-from implementation.extraction import cross_extractor, extraction
+from implementation.extraction import extraction, templates
 from implementation.studies.development import diagnosis
 from implementation.studies.e1 import e1_real
 from implementation.studies.e2e3 import e2e3
-from implementation.studies.ground_truth import ground_truth as gt
 from implementation.studies.e2e3.e2e3_run import _rank
 from implementation.studies.e2e3.tolerance_area import candidate_counts
 
@@ -105,7 +104,7 @@ def foreground_centres(img, q):
     quality of each block, and the mean quality of the foreground."""
     if not np.array_equal(q >= 1, img["fg"]):
         raise ValueError("the quality map and the E0 foreground differ")
-    pts = gt.foreground_points(img)
+    pts = templates.foreground_points(img)
     r, c = np.nonzero(img["fg"])
     w = q[r, c].astype(float)
     return pts.mean(0), (pts * w[:, None]).sum(0) / w.sum(), pts, float(w.mean())
@@ -124,16 +123,16 @@ def terms(A, B, T, fa, fb, img_a, img_b):
     tr_a = float(np.trace(np.cov(A.p.T)))
     tr_b = float(np.trace(np.cov(B.p.T)))
     s = tr_a / len(A.t) + tr_b / len(B.t)
-    out_a = int((~gt.in_foreground(img_b, rigid.apply(T, fa[2]))).sum())
-    out_b = int((~gt.in_foreground(img_a, rigid.apply(rigid.inverse(T), fb[2]))).sum())
+    out_a = int((~templates.in_foreground(img_b, rigid.apply(T, fa[2]))).sum())
+    out_b = int((~templates.in_foreground(img_a, rigid.apply(rigid.inverse(T), fb[2]))).sum())
     return {"D_x": float(D[0]), "D_y": float(D[1]), "D2": _sq(D),
             "G_x": float(G[0]), "G_y": float(G[1]), "G2": _sq(G),
             "Gq_x": float(Gq[0]), "Gq_y": float(Gq[1]), "Gq2": _sq(Gq),
             "n_a": len(A.t), "n_b": len(B.t), "trS_a": tr_a, "trS_b": tr_b, "sampling": s,
             "pred": _sq(G) + s, "pred_q": _sq(Gq) + s, "res2": _sq(D - G), "res_q2": _sq(D - Gq),
             "t_px": float(math.hypot(T[1], T[2])), "rotation_deg": abs(float(rigid.wrap(T[0]))),
-            "area_a_out_px2": out_a * gt.BLOCK * gt.BLOCK,
-            "area_b_out_px2": out_b * gt.BLOCK * gt.BLOCK,
+            "area_a_out_px2": out_a * templates.BLOCK * templates.BLOCK,
+            "area_b_out_px2": out_b * templates.BLOCK * templates.BLOCK,
             "quality_a": fa[3], "quality_b": fb[3], "n_a_minus_n_b": len(A.t) - len(B.t)}
 
 
@@ -142,10 +141,10 @@ def _terms_task(k):
     a, b = rec["a"], rec["b"]
     images, fg = _JOB["images"], _JOB["fg"]
     out = []
-    for e in gt.EXTRACTORS:
+    for e in templates.EXTRACTORS:
         row = terms(images[a][e]["all"], images[b][e]["all"], tuple(rec["transform"]), fg[a],
                     fg[b], images[a], images[b])
-        out.append(dict(row, pair=k, a=a, b=b, finger=gt.finger_of(a), extractor=e,
+        out.append(dict(row, pair=k, a=a, b=b, finger=corpus.finger_of(a), extractor=e,
                         overlap_share=rec.get("overlap_share")))
     return out
 
@@ -166,7 +165,7 @@ CAUSES = ("t_px", "rotation_deg", "overlap_share", "area_a_out_px2", "area_b_out
 
 def terms_tables(rows, fingers, idx):
     out = []
-    for e in gt.EXTRACTORS:
+    for e in templates.EXTRACTORS:
         rs = sorted((r for r in rows if r["extractor"] == e), key=lambda r: r["pair"])
         cell = {"extractor": e, "pairs": len(rs)}
         for key in ("D2", "pred", "pred_q", "G2", "Gq2", "sampling", "res2", "res_q2"):
@@ -263,7 +262,7 @@ def run_terms(repo_root, derived_root, subset_id, log=print):
     if subset_id not in SUBSETS:
         raise ValueError("the drift terms run on %s only" % ", ".join(SUBSETS))
     decl, decl_ref, sources, data, stat, idx = _common(repo_root, derived_root, subset_id, log)
-    qdir = cross_extractor._load_input(derived_root, subset_id, "mindtct")[0]
+    qdir = templates.load_input(derived_root, subset_id, "mindtct")[0]
     fg = {}
     for n in data["names"]:
         img = data["images"][n]
@@ -416,10 +415,10 @@ def _controlled_task(k):
     images, s_d = _JOB["images"], _JOB["s_d"]
     T = tuple(rec["transform"])
     out = []
-    for e in gt.EXTRACTORS:
+    for e in templates.EXTRACTORS:
         A, B = images[a][e]["all"], images[b][e]["all"]
         lst = _JOB["lists"][str(k)][e]["delta"]
-        head = {"pair": k, "finger": gt.finger_of(a), "extractor": e}
+        head = {"pair": k, "finger": corpus.finger_of(a), "extractor": e}
         for setting in SETTINGS:
             rec_pairs = bool(_JOB.get("step1d")) and setting[0] in STEP1D_SETTINGS
             row, ca = compare_one(A, B, setting, s_d, lst, None, T, rec_pairs)
@@ -472,7 +471,7 @@ def _curve_cell(rs, fingers, idx):
 def controlled_tables(rows, fingers, idx):
     curves, natural = [], []
     for s in SETTINGS:
-        for e in gt.EXTRACTORS:
+        for e in templates.EXTRACTORS:
             mine = [r for r in rows if r["setting"] == s[0] and r["extractor"] == e]
             for d in D_GRID:
                 rs = [r for r in mine if not r["natural"] and r["d"] == d]

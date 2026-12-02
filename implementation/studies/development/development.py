@@ -34,7 +34,7 @@ import numpy as np
 
 from implementation.common import corpus, declarations, matching, pool, rigid, runfiles, stats
 from implementation.descriptor import baseline, descriptor
-from implementation.extraction import cross_extractor, extraction
+from implementation.extraction import extraction, templates
 from implementation.studies.development import diagnosis
 from implementation.studies.e1 import e1, e1_copies, e1_levels, e1_real
 from implementation.studies.ground_truth import ground_truth as gt
@@ -160,10 +160,10 @@ def _genuine_task(k):
     a, b = rec["a"], rec["b"]
     side, tol_d, tol_a = _JOB["params"]
     thr = _JOB["threshold"]
-    head = {"pair": k, "a": a, "b": b, "finger": gt.finger_of(a),
+    head = {"pair": k, "a": a, "b": b, "finger": corpus.finger_of(a),
             "provenance": rec["provenance"], "tercile": rec["tercile"]}
     rows, place, base_rows, grid_rows, drift, e_top, e_wrong = [], [], [], [], {}, {}, {}
-    for e in gt.EXTRACTORS:
+    for e in templates.EXTRACTORS:
         A, B = _JOB["images"][a][e]["all"], _JOB["images"][b][e]["all"]
         lst = _JOB["lists"][str(k)][e]["delta"]
         for region, angle in _JOB["variants"]:
@@ -224,7 +224,7 @@ def _impostor_task(q):
     side, tol_d, tol_a = _JOB["params"]
     thr = _JOB["threshold"]
     rows = []
-    for e in gt.EXTRACTORS:
+    for e in templates.EXTRACTORS:
         A, B = _JOB["images"][a][e]["all"], _JOB["images"][b][e]["all"]
         for region, angle in _JOB["variants"]:
             out = descriptor.compare(A, B, region, angle, side, tol_d, tol_a)
@@ -253,7 +253,7 @@ def _rotation_task(task):
             row, top, every = diagnosis.rotation_trial(a, c["b"], c["source"], region,
                                                        _JOB["params"], K=TOP,
                                                        reciprocal=c["value"] == 180.0)
-            rows.append(dict(row, impression=name, finger=gt.finger_of(name), extractor=e,
+            rows.append(dict(row, impression=name, finger=corpus.finger_of(name), extractor=e,
                              region=region, level=c["level"], value=c["value"]))
             tops.append(top)
             alls.append(every)
@@ -269,7 +269,7 @@ def rotation_copies(images, names, decl, side):
     conds = [c for c in e1_copies.conditions(decl) if c[0] == "rotation" and c[2] > tol]
     out = {}
     for ni, name in enumerate(names):
-        for ei, e in enumerate(gt.EXTRACTORS):
+        for ei, e in enumerate(templates.EXTRACTORS):
             a = images[name][e]["all"]
             centre = descriptor.describe(a, *MODEL, side)["centre"]
             perm = e1_copies.generator(seed, stream, ni, ei, "identity", 0, 0).permutation(len(a.t))
@@ -310,7 +310,7 @@ def _key(r):
 def a1_tables(rows, variants, fingers, idx):
     out = []
     for region, angle in variants:
-        for e in gt.EXTRACTORS:
+        for e in templates.EXTRACTORS:
             sel = [r for r in rows if r["region"] == region and r["angle"] == angle
                    and r["extractor"] == e]
             base = sorted([r for r in sel if not r["oracle"]], key=_key)
@@ -338,7 +338,7 @@ def a2_tables(base_rows, model_rows, fingers, idx):
     for kk in baseline.K_VALUES:
         cell = {"k": kk}
         h20 = []
-        for e in gt.EXTRACTORS:
+        for e in templates.EXTRACTORS:
             rs = sorted([r for r in base_rows if r["k"] == kk and r["extractor"] == e], key=_key)
             cell[e] = hit_cell(rs, fingers, idx)
             h20.append(cell[e]["hit"]["20"]["mean"])
@@ -347,7 +347,7 @@ def a2_tables(base_rows, model_rows, fingers, idx):
     best = max(c["hit20_mean_of_extractors"] for c in per_k)
     chosen = min(c["k"] for c in per_k if c["hit20_mean_of_extractors"] == best)
     versus = {}
-    for e in gt.EXTRACTORS:
+    for e in templates.EXTRACTORS:
         rs = sorted([r for r in base_rows if r["k"] == chosen and r["extractor"] == e], key=_key)
         ms = sorted([r for r in model_rows if r["extractor"] == e], key=_key)
         if [_key(r) for r in rs] != [_key(r) for r in ms]:
@@ -367,13 +367,13 @@ def a4_tables(grid_rows, fingers, idx, published):
     for r in grid_rows:
         by.setdefault((r["side_px"], r["sigma1_px"], r["sigma2_deg"]), []).append(r)
     out = {}
-    for who in list(gt.EXTRACTORS) + ["mean_of_extractors"]:
+    for who in list(templates.EXTRACTORS) + ["mean_of_extractors"]:
         cells = []
         for s in settings:
             rs = by[s]
             if who == "mean_of_extractors":
                 parts = [sorted([r for r in rs if r["extractor"] == e], key=_key)
-                         for e in gt.EXTRACTORS]
+                         for e in templates.EXTRACTORS]
                 h = np.mean([stats.hits(p, 20) for p in parts], axis=0)
                 f = _fid(parts[0], fingers)
                 boot = stats.boot_means(h, f, len(fingers), idx)
@@ -404,7 +404,7 @@ def a3_tables(genuine, impostor_rows, variants, chosen_k):
     pairs against impostor pairs, and the separation of max match_ratio."""
     out = []
     for region, angle in variants:
-        for e in gt.EXTRACTORS:
+        for e in templates.EXTRACTORS:
             g = [r for r in genuine if r["region"] == region and r["angle"] == angle
                  and r["extractor"] == e and not r["oracle"]]
             i = [r for r in impostor_rows if r["method"] == "%s, %s" % (region, angle)
@@ -425,7 +425,7 @@ def a3_tables(genuine, impostor_rows, variants, chosen_k):
 
 def a3_baseline(base_rows, impostor_rows, chosen_k):
     out = []
-    for e in gt.EXTRACTORS:
+    for e in templates.EXTRACTORS:
         g = [r for r in base_rows if r["k"] == chosen_k and r["extractor"] == e]
         i = [r for r in impostor_rows if r["method"] == "baseline" and r["k"] == chosen_k
              and r["extractor"] == e]
@@ -496,7 +496,7 @@ def a5_real(place, e_top, e_wrong, fingers, idx):
     """A5 e and f on the main-set pairs, without and with the oracle."""
     nf = len(fingers)
     out = []
-    for e in gt.EXTRACTORS:
+    for e in templates.EXTRACTORS:
         for oracle in (False, True):
             rs = [r for r in place if r["extractor"] == e and r["oracle"] == oracle]
             keys = [(r["pair"], e, oracle) for r in rs]
@@ -589,13 +589,13 @@ def run(repo_root, subset_id, derived_root, log=print):
             raise ValueError("%s ran under another declaration" % name)
         if r["result"]["stops"]:
             raise ValueError("%s stopped: %s" % (name, r["result"]["stops"]))
-    loaded = {e: cross_extractor._load_input(derived_root, subset_id, e) for e in gt.EXTRACTORS}
-    inputs = {e: loaded[e][2] for e in gt.EXTRACTORS}
-    for e in gt.EXTRACTORS:
+    loaded = {e: templates.load_input(derived_root, subset_id, e) for e in templates.EXTRACTORS}
+    inputs = {e: loaded[e][2] for e in templates.EXTRACTORS}
+    for e in templates.EXTRACTORS:
         if inputs[e]["templates_sha256"] != e0["record"]["inputs"][e]["templates_sha256"]:
             raise ValueError("%s: the templates differ from those of the E0 run" % e)
     names = sorted(expected)
-    images = gt.load_images({e: loaded[e][0] for e in gt.EXTRACTORS}, names)
+    images = templates.load_images({e: loaded[e][0] for e in templates.EXTRACTORS}, names)
     genuine = matching.read_index(res["index"]["MFR"]["path"])
     pairs = [tuple(p) for p in genuine if expected[p[0]] != expected[p[1]]]
     for k, (rec, p) in enumerate(zip(e0["pairs"], pairs)):
@@ -614,7 +614,7 @@ def run(repo_root, subset_id, derived_root, log=print):
             "sigma1": sorted([f * s_d for f in GRID_SIGMA1_FACTORS] + [prm[1]]),
             "sigma2": list(GRID_SIGMA2_DEG)}
     published = (prm[0], prm[1], prm[2])
-    fingers = sorted({gt.finger_of(n) for n in names}, key=int)
+    fingers = sorted({corpus.finger_of(n) for n in names}, key=int)
     idx = stats.draws(decl["random"]["seed"], decl["random"]["streams"]["bootstrap"], fingers)
     main = [k for k, rec in enumerate(e0["pairs"]) if rec.get("main_set")]
 
@@ -643,7 +643,7 @@ def run(repo_root, subset_id, derived_root, log=print):
         log("%d impostor pairs: A3" % len(impostors))
         for out in pool.run(list(range(len(impostors))), _impostor_task, SERIAL_VAR):
             imp_rows.extend(out)
-        tasks = [(n, e) for n in names for e in gt.EXTRACTORS]
+        tasks = [(n, e) for n in names for e in templates.EXTRACTORS]
         log("%d rotation tasks: A5 a to d" % len(tasks))
         for r, t, a_ in pool.run(tasks, _rotation_task, SERIAL_VAR):
             rot_rows.extend(r)
@@ -659,7 +659,7 @@ def run(repo_root, subset_id, derived_root, log=print):
               "rotation_copies_differ": check_rotations(rot_rows, trials),
               "grid_published_point_differs": check_grid(grid_rows, rows, published)}
     kept = {(d["a"], d["b"]): d for d in real_rec["result"]["centroid_drift_px"]["pairs"]}
-    checks["drift_differs"] = sum(1 for d in drift for e in gt.EXTRACTORS
+    checks["drift_differs"] = sum(1 for d in drift for e in templates.EXTRACTORS
                                   if kept[(d["a"], d["b"])][e] != d[e])
     for name, n in checks.items():
         if n:
@@ -672,7 +672,7 @@ def run(repo_root, subset_id, derived_root, log=print):
         "A0": answers,
         "A1": {"tables": a1_tables(rows, variants, fingers, idx),
                "centroid_drift_px": {e: stats.summary([d[e] for d in drift])
-                                     for e in gt.EXTRACTORS}},
+                                     for e in templates.EXTRACTORS}},
         "A2": a2,
         "A3": {"label": "separation of max R, not identification accuracy",
                "impostor_pairs": len(impostors), "genuine_pairs": len(main),
@@ -683,7 +683,7 @@ def run(repo_root, subset_id, derived_root, log=print):
                          "sigma2_deg": grid["sigma2"], "s_d_px": s_d}),
         "A5": {"rotation": a5_rotation(rot_rows, rot_tops, rot_alls, fingers, idx),
                "real_pairs": a5_real(place, e_top, e_wrong, fingers, idx)},
-        "A6": dict(diagnosis.a6(trials, variants, gt.EXTRACTORS, fingers, idx),
+        "A6": dict(diagnosis.a6(trials, variants, templates.EXTRACTORS, fingers, idx),
                    label="post hoc"),
         "checks": checks, "stops": stops, "criteria": CRITERIA}
 

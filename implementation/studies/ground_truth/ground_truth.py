@@ -34,15 +34,12 @@ import numpy as np
 
 from implementation.alignment import alignment, kernels
 from implementation.common import corpus, declarations, matching, pool, rigid, runfiles
-from implementation.extraction import cross_extractor, extraction
+from implementation.extraction import extraction, templates
 from implementation.studies.ground_truth import finger_map
 
 DECLARATION = "experiments/E0-ground-truth.toml"
 SERIAL_VAR = "GT_SERIAL"
-EXTRACTORS = cross_extractor.EXTRACTORS
 KEEP = 30        # hypotheses kept per genuine search for the distinct ones
-BLOCK = 8        # px: the block of the mindtct maps, MAP_BLOCKSIZE_V2
-TYPED = ("ending", "bifurcation")
 RAYLEIGH_MEDIAN = float(np.sqrt(2.0 * np.log(2.0)))  # median / sigma, 2-D distance
 MAD_TO_SIGMA = 1.4826                                # sigma / MAD, normal
 MODULES = (
@@ -54,6 +51,7 @@ MODULES = (
     "implementation/extraction/cross_extractor.py",
     "implementation/extraction/extraction.py",
     "implementation/extraction/iso_xyt.py",
+    "implementation/extraction/templates.py",
     "implementation/common/corpus.py",
     "implementation/common/matching.py",
     "implementation/common/manifest_verify.py",
@@ -61,74 +59,13 @@ MODULES = (
 )
 
 
-# ------------------------------------------------------------- the inputs
-def finger_of(name):
-    return name.split("_")[0]
-
-
-def impression_of(name):
-    return int(os.path.splitext(name)[0].split("_")[1])
-
-
-def read_foreground(directory, stem, width, height):
-    """The blocks of the mindtct quality map with a value of at least 1."""
-    with open(os.path.join(directory, stem + ".qm"), encoding="ascii") as fp:
-        q = np.array([[int(v) for v in ln.split()] for ln in fp if ln.strip()])
-    want = (-(-height // BLOCK), -(-width // BLOCK))
-    if q.shape != want:
-        raise ValueError("%s.qm: %s blocks, the image gives %s"
-                         % (stem, q.shape, want))
-    return q >= 1
-
-
-def in_foreground(img, P):
-    """For points in the .xyt frame: is each in a foreground block?"""
-    P = np.asarray(P, float).reshape(-1, 2)
-    col = np.floor(P[:, 0] / BLOCK).astype(int)
-    row = np.floor((img["height"] - P[:, 1]) / BLOCK).astype(int)
-    fg = img["fg"]
-    ok = (col >= 0) & (row >= 0) & (col < fg.shape[1]) & (row < fg.shape[0])
-    out = np.zeros(len(P), bool)
-    out[ok] = fg[row[ok], col[ok]]
-    return out
-
-
-def foreground_points(img):
-    """The centres of the foreground blocks, in the .xyt frame."""
-    r, c = np.nonzero(img["fg"])
-    return np.stack([c * BLOCK + BLOCK / 2.0,
-                     img["height"] - (r * BLOCK + BLOCK / 2.0)], 1)
-
-
-def load_images(dirs, names):
-    """The minutiae and the foreground of each image."""
-    images = {}
-    for name in names:
-        stem = os.path.splitext(name)[0]
-        rows_m, size = cross_extractor.read_mindtct(dirs["mindtct"], stem)
-        rows_i, size_i = cross_extractor.read_iso(dirs["iso-extract"], stem)
-        if size != size_i:
-            raise ValueError("%s: image size %s and %s" % (stem, size, size_i))
-        iso = rigid.minutiae(rows_i)
-        typed = np.array([r[3] in TYPED for r in rows_i], bool)
-        images[name] = {
-            "height": size[1],
-            "fg": read_foreground(dirs["mindtct"], stem, *size),
-            "mindtct": {"all": rigid.minutiae(rows_m),
-                        "align": rigid.minutiae(rows_m),
-                        "kind": [r[3] for r in rows_m]},
-            "iso-extract": {"all": iso, "align": rigid.subset(iso, typed),
-                            "kind": [r[3] for r in rows_i]}}
-    return images
-
-
 # ---------------------------------------------------------- the tolerances
 def tolerances(tol):
     """A tolerance for each extractor, {e: (position, direction)}, from such
     a dict or from one (position, direction) pair for both."""
     if isinstance(tol, dict):
-        return {e: (float(tol[e][0]), float(tol[e][1])) for e in EXTRACTORS}
-    return {e: (float(tol[0]), float(tol[1])) for e in EXTRACTORS}
+        return {e: (float(tol[e][0]), float(tol[e][1])) for e in templates.EXTRACTORS}
+    return {e: (float(tol[0]), float(tol[1])) for e in templates.EXTRACTORS}
 
 
 def position_of(tol):
@@ -157,7 +94,7 @@ def search_all(images, pairs, tol, keep=0, full=True):
     _JOB.clear()
     _JOB.update(images=images, pairs=pairs, tol=tolerances(tol), keep=keep,
                 full=full)
-    tasks = [(k, e) for k in range(len(pairs)) for e in EXTRACTORS]
+    tasks = [(k, e) for k in range(len(pairs)) for e in templates.EXTRACTORS]
     try:
         return dict(zip(tasks, pool.run(tasks, _search_one, SERIAL_VAR)))
     finally:
@@ -183,15 +120,15 @@ def histogram(counts):
 def zone(images, a, b, T):
     """The minutiae of a, both extractors, whose image under T lies in the
     foreground of b."""
-    P = np.vstack([images[a][e]["all"].p for e in EXTRACTORS])
-    return P[in_foreground(images[b], rigid.apply(T, P))]
+    P = np.vstack([images[a][e]["all"].p for e in templates.EXTRACTORS])
+    return P[templates.in_foreground(images[b], rigid.apply(T, P))]
 
 
 def overlap_share(images, a, b, T):
-    P = foreground_points(images[a])
+    P = templates.foreground_points(images[a])
     if not len(P):
         return 0.0
-    return float(in_foreground(images[b], rigid.apply(T, P)).mean())
+    return float(templates.in_foreground(images[b], rigid.apply(T, P)).mean())
 
 
 def _disp(T1, T2, P):
@@ -204,9 +141,9 @@ def _disp(T1, T2, P):
 def _match_both(images, a, b, T, tol):
     tol = tolerances(tol)
     sets = {e: rigid.match(T, images[a][e]["align"], images[b][e]["align"], *tol[e])
-            for e in EXTRACTORS}
-    pa = np.vstack([images[a][e]["align"].p[sets[e][:, 0]] for e in EXTRACTORS])
-    qb = np.vstack([images[b][e]["align"].p[sets[e][:, 1]] for e in EXTRACTORS])
+            for e in templates.EXTRACTORS}
+    pa = np.vstack([images[a][e]["align"].p[sets[e][:, 0]] for e in templates.EXTRACTORS])
+    qb = np.vstack([images[b][e]["align"].p[sets[e][:, 1]] for e in templates.EXTRACTORS])
     return pa, qb
 
 
@@ -241,8 +178,8 @@ def true_match(T, A, B, kinds_a, kinds_b, tau, tol_d):
     pa = rigid.apply(T, A.p)
     d = np.hypot(pa[:, None, 0] - B.p[None, :, 0], pa[:, None, 1] - B.p[None, :, 1])
     angle_ok = np.abs(rigid.wrap(B.t[None, :] - A.t[:, None] - T[0])) <= tol_d
-    typed_a = np.array([k in TYPED for k in kinds_a], bool).reshape(-1)
-    typed_b = np.array([k in TYPED for k in kinds_b], bool).reshape(-1)
+    typed_a = np.array([k in templates.TYPED for k in kinds_a], bool).reshape(-1)
+    typed_b = np.array([k in templates.TYPED for k in kinds_b], bool).reshape(-1)
     exempt = ~typed_a[:, None] | ~typed_b[None, :]
     dm = np.where((d <= tau) & (angle_ok | exempt), d, np.inf)
     ja, ib = dm.argmin(1), dm.argmin(0)
@@ -272,7 +209,7 @@ def residuals(images, pairs, gen, kmin, tol_p, window):
     """Report only: the distances of the mutual nearest pairs, by position,
     up to `window`, on the reliable edges under their best transform."""
     out = {}
-    for e in EXTRACTORS:
+    for e in templates.EXTRACTORS:
         rs = []
         for k, (a, b) in enumerate(pairs):
             g = gen[(k, e)]
@@ -310,18 +247,18 @@ def finger_steps(images, pairs, ks, gen, kmin, tol, taus, tau_keys):
     edges = []
     for k in ks:
         a, b = pairs[k]
-        g = {e: gen[(k, e)] for e in EXTRACTORS}
+        g = {e: gen[(k, e)] for e in templates.EXTRACTORS}
         cls = {e: alignment.edge_class(g[e]["n"], g[e]["n2"], kmin[e])
-               for e in EXTRACTORS}
+               for e in templates.EXTRACTORS}
         info = {"k": k, "a": a, "b": b, "class": cls, "status": "weak"}
-        reliable = [e for e in EXTRACTORS if cls[e] == "reliable"]
+        reliable = [e for e in templates.EXTRACTORS if cls[e] == "reliable"]
         if len(reliable) == 2:
             info["agreement"] = _disp(g["mindtct"]["T"], g["iso-extract"]["T"],
                                       zone(images, a, b, g["mindtct"]["T"]))
         if reliable:
-            e0 = max(reliable, key=lambda e: (g[e]["n"], -EXTRACTORS.index(e)))
+            e0 = max(reliable, key=lambda e: (g[e]["n"], -templates.EXTRACTORS.index(e)))
             T, pa, qb = joint(images, a, b, g[e0]["T"], tol)
-            against = [H for e in EXTRACTORS for H in strong(g[e], kmin[e])]
+            against = [H for e in templates.EXTRACTORS for H in strong(g[e], kmin[e])]
             contra = any(disagrees(images, a, b, H, T, tol) for H in against)
             info.update(status="flagged" if contra else "map", T=T, pa=pa, qb=qb,
                         edge_from=e0)
@@ -330,7 +267,7 @@ def finger_steps(images, pairs, ks, gen, kmin, tol, taus, tau_keys):
         edges.append(info)
 
     # steps 5 and 6: the map of the finger
-    nodes = sorted({n for i in edges for n in (i["a"], i["b"])}, key=impression_of)
+    nodes = sorted({n for i in edges for n in (i["a"], i["b"])}, key=corpus.impression_of)
 
     def as_edge(i):
         return {"a": i["a"], "b": i["b"], "T": i["T"], "weight": len(i["pa"]),
@@ -345,7 +282,7 @@ def finger_steps(images, pairs, ks, gen, kmin, tol, taus, tau_keys):
             continue
         Tm = finger_map.transform(poses, i["a"], i["b"])
         pts = zone(images, i["a"], i["b"], Tm)
-        cands = [(e, H) for e in EXTRACTORS if i["class"][e] == "ambiguous"
+        cands = [(e, H) for e in templates.EXTRACTORS if i["class"][e] == "ambiguous"
                  for H in strong(gen[(i["k"], e)], kmin[e])]
         score = [np.median(rigid.displacement(H, Tm, pts)) if len(pts)
                  else np.inf for _, H in cands]
@@ -397,12 +334,12 @@ def finger_steps(images, pairs, ks, gen, kmin, tol, taus, tau_keys):
     lists = {}
     for info in edges:
         a, b = info["a"], info["b"]
-        info["true_pairs"] = {e: {} for e in EXTRACTORS}
+        info["true_pairs"] = {e: {} for e in templates.EXTRACTORS}
         if info["provenance"] is None:
             continue
         T = info["T_gt"]
-        lists[info["k"]] = {e: {} for e in EXTRACTORS}
-        for e in EXTRACTORS:
+        lists[info["k"]] = {e: {} for e in templates.EXTRACTORS}
+        for e in templates.EXTRACTORS:
             A, B = images[a][e]["all"], images[b][e]["all"]
             ka, kb = kinds(images, a, e), kinds(images, b, e)
             for tau, key in zip(taus, tau_keys):
@@ -413,12 +350,12 @@ def finger_steps(images, pairs, ks, gen, kmin, tol, taus, tau_keys):
         info["centroid_drift_px"] = {
             e: float(np.hypot(*(rigid.apply(T, images[a][e]["all"].p.mean(0)[None])[0]
                                 - images[b][e]["all"].p.mean(0))))
-            for e in EXTRACTORS}
+            for e in templates.EXTRACTORS}
 
     by_pair = {(i["a"], i["b"]): i for i in edges if i["provenance"]}
     trans = {e: {"all direct": {"chains": 0, "errors": 0, "misses": 0},
                  "any map-only": {"chains": 0, "errors": 0, "misses": 0}}
-             for e in EXTRACTORS}
+             for e in templates.EXTRACTORS}
 
     def partner(u, v, e):
         if (u, v) in by_pair:
@@ -434,7 +371,7 @@ def finger_steps(images, pairs, ks, gen, kmin, tol, taus, tau_keys):
         for y in range(x + 1, len(nodes)):
             for z in range(y + 1, len(nodes)):
                 u, v, w = nodes[x], nodes[y], nodes[z]
-                for e in EXTRACTORS:
+                for e in templates.EXTRACTORS:
                     uv, vw, uw = partner(u, v, e), partner(v, w, e), partner(u, w, e)
                     if uv is None or vw is None or uw is None:
                         continue
@@ -467,7 +404,7 @@ def evaluate(images, pairs, gen, kmin, tol, decl, seed):
 
     fingers = {}
     for k, (a, b) in enumerate(pairs):
-        fingers.setdefault(finger_of(a), []).append(k)
+        fingers.setdefault(corpus.finger_of(a), []).append(k)
     _EVAL.clear()
     _EVAL.update(images=images, pairs=pairs, gen=gen, kmin=kmin, tol=tol,
                  taus=taus, tau_keys=tau_keys, fingers=fingers)
@@ -478,13 +415,13 @@ def evaluate(images, pairs, gen, kmin, tol, decl, seed):
     infos, loo, lists, shares = {}, {}, {}, {}
     trans = {e: {"all direct": {"chains": 0, "errors": 0, "misses": 0},
                  "any map-only": {"chains": 0, "errors": 0, "misses": 0}}
-             for e in EXTRACTORS}
+             for e in templates.EXTRACTORS}
     for got in done:
         infos.update(got["infos"])
         loo.update(got["loo"])
         lists.update(got["lists"])
         shares.update(got["shares"])
-        for e in EXTRACTORS:
+        for e in templates.EXTRACTORS:
             for g, cell in got["trans"][e].items():
                 for key, v in cell.items():
                     trans[e][g][key] += v
@@ -497,12 +434,12 @@ def evaluate(images, pairs, gen, kmin, tol, decl, seed):
         if info["provenance"] is None:
             continue
         a, b, T = info["a"], info["b"], info["T_gt"]
-        others = [n for n in names if finger_of(n) != finger_of(a)]
+        others = [n for n in names if corpus.finger_of(n) != corpus.finger_of(a)]
         other = others[int(rng.integers(len(others)))]
-        info["contamination"] = {e: {} for e in EXTRACTORS}
-        for e in EXTRACTORS:
+        info["contamination"] = {e: {} for e in templates.EXTRACTORS}
+        for e in templates.EXTRACTORS:
             B, C = images[b][e]["all"], images[other][e]["all"]
-            inside = in_foreground(images[b], rigid.apply(T, C.p))
+            inside = templates.in_foreground(images[b], rigid.apply(T, C.p))
             C = rigid.subset(C, inside)
             kc = [kinds(images, other, e)[i] for i in np.nonzero(inside)[0]]
             kb = kinds(images, b, e)
@@ -523,7 +460,7 @@ def evaluate(images, pairs, gen, kmin, tol, decl, seed):
     records = []
     for info in edges:
         k = info["k"]
-        g = {e: gen[(k, e)] for e in EXTRACTORS}
+        g = {e: gen[(k, e)] for e in templates.EXTRACTORS}
         records.append({
             "a": info["a"], "b": info["b"], "edge_status": info["status"],
             "provenance": info["provenance"], "reason": info.get("reason"),
@@ -537,7 +474,7 @@ def evaluate(images, pairs, gen, kmin, tol, decl, seed):
                 "class": info["class"][e],
                 "true_pairs": info["true_pairs"][e],
                 "centroid_drift_px": info.get("centroid_drift_px", {}).get(e)}
-                for e in EXTRACTORS},
+                for e in templates.EXTRACTORS},
             "overlap_share": info.get("overlap_share"),
             "leave_one_out_px": loo.get(k),
             "agreement": info.get("agreement"),
@@ -557,7 +494,7 @@ def evaluate(images, pairs, gen, kmin, tol, decl, seed):
         "edge_status": count("edge_status", records),
         "classes": {e: {c: sum(r["per_extractor"][e]["class"] == c for r in records)
                         for c in ("reliable", "ambiguous", "weak")}
-                    for e in EXTRACTORS},
+                    for e in templates.EXTRACTORS},
         "provenance": count("provenance", records),
         "reason_for_map_only": count("reason", [r for r in records
                                                 if r["provenance"] == "map-only"]),
@@ -572,11 +509,11 @@ def evaluate(images, pairs, gen, kmin, tol, decl, seed):
             "pairs": len(main)},
         "distributions": {
             "n_star": {e: dist(r["per_extractor"][e]["n_star"] for r in records)
-                       for e in EXTRACTORS},
+                       for e in templates.EXTRACTORS},
             "margin": {e: dist(r["per_extractor"][e]["margin"] for r in records)
-                       for e in EXTRACTORS},
+                       for e in templates.EXTRACTORS},
             "rms_px": {e: dist(r["per_extractor"][e]["rms_px"] for r in records)
-                       for e in EXTRACTORS},
+                       for e in templates.EXTRACTORS},
             "agreement_median_px": dist((r["agreement"] or {}).get("median")
                                         for r in records),
             "agreement_p90_px": dist((r["agreement"] or {}).get("p90") for r in records),
@@ -588,7 +525,7 @@ def evaluate(images, pairs, gen, kmin, tol, decl, seed):
                                       if r["provenance"] == p)
                               for p in ("direct", "map-only")},
             "centroid_drift_px": {e: dist(r["per_extractor"][e]["centroid_drift_px"]
-                                          for r in with_gt) for e in EXTRACTORS}},
+                                          for r in with_gt) for e in templates.EXTRACTORS}},
         "true_pairs": {e: {key: {"all": dist(r["per_extractor"][e]["true_pairs"][key]
                                             for r in with_gt),
                                  "direct": dist(r["per_extractor"][e]["true_pairs"][key]
@@ -597,9 +534,9 @@ def evaluate(images, pairs, gen, kmin, tol, decl, seed):
                                  "map-only": dist(r["per_extractor"][e]["true_pairs"][key]
                                                   for r in with_gt
                                                   if r["provenance"] == "map-only")}
-                           for key in tau_keys} for e in EXTRACTORS},
+                           for key in tau_keys} for e in templates.EXTRACTORS},
         "contamination": {e: {key: _share(with_gt, e, key) for key in tau_keys}
-                          for e in EXTRACTORS},
+                          for e in templates.EXTRACTORS},
         "transitivity_at_delta": trans,
     }
     for r, info in zip(records, edges):
@@ -622,9 +559,9 @@ def widths(images, pairs, gen, kmin):
     """The widths of the true-pair residuals: the matches of the reliable
     edges under their best transform. One position sigma for both
     extractors, one direction sigma for each."""
-    r_all, x_by = [], {e: [] for e in EXTRACTORS}
+    r_all, x_by = [], {e: [] for e in templates.EXTRACTORS}
     for k, (a, b) in enumerate(pairs):
-        for e in EXTRACTORS:
+        for e in templates.EXTRACTORS:
             g = gen[(k, e)]
             if alignment.edge_class(g["n"], g["n2"], kmin[e]) != "reliable":
                 continue
@@ -640,7 +577,7 @@ def widths(images, pairs, gen, kmin):
            "position_median_px": float(np.median(r)) if len(r) else None,
            "position_sigma_px": float(np.median(r) / RAYLEIGH_MEDIAN) if len(r) else None,
            "direction": {}}
-    for e in EXTRACTORS:
+    for e in templates.EXTRACTORS:
         x = np.concatenate(x_by[e]) if x_by[e] else np.zeros(0)
         mad = float(np.median(np.abs(x - np.median(x)))) if len(x) else None
         out["direction"][e] = {"pairs": int(len(x)), "mad_deg": mad,
@@ -737,7 +674,7 @@ def build(images, pairs, impostors, decl, seed, log=print):
     imp0 = search_all(images, impostors, tol0, full=False)
     log("    impostor searches done")
     kmin0 = {e: alignment.k_min([imp0[(k, e)]["n"] for k in range(len(impostors))],
-                                alpha) for e in EXTRACTORS}
+                                alpha) for e in templates.EXTRACTORS}
     w = widths(images, pairs, gen0, kmin0)
     result["measuring_pass"] = {"tolerance": {"position_px": tol0[0],
                                               "direction_deg": tol0[1]},
@@ -751,17 +688,17 @@ def build(images, pairs, impostors, decl, seed, log=print):
     runs, grid, grid_pairs = {}, {}, {}
     for k in ks:
         tol = {e: (k * w["position_sigma_px"], k * w["direction"][e]["sigma_deg"])
-               for e in EXTRACTORS}
+               for e in templates.EXTRACTORS}
         log("  k %g: %s" % (k, {e: tuple(round(v, 3) for v in tol[e])
-                                for e in EXTRACTORS}))
+                                for e in templates.EXTRACTORS}))
         gen = search_all(images, pairs, tol, keep=KEEP)
         log("    genuine searches done")
         imp = search_all(images, impostors, tol, full=False)
         log("    impostor searches done")
         counts = {e: [imp[(i, e)]["n"] for i in range(len(impostors))]
-                  for e in EXTRACTORS}
+                  for e in templates.EXTRACTORS}
         for a in alphas:
-            kmin = {e: alignment.k_min(counts[e], a) for e in EXTRACTORS}
+            kmin = {e: alignment.k_min(counts[e], a) for e in templates.EXTRACTORS}
             key = _run_key(k, a)
             log("    alpha %g, k_min %s" % (a, kmin))
             records, lists, summary = evaluate(images, pairs, gen, kmin, tol, decl, seed)
@@ -772,20 +709,20 @@ def build(images, pairs, impostors, decl, seed, log=print):
                                | {"per_extractor": {e: {f: r["per_extractor"][e][f] for f in
                                                         ("best_transform", "n_star", "n2",
                                                          "class")}
-                                                    for e in EXTRACTORS}}
+                                                    for e in templates.EXTRACTORS}}
                                for r in records]
             grid[key] = {"k": k, "alpha": a,
                          "tolerance": {e: {"position_px": tol[e][0],
                                            "direction_deg": tol[e][1]}
-                                       for e in EXTRACTORS},
+                                       for e in templates.EXTRACTORS},
                          "k_min": kmin, "impostor_max": {e: max(counts[e])
-                                                         for e in EXTRACTORS},
+                                                         for e in templates.EXTRACTORS},
                          "edge_status": summary["edge_status"],
                          "provenance": summary["provenance"],
                          "map": summary["map"],
                          "eligible_by_the_map_rule": summary["eligible_by_the_map_rule"],
                          "true_pairs_at_tau": {e: summary["true_pairs"][e]["delta"]["all"]
-                                               for e in EXTRACTORS}}
+                                               for e in templates.EXTRACTORS}}
             if key == main_key:
                 main = {"records": records, "lists": lists, "summary": summary,
                         "tol": tol, "kmin": kmin, "counts": counts,
@@ -798,9 +735,9 @@ def build(images, pairs, impostors, decl, seed, log=print):
     result["k"] = k_main
     result["alpha"] = alpha
     result["tolerance"] = {e: {"position_px": tol[e][0], "direction_deg": tol[e][1]}
-                           for e in EXTRACTORS}
-    result["impostor_counts"] = {e: histogram(main["counts"][e]) for e in EXTRACTORS}
-    result["impostor_max"] = {e: max(main["counts"][e]) for e in EXTRACTORS}
+                           for e in templates.EXTRACTORS}
+    result["impostor_counts"] = {e: histogram(main["counts"][e]) for e in templates.EXTRACTORS}
+    result["impostor_max"] = {e: max(main["counts"][e]) for e in templates.EXTRACTORS}
     result["residuals_report"] = main["residuals"]
     result["summary"] = main["summary"]
     result["grid"] = grid
@@ -884,15 +821,15 @@ def run(repo_root, subset_id, derived_root):
         repo_root, os.path.dirname(os.path.dirname(res["subset_dir"])))
     expected = res["checksum_list"].pop("expected")
     log("loading the templates")
-    loaded = {e: cross_extractor._load_input(derived_root, subset_id, e)
-              for e in EXTRACTORS}
+    loaded = {e: templates.load_input(derived_root, subset_id, e)
+              for e in templates.EXTRACTORS}
     names = sorted(expected)
-    images = load_images({e: loaded[e][0] for e in EXTRACTORS}, names)
+    images = templates.load_images({e: loaded[e][0] for e in templates.EXTRACTORS}, names)
     genuine = matching.read_index(res["index"]["MFR"]["path"])
     duplicates = [p for p in genuine if expected[p[0]] == expected[p[1]]]
     pairs = [p for p in genuine if p not in duplicates]
     impostors = [(a, b) for k, a in enumerate(names) for b in names[k + 1:]
-                 if finger_of(a) != finger_of(b)]
+                 if corpus.finger_of(a) != corpus.finger_of(b)]
     seed = decl["random"]["seed"]
     log("%s: %d genuine pairs (%d duplicates excluded), %d impostor pairs"
         % (subset_id, len(pairs), len(duplicates), len(impostors)))
@@ -923,7 +860,7 @@ def run(repo_root, subset_id, derived_root):
     code["modules"] = {m: corpus.sha256_of(os.path.join(repo_root, m)) for m in MODULES}
     code["backend"] = alignment.BACKEND
     code["kernels"] = kernels.info() if alignment.BACKEND == "rust" else None
-    inputs = {e: loaded[e][2] for e in EXTRACTORS}
+    inputs = {e: loaded[e][2] for e in templates.EXTRACTORS}
     provisional = provisional or any(i["extraction_provisional"] for i in inputs.values())
     record = {
         "record": {"kind": "ground truth", "schema": "E0 v1",

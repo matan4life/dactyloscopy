@@ -32,11 +32,10 @@ import numpy as np
 from implementation.alignment import alignment, prefilter
 from implementation.common import corpus, declarations, pool, rigid, runfiles, stats
 from implementation.descriptor import baseline, descriptor
-from implementation.extraction import extraction
+from implementation.extraction import extraction, templates
 from implementation.studies.development import diagnosis
 from implementation.studies.e1 import e1, e1_copies, e1_levels, e1_real
 from implementation.studies.e2e3 import e2e3, e4
-from implementation.studies.ground_truth import ground_truth as gt
 
 MODULE = "implementation/studies/e2e3/e2e3_run.py"
 MODULES = ("implementation/descriptor/baseline.py", "implementation/descriptor/descriptor.py",
@@ -133,11 +132,11 @@ def _genuine_task(k):
     side, tol_d, tol_a = _JOB["published"]
     t_side, t_s1, t_s2 = _JOB["tuned"]
     thr = _JOB["threshold"]
-    head = {"pair": k, "a": a, "b": b, "finger": gt.finger_of(a),
+    head = {"pair": k, "a": a, "b": b, "finger": corpus.finger_of(a),
             "main_set": bool(rec.get("main_set")), "provenance": rec["provenance"],
             "tercile": rec.get("tercile")}
     rows, place, a3, drift, e_top, e_wrong = [], [], {}, {}, {}, {}
-    for e in gt.EXTRACTORS:
+    for e in templates.EXTRACTORS:
         A, B = _JOB["images"][a][e]["all"], _JOB["images"][b][e]["all"]
         lists = _JOB["lists"][str(k)][e]
 
@@ -221,9 +220,9 @@ def _impostor_task(q):
     a, b = _JOB["impostors"][q]
     side, tol_d, tol_a = _JOB["published"]
     thr = _JOB["threshold"]
-    head = {"a": a, "b": b, "finger_a": gt.finger_of(a), "finger_b": gt.finger_of(b)}
+    head = {"a": a, "b": b, "finger_a": corpus.finger_of(a), "finger_b": corpus.finger_of(b)}
     rows = []
-    for e in gt.EXTRACTORS:
+    for e in templates.EXTRACTORS:
         A, B = _JOB["images"][a][e]["all"], _JOB["images"][b][e]["all"]
         for region, angle in _JOB["variants"]:
             out = descriptor.compare(A, B, region, angle, side, tol_d, tol_a)
@@ -250,7 +249,7 @@ def draw_copies(images, names, decl_e1, centres):
     conds = [c for c in e1_copies.conditions(decl_e1) if c[0] in SYNTHETIC]
     out = {}
     for ni, name in enumerate(names):
-        for ei, e in enumerate(gt.EXTRACTORS):
+        for ei, e in enumerate(templates.EXTRACTORS):
             a = images[name][e]["all"]
             perm = e1_copies.generator(seed, stream, ni, ei, "identity", 0, 0).permutation(len(a.t))
             got = []
@@ -296,8 +295,8 @@ def _e4_task(k):
     rec = _JOB["records"][k]
     a, b = rec["a"], rec["b"]
     rows = []
-    head = {"pair": k, "a": a, "b": b, "finger": gt.finger_of(a)}
-    for ei, e in enumerate(gt.EXTRACTORS):
+    head = {"pair": k, "a": a, "b": b, "finger": corpus.finger_of(a)}
+    for ei, e in enumerate(templates.EXTRACTORS):
         A, B = _JOB["images"][a][e]["all"], _JOB["images"][b][e]["all"]
         Aal, Bal = _JOB["images"][a][e]["align"], _JOB["images"][b][e]["align"]
         ma, mb = e4.align_map(_JOB["images"], a, e), e4.align_map(_JOB["images"], b, e)
@@ -326,7 +325,7 @@ def _timed_pair(k, keep):
     rec = _JOB["records"][k]
     a, b = rec["a"], rec["b"]
     clock = time.perf_counter_ns
-    for ei, e in enumerate(gt.EXTRACTORS):
+    for ei, e in enumerate(templates.EXTRACTORS):
         A, B = _JOB["images"][a][e]["all"], _JOB["images"][b][e]["all"]
         Aal, Bal = _JOB["images"][a][e]["align"], _JOB["images"][b][e]["align"]
         ma, mb = e4.align_map(_JOB["images"], a, e), e4.align_map(_JOB["images"], b, e)
@@ -413,7 +412,7 @@ def gains(rows, methods, fingers, idx):
     terciles."""
     out = []
     for method in methods:
-        for e in gt.EXTRACTORS:
+        for e in templates.EXTRACTORS:
             cell = {"method": method, "extractor": e}
             for name, ter in (("main_set", None), ("tercile_1", 1), ("tercile_2", 2),
                               ("tercile_3", 3)):
@@ -426,7 +425,7 @@ def gains(rows, methods, fingers, idx):
 
 def versus(rows, x_method, x_oracle, y_method, y_oracle, fingers, idx):
     out = {}
-    for e in gt.EXTRACTORS:
+    for e in templates.EXTRACTORS:
         x, y = _main(rows, x_method, x_oracle, e), _main(rows, y_method, y_oracle, e)
         out[e] = {str(K): stats.paired(x, y, stats.hit(K), fingers, idx) for K in KS}
     return out
@@ -440,7 +439,7 @@ def holm_family(rows, variants, K, fingers, idx):
         method = method_of(region, angle)
         if method == MODEL_METHOD:
             continue
-        for e in gt.EXTRACTORS:
+        for e in templates.EXTRACTORS:
             d = stats.paired(_main(rows, method, False, e), _main(rows, MODEL_METHOD, False, e),
                              stats.hit(K), fingers, idx)
             cells.append(dict(d, method=method, extractor=e))
@@ -457,7 +456,7 @@ def impostor_tables(genuine, imp_rows, variants, fingers, idx):
     nf = len(fingers)
     out = {"methods": [], "p7": {}}
     scores = {}
-    for e in gt.EXTRACTORS:
+    for e in templates.EXTRACTORS:
         for method in [method_of(*v) for v in variants] + ["baseline"]:
             g = _main(genuine, method, False, e)
             i = sorted([r for r in imp_rows if r["method"] == method and r["extractor"] == e],
@@ -496,7 +495,7 @@ def mechanism_tables(place, e_top, e_wrong, fingers, idx):
     """P6: e of the top 20 wrong anchor pairs against all wrong ones, and
     the Spearman of match_ratio and -e, on the main set."""
     out = []
-    for e in gt.EXTRACTORS:
+    for e in templates.EXTRACTORS:
         for oracle in (False, True):
             rs = sorted([r for r in place if r["extractor"] == e and r["oracle"] == oracle],
                         key=lambda r: r["pair"])
@@ -527,7 +526,7 @@ def synthetic_tables(trials, variants, fingers, idx):
     out = []
     for cond, level in sorted({(b["condition"], b["level"]) for b, _ in pairs}):
         for region, angle in variants:
-            for e in gt.EXTRACTORS:
+            for e in templates.EXTRACTORS:
                 sel = [(b, o) for b, o in pairs if b["condition"] == cond and b["level"] == level
                        and b["region"] == region and b["angle"] == angle and b["extractor"] == e]
                 f = np.array([pos[b["finger"]] for b, _ in sel], int)
@@ -573,7 +572,7 @@ def _success(r):
 
 def e4_versus(by, x, y, label, fingers, idx):
     out = {}
-    for e in gt.EXTRACTORS:
+    for e in templates.EXTRACTORS:
         out[e] = stats.paired(by[(x, label, e)], by[(y, label, e)], _success, fingers, idx)
     return out
 
@@ -598,7 +597,7 @@ def time_tables(times, e4_cells, k_list):
     succ = {(c["filter"], c["list"], c["extractor"]): c for c in e4_cells}
     payoff = []
     for name in e4.FILTERS:
-        for e in gt.EXTRACTORS:
+        for e in templates.EXTRACTORS:
             ex = med[("exhaustive", "all", e)]
             chosen = None
             for K in k_list:
@@ -614,7 +613,7 @@ def time_tables(times, e4_cells, k_list):
 
 # ------------------------------------------------------------ predictions
 def both(f):
-    return {e: f(e) for e in gt.EXTRACTORS}
+    return {e: f(e) for e in templates.EXTRACTORS}
 
 
 def predictions(res, variants):
@@ -746,13 +745,13 @@ def run(repo_root, derived_root, subset_id=SUBSET, log=print):
     log("synthetic copies")
     describe_a, centres = {}, {}
     for name in names:
-        for e in gt.EXTRACTORS:
+        for e in templates.EXTRACTORS:
             for v, (region, angle) in enumerate(variants):
                 describe_a[(name, e, v)] = descriptor.describe(images[name][e]["all"], region,
                                                                angle, published[0])
             centres[(name, e)] = describe_a[(name, e, 0)]["centre"]
     copies = draw_copies(images, names, decl_e1, centres)
-    tasks = [(name, e) for name in names for e in gt.EXTRACTORS]
+    tasks = [(name, e) for name in names for e in templates.EXTRACTORS]
     e1._JOB.clear()
     e1._JOB.update(images=images, copies=copies, params=published, variants=variants,
                    threshold=thr, describe_a=describe_a)
@@ -802,7 +801,8 @@ def run(repo_root, derived_root, subset_id=SUBSET, log=print):
            "impostor_pairs": len(data["impostors"]), "synthetic_trials": len(trials),
            "tuned_setting": ch, "identity_gate": identity, "over_bound": over,
            "a3_gate": gate_a3,
-           "centroid_drift_px": {e: stats.summary([x[e] for x in drift]) for e in gt.EXTRACTORS}}
+           "centroid_drift_px": {e: stats.summary([x[e] for x in drift])
+                                 for e in templates.EXTRACTORS}}
     res["genuine"] = genuine_tables(rows, fingers, idx)
     res["oracle_gain"] = gains(rows, [method_of(*v) for v in variants] + ["baseline", "place"],
                                fingers, idx)
@@ -814,7 +814,7 @@ def run(repo_root, derived_root, subset_id=SUBSET, log=print):
         "tuned_minus_published": versus(rows, "tuned", False, MODEL_METHOD, False, fingers, idx)}
     res["mcnemar_p2"] = {e: stats.mcnemar(stats.hits(_main(rows, MODEL_METHOD, False, e), 20),
                                           stats.hits(_main(rows, "baseline", False, e), 20))
-                         for e in gt.EXTRACTORS}
+                         for e in templates.EXTRACTORS}
     res["holm"] = {"hit20": holm_family(rows, variants, 20, fingers, idx),
                    "hit1": holm_family(rows, variants, 1, fingers, idx)}
     res["impostors"] = impostor_tables(rows, imp_rows, variants, fingers, idx)

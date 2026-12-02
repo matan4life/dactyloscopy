@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from implementation.extraction import cross_extractor as cx
+from implementation.extraction import cross_extractor as cx, templates
 from implementation.common import matching
 from implementation.extraction import extraction, iso_xyt
 from tests.synthetic import ridges
@@ -76,16 +76,16 @@ def _extraction_dirs(derived, mind, iso):
 def test_readers_agree_with_their_xyt(tmp_path):
     _write_mindtct(tmp_path / "m", "s", [(10, 20, 90, "RIG"), (30, 40, 180, "BIF")])
     _write_iso(tmp_path / "i", "s", [(11, 21, 0, 1), (31, 41, 128, 2), (50, 60, 64, 0)])
-    rows, size = cx.read_mindtct(str(tmp_path / "m"), "s")
+    rows, size = templates.read_mindtct(str(tmp_path / "m"), "s")
     assert size == (W, H)
     assert rows == [(10, H - 20, 90, "ending"), (30, H - 40, 180, "bifurcation")]
-    rows, size = cx.read_iso(str(tmp_path / "i"), "s")
+    rows, size = templates.read_iso(str(tmp_path / "i"), "s")
     assert size == (W, H)
     assert rows == [(11, H - 21, 180, "ending", 180.0),
                     (31, H - 41, 0, "bifurcation", 0.0),
                     (50, H - 60, 270, "type 0", 270.0)]
     _write_iso(tmp_path / "j", "s", [(11, 21, 3, 1)])
-    assert cx.read_iso(str(tmp_path / "j"), "s")[0] == [
+    assert templates.read_iso(str(tmp_path / "j"), "s")[0] == [
         (11, H - 21, 184, "ending", 3 * 360 / 256 + 180)]
 
 
@@ -93,14 +93,14 @@ def test_readers_refuse_a_disagreeing_xyt(tmp_path):
     _write_mindtct(tmp_path / "m", "s", [(10, 20, 90, "RIG")])
     (tmp_path / "m" / "s.xyt").write_text("10 %d 90 50\n" % (H - 21))
     with pytest.raises(ValueError, match="disagree"):
-        cx.read_mindtct(str(tmp_path / "m"), "s")
+        templates.read_mindtct(str(tmp_path / "m"), "s")
     _write_iso(tmp_path / "i", "s", [(11, 21, 0, 1)])
     (tmp_path / "i" / "s.xyt").write_text("12 %d 180 60\n" % (H - 21))
     with pytest.raises(ValueError, match="disagree"):
-        cx.read_iso(str(tmp_path / "i"), "s")
+        templates.read_iso(str(tmp_path / "i"), "s")
     (tmp_path / "i" / "s.xyt").write_text("")
     with pytest.raises(ValueError, match="1 minutiae in .ist, 0 rows"):
-        cx.read_iso(str(tmp_path / "i"), "s")
+        templates.read_iso(str(tmp_path / "i"), "s")
 
 
 def test_readers_take_the_real_tool_outputs(tmp_path):
@@ -109,7 +109,7 @@ def test_readers_take_the_real_tool_outputs(tmp_path):
     Image.fromarray(ridges(), "L").save(src / "s_1.tif", format="TIFF")
     counts = {}
     try:
-        for e in cx.EXTRACTORS:
+        for e in templates.EXTRACTORS:
             (tmp_path / e).mkdir()
             (tmp_path / ("work-" + e)).mkdir()
             extraction._JOB.clear()
@@ -121,8 +121,8 @@ def test_readers_take_the_real_tool_outputs(tmp_path):
             counts[e] = extraction._extract_one("s_1.tif")["count"]
     finally:
         extraction._JOB.clear()
-    rows_m, size_m = cx.read_mindtct(str(tmp_path / "mindtct"), "s_1")
-    rows_i, size_i = cx.read_iso(str(tmp_path / "iso-extract"), "s_1")
+    rows_m, size_m = templates.read_mindtct(str(tmp_path / "mindtct"), "s_1")
+    rows_i, size_i = templates.read_iso(str(tmp_path / "iso-extract"), "s_1")
     assert size_m == size_i == (384, 384)
     assert counts["mindtct"] > 0 and counts["iso-extract"] > 0
     assert (len(rows_m), len(rows_i)) == (counts["mindtct"], counts["iso-extract"])

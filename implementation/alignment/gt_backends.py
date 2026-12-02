@@ -15,7 +15,7 @@ import time
 
 from implementation.alignment import alignment, kernels
 from implementation.common import corpus, matching, pool, runfiles
-from implementation.extraction import cross_extractor, extraction
+from implementation.extraction import extraction, templates
 from implementation.studies.ground_truth import ground_truth as gt
 
 MODULE = "implementation/alignment/gt_backends.py"
@@ -49,7 +49,7 @@ def _passes(result):
     """The tolerances of the published run: the measuring pass and each k."""
     t = result["measuring_pass"]["tolerance"]
     out = [("measuring pass", {e: (t["position_px"], t["direction_deg"])
-                               for e in gt.EXTRACTORS})]
+                               for e in templates.EXTRACTORS})]
     seen = set()
     for g in result["grid"].values():
         if g["k"] in seen:
@@ -67,14 +67,14 @@ def run(repo_root, subset_id, derived_root, log=print):
     verified = matching.verify_manifests_first(
         repo_root, os.path.dirname(os.path.dirname(res["subset_dir"])))
     expected = res["checksum_list"].pop("expected")
-    loaded = {e: cross_extractor._load_input(derived_root, subset_id, e)
-              for e in gt.EXTRACTORS}
+    loaded = {e: templates.load_input(derived_root, subset_id, e)
+              for e in templates.EXTRACTORS}
     names = sorted(expected)
-    images = gt.load_images({e: loaded[e][0] for e in gt.EXTRACTORS}, names)
+    images = templates.load_images({e: loaded[e][0] for e in templates.EXTRACTORS}, names)
     genuine = matching.read_index(res["index"]["MFR"]["path"])
     pairs = [p for p in genuine if expected[p[0]] != expected[p[1]]]
     impostors = [(a, b) for k, a in enumerate(names) for b in names[k + 1:]
-                 if gt.finger_of(a) != gt.finger_of(b)]
+                 if corpus.finger_of(a) != corpus.finger_of(b)]
     result = data["record"]["result"]
     used = result["impostors_used"]
     if used["set"] != "all":
@@ -86,7 +86,7 @@ def run(repo_root, subset_id, derived_root, log=print):
             t0 = time.time()
             _JOB.clear()
             _JOB.update(images=images, pairs=todo, tol=gt.tolerances(tol), keep=keep)
-            tasks = [(k, e) for k in range(len(todo)) for e in gt.EXTRACTORS]
+            tasks = [(k, e) for k in range(len(todo)) for e in templates.EXTRACTORS]
             differ = []
             try:
                 for task, out in zip(tasks, pool.run(tasks, _one, SERIAL_VAR)):

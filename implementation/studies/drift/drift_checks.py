@@ -23,9 +23,8 @@ import time
 import numpy as np
 
 from implementation.common import corpus, declarations, matching, runfiles, stats
-from implementation.extraction import extraction
+from implementation.extraction import extraction, templates
 from implementation.studies.drift import drift
-from implementation.studies.ground_truth import ground_truth as gt
 
 MODULE = "implementation/studies/drift/drift_checks.py"
 NO_DECLARATION = ("none: a check on recorded values before the declaration file; the "
@@ -61,7 +60,7 @@ def formula(setting, d):
 
 def p14(rows):
     out = []
-    for e in gt.EXTRACTORS:
+    for e in templates.EXTRACTORS:
         for d in P14_D:
             h = {}
             for s in drift.SETTINGS:
@@ -78,7 +77,7 @@ def p14(rows):
 def p12(rows):
     out = []
     for s in drift.SETTINGS:
-        for e in gt.EXTRACTORS:
+        for e in templates.EXTRACTORS:
             nat = [r for r in rows if r["setting"] == s[0] and r["extractor"] == e
                    and r["natural"] == "True"]
             rho = stats.spearman(np.array([float(r["drift_px"]) for r in nat]),

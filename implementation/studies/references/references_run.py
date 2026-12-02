@@ -25,11 +25,10 @@ from fractions import Fraction
 import numpy as np
 
 from implementation.common import corpus, declarations, pool, runfiles, stats
-from implementation.extraction import extraction
+from implementation.extraction import extraction, templates
 from implementation.references import references
 from implementation.studies.e1 import e1_real
 from implementation.studies.e2e3 import e2e3, e4
-from implementation.studies.ground_truth import ground_truth as gt
 from implementation.studies.e2e3.e2e3_run import _rank
 
 MODULES = (
@@ -51,9 +50,9 @@ def _task(k):
     rec = _JOB["records"][k]
     a, b = rec["a"], rec["b"]
     images, levels = _JOB["images"], _JOB["levels"]
-    head = {"pair": k, "a": a, "b": b, "finger": gt.finger_of(a)}
+    head = {"pair": k, "a": a, "b": b, "finger": corpus.finger_of(a)}
     jy, hough = [], []
-    for e in gt.EXTRACTORS:
+    for e in templates.EXTRACTORS:
         A, B = images[a][e]["all"], images[b][e]["all"]
         Aal, Bal = images[a][e]["align"], images[b][e]["align"]
         true = e1_real.true_anchors(_JOB["lists"][str(k)][e]["delta"], range(len(A.t)),
@@ -84,7 +83,7 @@ def jy_cells(rows, fingers, idx):
     out = []
     for c in references.C_GRID:
         cell = {"c": c, "extractors": {}}
-        for e in gt.EXTRACTORS:
+        for e in templates.EXTRACTORS:
             rs = sorted((r for r in rows if r["c"] == c and r["extractor"] == e),
                         key=lambda r: r["pair"])
             x = {"pairs": len(rs), "G0": sum(r["G"] == 0 for r in rs)}
@@ -103,7 +102,7 @@ def hough_cells(rows, fingers, idx):
     for m in references.M_GRID:
         for K in HOUGH_K:
             cell = {"m": m, "K": K, "extractors": {}}
-            for e in gt.EXTRACTORS:
+            for e in templates.EXTRACTORS:
                 rs = sorted((r for r in rows if r["m"] == m and r["K"] == K
                              and r["extractor"] == e), key=lambda r: r["pair"])
                 cell["extractors"][e] = {"pairs": len(rs), "successes": sum(
@@ -173,7 +172,7 @@ def run_step0(repo_root, derived_root, log=print):
               "c_grid": list(references.C_GRID), "m_grid": list(references.M_GRID),
               "weights": {e: {"w_d_at_c_1": references.weights(levels, e, 1.0)[0],
                               "w_a_at_c_1": references.weights(levels, e, 1.0)[1]}
-                          for e in gt.EXTRACTORS},
+                          for e in templates.EXTRACTORS},
               "tolerances": {e: list(v) for e, v in tol.items()},
               "jiang_yau": jc, "hough": hc,
               "chosen": {"c": choose_c(jc), "m": choose_m(hc)}}

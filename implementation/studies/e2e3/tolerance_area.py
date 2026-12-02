@@ -39,10 +39,9 @@ import numpy as np
 
 from implementation.common import corpus, declarations, pool, runfiles, stats
 from implementation.descriptor import descriptor
-from implementation.extraction import extraction
+from implementation.extraction import extraction, templates
 from implementation.studies.e1 import e1_real
 from implementation.studies.e2e3 import e2e3
-from implementation.studies.ground_truth import ground_truth as gt
 from implementation.studies.e2e3 import tuned
 
 MODULE = "implementation/studies/e2e3/tolerance_area.py"
@@ -95,13 +94,14 @@ def cells(rows, angle, side, fingers, idx):
     out = []
     for (s1, s2), rs in sorted(by.items()):
         parts = [sorted([r for r in rs if r["extractor"] == e], key=lambda r: int(r["pair"]))
-                 for e in gt.EXTRACTORS]
+                 for e in templates.EXTRACTORS]
         if [r["pair"] for r in parts[0]] != [r["pair"] for r in parts[1]]:
             raise ValueError("the extractors do not cover the same pairs")
         h = np.mean([stats.hits(p, 20) for p in parts], axis=0)
         boot = stats.boot_mean(h, stats.fid(parts[0], fingers), len(fingers), idx)
         out.append({"sigma1_px": s1, "sigma2_deg": s2, "product": s1 * s2,
-                    "hit20": {e: float(stats.hits(p, 20).mean()) for e, p in zip(gt.EXTRACTORS,
+                    "hit20": {e: float(stats.hits(p, 20).mean()) for e,
+                              p in zip(templates.EXTRACTORS,
                                                                             parts)},
                     "hit20_mean": float(h.mean()), "se": float(np.std(boot, ddof=1)),
                     "pairs": len(parts[0])})
@@ -166,7 +166,7 @@ def _task(k):
     rec = _JOB["records"][k]
     a, b = rec["a"], rec["b"]
     out = []
-    for e in gt.EXTRACTORS:
+    for e in templates.EXTRACTORS:
         A, B = _JOB["images"][a][e]["all"], _JOB["images"][b][e]["all"]
         lst = _JOB["lists"][str(k)][e]["delta"]
         for angle in ANGLES:
@@ -183,7 +183,7 @@ def _task(k):
                     is_true[pa[i], pb[j]] = True
                 for name, (s1, s2) in _JOB["windows"][angle].items():
                     C = candidate_counts(da, db, s1, s2)
-                    out.append({"pair": k, "finger": gt.finger_of(a), "extractor": e,
+                    out.append({"pair": k, "finger": corpus.finger_of(a), "extractor": e,
                                 "angle": angle, "side_px": side, "windows": name,
                                 "sigma1_px": s1, "sigma2_deg": s2,
                                 "neighbours_a": len(pa) - 1, "neighbours_b": len(pb) - 1,

@@ -26,10 +26,9 @@ import time
 import numpy as np
 
 from implementation.common import corpus, declarations, matching, runfiles
-from implementation.extraction import extraction
+from implementation.extraction import extraction, templates
 from implementation.studies.drift import drift
 from implementation.studies.drift import drift_decompose as dd
-from implementation.studies.ground_truth import ground_truth as gt
 
 MODULE = "implementation/studies/drift/drift_step1.py"
 NO_DECLARATION = ("none: a measurement after the result; the sources, the seed and the "
@@ -143,7 +142,7 @@ def _groups(rows, key=lambda r: r):
     out = []
     for s in drift.SETTINGS:
         for natural in ("False", "True"):
-            for e in gt.EXTRACTORS:
+            for e in templates.EXTRACTORS:
                 out.append(({"setting": s[0], "natural": natural == "True", "extractor": e},
                             [r for r in rows if key(r)["setting"] == s[0]
                              and key(r)["natural"] == natural and key(r)["extractor"] == e]))
@@ -179,7 +178,7 @@ def curves(ext, side_rows):
 def counts_against_d(side_rows):
     out = []
     for s in drift.SETTINGS:
-        for e in gt.EXTRACTORS:
+        for e in templates.EXTRACTORS:
             for d in drift.D_GRID:
                 rs = [r for r in side_rows if r["setting"] == s[0] and r["extractor"] == e
                       and not r["natural"] and r["d"] == d]
@@ -192,7 +191,7 @@ def counts_against_d(side_rows):
 # ------------------------------------------------------------ 1c
 def disk_minus_square(first):
     out = []
-    for e in gt.EXTRACTORS:
+    for e in templates.EXTRACTORS:
         for d in drift.D_GRID:
             h = {}
             for s in ("S1", "S2"):
@@ -206,7 +205,7 @@ def disk_minus_square(first):
 
 def direction_range(first):
     out = []
-    for e in gt.EXTRACTORS:
+    for e in templates.EXTRACTORS:
         for d in RANGE_D:
             for s in ("S1", "S2"):
                 means = []

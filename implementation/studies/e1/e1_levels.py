@@ -25,7 +25,7 @@ import os
 import numpy as np
 
 from implementation.common import corpus, matching, rigid, runfiles
-from implementation.extraction import cross_extractor, extraction
+from implementation.extraction import extraction, templates
 from implementation.studies.ground_truth import ground_truth as gt
 
 MODULE = "implementation/studies/e1/e1_levels.py"
@@ -76,8 +76,8 @@ def pair_rows(images, records, lists, pairs):
             continue
         T = rec["transform"]
         share, outside = {}, {}
-        for e in gt.EXTRACTORS:
-            inside = gt.in_foreground(images[b], rigid.apply(T, images[a][e]["all"].p))
+        for e in templates.EXTRACTORS:
+            inside = templates.in_foreground(images[b], rigid.apply(T, images[a][e]["all"].p))
             zone = np.nonzero(inside)[0]
             matched = [i for i, _ in lists[str(k)][e][TAU_KEY]]
             share[e] = unmatched_share(zone, matched)
@@ -97,7 +97,7 @@ def levels(rows, sigma_pos, sigma_dir):
     rot = np.abs([r["rotation_deg"] for r in rows])
     share = [r["overlap_share"] for r in rows]
     u = {}
-    for e in gt.EXTRACTORS:
+    for e in templates.EXTRACTORS:
         v = [r["unmatched_share"][e] for r in rows if r["unmatched_share"][e] is not None]
         if not v:
             raise ValueError("%s: every zone is empty" % e)
@@ -106,7 +106,7 @@ def levels(rows, sigma_pos, sigma_dir):
                 "true_pairs_outside_the_zone": sum(r["true_pairs_outside_the_zone"][e]
                                                    for r in rows)}
     return {"sigma_pos_px": float(sigma_pos),
-            "sigma_dir_deg": {e: float(sigma_dir[e]) for e in gt.EXTRACTORS},
+            "sigma_dir_deg": {e: float(sigma_dir[e]) for e in templates.EXTRACTORS},
             "u": u,
             "overlap_share": {"q50": float(np.percentile(share, 50)),
                               "q10": float(np.percentile(share, 10)),
@@ -146,14 +146,14 @@ def run(repo_root, subset_id, derived_root, log=print):
         repo_root, os.path.dirname(os.path.dirname(res["subset_dir"])))
     expected = res["checksum_list"].pop("expected")
     e0 = gt.read_published(derived_root, subset_id)
-    loaded = {e: cross_extractor._load_input(derived_root, subset_id, e)
-              for e in gt.EXTRACTORS}
-    inputs = {e: loaded[e][2] for e in gt.EXTRACTORS}
-    for e in gt.EXTRACTORS:
+    loaded = {e: templates.load_input(derived_root, subset_id, e)
+              for e in templates.EXTRACTORS}
+    inputs = {e: loaded[e][2] for e in templates.EXTRACTORS}
+    for e in templates.EXTRACTORS:
         if inputs[e]["templates_sha256"] != e0["record"]["inputs"][e]["templates_sha256"]:
             raise ValueError("%s: the templates differ from those of the E0 run" % e)
     names = sorted(expected)
-    images = gt.load_images({e: loaded[e][0] for e in gt.EXTRACTORS}, names)
+    images = templates.load_images({e: loaded[e][0] for e in templates.EXTRACTORS}, names)
     genuine = matching.read_index(res["index"]["MFR"]["path"])
     pairs = [tuple(p) for p in genuine if expected[p[0]] != expected[p[1]]]
     rows = pair_rows(images, e0["pairs"], e0["true_pairs"], pairs)
@@ -163,7 +163,7 @@ def run(repo_root, subset_id, derived_root, log=print):
                          % (len(rows), result["evaluation"]["main_set"]))
     w = result["measuring_pass"]["widths"]
     lev = levels(rows, w["position_sigma_px"],
-                 {e: w["direction"][e]["sigma_deg"] for e in gt.EXTRACTORS})
+                 {e: w["direction"][e]["sigma_deg"] for e in templates.EXTRACTORS})
     log("%s: %d main-set pairs" % (subset_id, len(rows)))
 
     code, provisional = extraction.provenance()

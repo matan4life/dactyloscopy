@@ -25,8 +25,7 @@ import numpy as np
 
 from implementation.common import corpus, matching, pool, runfiles
 from implementation.descriptor import descriptor
-from implementation.extraction import cross_extractor, extraction
-from implementation.studies.ground_truth import ground_truth as gt
+from implementation.extraction import extraction, templates
 
 MODULE = "implementation/studies/development/descriptor_pilot.py"
 MODULES = ("implementation/descriptor/descriptor.py", MODULE)
@@ -95,14 +94,14 @@ def run(repo_root, subset_id, derived_root, log=print):
     verified = matching.verify_manifests_first(
         repo_root, os.path.dirname(os.path.dirname(res["subset_dir"])))
     expected = res["checksum_list"].pop("expected")
-    loaded = {e: cross_extractor._load_input(derived_root, subset_id, e)
-              for e in gt.EXTRACTORS}
+    loaded = {e: templates.load_input(derived_root, subset_id, e)
+              for e in templates.EXTRACTORS}
     names = sorted(expected)
-    images = gt.load_images({e: loaded[e][0] for e in gt.EXTRACTORS}, names)
+    images = templates.load_images({e: loaded[e][0] for e in templates.EXTRACTORS}, names)
     pairs = [("genuine", p) for p in matching.read_index(res["index"]["MFR"]["path"])
              if expected[p[0]] != expected[p[1]]]
     pairs += [("impostor", p) for p in matching.read_index(res["index"]["MFA"]["path"])]
-    tasks = [(k, e, v) for k in range(len(pairs)) for e in gt.EXTRACTORS
+    tasks = [(k, e, v) for k in range(len(pairs)) for e in templates.EXTRACTORS
              for v in range(len(VARIANTS))]
     log("%s: %d pairs, %d comparisons" % (subset_id, len(pairs), len(tasks)))
 
@@ -133,7 +132,7 @@ def run(repo_root, subset_id, derived_root, log=print):
     log("all threads: %.4f s per comparison, %d workers" % (every, pool.cpus()))
 
     summary = {}
-    for e in gt.EXTRACTORS:
+    for e in templates.EXTRACTORS:
         for region, angle in VARIANTS:
             sel = [r for r in rows if r["extractor"] == e and r["region"] == region
                    and r["angle"] == angle]
@@ -146,7 +145,7 @@ def run(repo_root, subset_id, derived_root, log=print):
     code, provisional = extraction.provenance()
     code["modules"] = {m: corpus.sha256_of(os.path.join(repo_root, m)) for m in MODULES}
     code["descriptor_kernel"] = descriptor.info()
-    inputs = {e: loaded[e][2] for e in gt.EXTRACTORS}
+    inputs = {e: loaded[e][2] for e in templates.EXTRACTORS}
     provisional = provisional or any(i["extraction_provisional"] for i in inputs.values())
     record = {"record": {"kind": "descriptor speed pilot", "provisional": provisional},
               "dataset": {"id": subset_id, "set": res["checksum_list"],
