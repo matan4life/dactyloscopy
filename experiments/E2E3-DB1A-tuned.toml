@@ -15,7 +15,7 @@
 id = "E2E3-DB1A-tuned"
 version = 1
 date = "2026-12-02"
-status = "draft"
+status = "approved"
 history = [
   "The first run (efa0413, experiments/E2E3-DB1A.toml) used B = 160 px, sigma1 = 9 px, sigma2 = 48 deg and R_threshold = 0.3 as values of the manuscript. They came from an earlier draft with another descriptor, numpy code with errors, another optimisation, tuned on DB1_B only (owner, 2026-12-02). That run says nothing about the method.",
   "fvc2002/DB1_A was read once by the first run. This run is declared after it; the article says so.",
