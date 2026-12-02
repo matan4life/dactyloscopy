@@ -1,9 +1,10 @@
 # REFERENCES-DB1A: two established reference methods on fvc2002/DB1_A,
 # Jiang-Yau local structures and Hough registration (docs/references.md),
 # with the constants that step 0 chose on fvc2002/DB1_B.
-# Source: Brief RECS-6 of the chat assistant, 2026-12-02.
+# Source: Brief RECS-6 of the chat assistant, 2026-12-02, with its decisions
+# after Step 0.
 # Every run record carries the sha256 of this file. The code refuses to run
-# unless status is "approved". Only the owner changes status.
+# on fvc2002/DB1_A unless status is "approved". Only the owner changes status.
 #
 # Origin of each value:
 #   measured     a committed make target measured it; [sources] names the record
@@ -16,17 +17,19 @@ id = "REFERENCES-DB1A"
 version = 1
 date = "2026-12-02"
 status = "draft"
-brief = "RECS-6, 2026-12-02"
+brief = "RECS-6, 2026-12-02, with its decisions after Step 0"
 history = [
-  "Step 0 chose c and m on fvc2002/DB1_B by the rules of the brief (run commit 6cb146a). Both lie on the lowest edge of their grids.",
+  "Step 0 first chose c = 0.25 and m = 0.5, both on the lower edge of their grids (6cb146a). The brief then added c = 0.125 and m = 0.25 once (9548471).",
+  "With the wider grids a float tie chose c = 0.125 (76c2ddf, a defect); the comparison was made exact (2d87511). Step 0 then chose c = 0.25, tied with 0.125 and taken by the rule, and m = 0.5 (9567131). Neither lies on an edge.",
+  "J3 as the brief first wrote it pointed the wrong way on DB1_B and was withdrawn. The predictions below follow the directions of the step 1 check on DB1_B, by the rule of the earlier runs.",
   "fvc2002/DB1_A was read by the two earlier runs and the cascade. This file is declared after them.",
 ]
 
 [sources]
 definitions = "docs/references.md"
-definitions_sha256 = "dd2f75474e1fd0ab224dab6a4ba4258b488e3d662b3c18d79e6def664ff5eb07"
-step0 = "runs/20261202-fvc2002_DB1_B-references-c97adf8/results.json"
-step0_sha256 = "ec5f64a15e78cf3741ee812a03a4df4494c95b373b81d3dbfbad0ee2c86fdff6"
+definitions_sha256 = "0355a3bffa0cad2c3924ee67a6b70d57d5fad548d7028f377d1f3caafc9a69ed"
+step0 = "runs/20261202-fvc2002_DB1_B-references-2d87511/results.json"
+step0_sha256 = "d80d57666311d61b99d8e5f899f77d6eda443250680d1a7159b422d671018bea"
 levels_record = "derived/recs/e1-levels/fvc2002_DB1_B/record.json"
 levels_record_sha256 = "9a57efd97da0c79c9db48ffa05015aa81ce82ce2340a6558a9bb8a4f3893e029"
 e0_record_DB1_A = "derived/recs/gt/fvc2002_DB1_A/record.json"
@@ -37,40 +40,50 @@ run1_DB1_A = "runs/20261202-fvc2002_DB1_A-E2E3-7e965a4/results.json"
 run1_DB1_A_sha256 = "67b6f1ef8e7dc2e215ad612d1f97b79addc72b647b4c167d29d53e8f0655f5fe"
 run2_DB1_A = "runs/20261202-fvc2002_DB1_A-tuned-8cfa901/results.json"
 run2_DB1_A_sha256 = "30e5715c0e5d43f13dc4ed420f1500c0a47da654085f8c409109160aff02f63d"
+run1_DB1_B = "derived/recs/e2e3-check/fvc2002_DB1_B/record.json"   # make e2e3-check: the run-1 code on DB1_B
+run1_DB1_B_sha256 = "466910ddc9bf42921ad21edaf58a3efc3c0332c54920465c08dea2f4ffe7278d"
+run2_DB1_B = "runs/20261202-fvc2002_DB1_B-tuned-ab6438f/results.json"  # step 0 of run 2
+run2_DB1_B_sha256 = "7c9d0e673a9674d904d7d00438471fb961e062663f5b5f2385bcc4f95de031dd"
 cascade = "experiments/CASCADE-DB1A.toml"
 cascade_sha256 = "2af0b2a4f989b34eeea450ab9a97ecf5c2b7c4a5a9e037f90491665d30430a14"
 
 [methods]
-jiang_yau = { c = 0.25 }   # measured: step 0, the lowest edge of the grid
-hough = { m = 0.5 }        # measured: step 0, the lowest edge of the grid
+jiang_yau = { c = 0.25 }   # measured: step 0
+hough = { m = 0.5 }        # measured: step 0
+manuscript_setting = [160.0, 9.0, 48.0]   # square side px, sigma1 px, sigma2 deg: the setting of the submitted manuscript, as experiments/E2E3-DB1A.toml [descriptor]
 comparators = [
-  "manuscript: Q+A1 at the setting of the submitted manuscript (160 px, 9 px, 48 deg); the ranks of run 1, method 'square, from_x_axis', no oracle",
-  "tuned Q+A1: the ranks of run 2, method 'square, from_x_axis', no oracle",
+  "manuscript: Q+A1 at manuscript_setting; the ranks of run 1, method 'square, from_x_axis', no oracle",
+  "tuned_model: Q+A1 at its tuned setting; the ranks of run 2, method 'square, from_x_axis', no oracle",
   "A3: the ranks of run 2, method 'square, from_minutia_direction', no oracle",
-  "tuned baseline: the ranks of run 2, method 'baseline', no oracle",
+  "baseline: the tuned baseline; the ranks of run 2, method 'baseline', no oracle",
 ]
 comparator_ranks = "read from genuine.csv.gz of each run, its sha256 checked against the run record; not computed again"   # reading
 
-# Step 1: fvc2002/DB1_A, one run after approved.
+# Step 1: the code runs first on fvc2002/DB1_B as a check, then once on
+# fvc2002/DB1_A after approved.
 [step1]
-subset = "fvc2002/DB1_A"
-pairs = "the 2560 main-set pairs, both extractors; the true anchor pairs of E0 at tau 'delta'"
+pairs = "the main-set pairs (269 on DB1_B, 2560 on DB1_A), both extractors; the true anchor pairs of E0 at tau 'delta'"
 ranking = "Jiang-Yau: hit@1, hit@5, hit@20 and chance (N = n_a n_b); paired differences with each comparator, with the cluster interval by finger"
-e4 = "as [e4] of experiments/E2E3-DB1A.toml: Jiang-Yau at K = 1, 5, 10, 20, 50, 100, all; Hough at K = 1, 5, 10, 20 peaks; the success and the times"
-e4_candidates = "Jiang-Yau ranks the full lists; a candidate with a minutia outside the alignment set gives no hypothesis, keeps its place in K and is counted, as in E4; Hough votes with the alignment sets"
-timed_again = "one timing pass of this run times the exhaustive search, Jiang-Yau, Hough and the manuscript filter at the same K, so that every time in a prediction comes from one pass"   # reading: J4 compares with the manuscript filter
-time = "wall time per pair, time.perf_counter_ns, one process, after one warm-up pair, after all other work of the step; filter: Jiang-Yau ranking or Hough votes and peaks; verification: the restricted search"
-cascade = "the rule of experiments/CASCADE-DB1A.toml for Jiang-Yau, Hough and the manuscript filter, at the K above, k_min 15 and 11, with p*"
+K = [1, 5, 10, 20, 50, 100, "all"]   # Jiang-Yau and the manuscript filter in E4
+hough_K = [1, 5, 10, 20]             # Hough peaks in E4
+e4 = "as [e4] of experiments/E2E3-DB1A.toml: the exhaustive search, Jiang-Yau and the manuscript filter at each K, Hough at each hough_K; the success of each"
+e4_candidates = "Jiang-Yau and the manuscript filter rank the full lists; a candidate with a minutia outside the alignment set gives no hypothesis, keeps its place in K and is counted, as in E4; Hough votes with the alignment sets"   # reading
+hough_filter = "the filter time of Hough is the votes and the top max(hough_K) peaks; the verification of K takes the first K peaks"   # reading
+timed_again = "one timing pass of the run times the exhaustive search, Jiang-Yau, Hough and the manuscript filter, so that every time in a prediction comes from one pass"   # reading
+time = "wall time per pair, time.perf_counter_ns, one process, after one warm-up pair, after all other work of the step"
+cascade = "the rule of experiments/CASCADE-DB1A.toml for Jiang-Yau, Hough and the manuscript filter, at the K above, with k_min of the E0 record of the subset, and p*"
+times_block = "the times, the cascade, J4 and H1 rest on times: they go to the times block of the record, outside the compared result"
 
 [predictions]
-J1 = "Jiang-Yau hit@20 is above chance: the interval of hit@20 minus chance lies above 0"
-J2 = "Jiang-Yau hit@1 is above that of the manuscript comparator: the interval of the difference lies above 0"
-J3 = "Jiang-Yau hit@20 is below that of A3: the interval of the difference lies below 0"
-J4 = "in the cascade at K = 20, the mean time of Jiang-Yau is below that of the manuscript filter"
-H1 = "Hough with the top peak (K = 1) has a mean time below the mean exhaustive time"
-no_prediction = "the success of Hough; the pay-off lists"
+rule = "for J2, J3, J4 and H1, per extractor: 'above 0' when the cluster interval of the difference on the DB1_B check lies above 0, 'below 0' when it lies below 0, 'no prediction' otherwise; on DB1_A a direction holds when the DB1_A interval lies on that side"
+J1 = "fixed: hit@20 of Jiang-Yau minus chance lies above 0"
+J2 = "hit@1 of Jiang-Yau minus the manuscript comparator"
+J3 = "hit@20 of Jiang-Yau minus A3"
+J4 = "the cascade time per pair at K = 20, Jiang-Yau minus the manuscript filter"
+H1 = "the time per pair of Hough with the top peak minus the exhaustive search"
+directions = "written by the DB1_B check into its record, and copied here before approved"
+no_prediction = "the success of Hough; the comparisons with tuned_model and the baseline; the pay-off lists"
 both = "a prediction holds when it holds for both extractors"
-times = "times are compared by means, as in experiments/CASCADE-DB1A.toml"
 failed = "a result against a prediction is reported and never corrected"
 
 [statistics]
@@ -79,8 +92,8 @@ seed = 20261201
 streams = { bootstrap = 1 }
 
 [output]
-derived = "derived/recs/references/fvc2002_DB1_A/"
-tracked = "runs/<date>-fvc2002_DB1_A-references-<rev7>/results.json"
+derived = "derived/recs/references-step1/<subset>/"
+tracked = "runs/<date>-<subset>-references-step1-<rev7>/results.json"
 
 [stop]
 code = "the backends differ; a generated test fails; step 1 reads a c or an m that step 0 did not commit; a sha256 differs from [sources]"
