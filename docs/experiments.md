@@ -369,6 +369,12 @@ run experiments. The rules of an experiment are in its declaration under
 - `make drift-decompose` (`drift_decompose.py`) checks the two halves of
   that model on the same comparisons: the best wrong and the best true count
   against their predicted maxima, and hit@1 against P_lo and P_hi.
+- Brief RECS-7B, Step 1: `make drift-controlled-ext` repeats Part 2 on
+  fvc2002/DB1_B with the fields of Step 1b added, into
+  `derived/recs/drift-controlled-ext/`, and stops unless the fields of the
+  first recording are byte-identical. `make drift-step1` (`drift_step1.py`)
+  then gives the truncated sides with their mid-PIT, the Step 1b report and
+  the Step 1c extracts.
 - These runs have no declaration. Their records give `declaration: null`
   and name in `read_from` the file whose sources and seed they read. The
   records committed before 2026-12-02 evening name that file as

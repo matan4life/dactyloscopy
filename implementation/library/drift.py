@@ -73,6 +73,11 @@ TERM_FIELDS = ("pair", "a", "b", "finger", "extractor", "D_x", "D_y", "D2", "G_x
 CONTROL_FIELDS = ("pair", "finger", "extractor", "setting", "natural", "d", "psi", "drift_px",
                   "n_a", "n_b", "true_a", "G", "rank", "R_true", "R_wrong", "e_wrong",
                   "ptrue_inside", "ptrue_total", "prand_mean", "wrong_pairs")
+# Brief RECS-7B, Step 1b: added to the recording of Part 2; the fields above stay as they are
+EXT_FIELDS = ("eps_wrong_px", "eps_wrong_pct", "share_true_mean", "share_true_var",
+              "m_wrong_mean", "m_wrong_var")
+EXT_SOURCE = ("runs/20261202-fvc2002_DB1_B-drift-controlled-ed36417/results.json",
+              "comparisons.csv.gz")     # the recording that the extended run must repeat
 _JOB = {}
 
 
@@ -198,7 +203,7 @@ def _write(repo_root, derived_root, subset_id, kind, label, decl_ref, data, sour
            result, files, started, log):
     code, provisional = extraction.provenance()
     code["modules"] = {MODULE: corpus.sha256_of(os.path.join(repo_root, MODULE))}
-    if kind == "drift-controlled":
+    if kind.startswith("drift-controlled"):
         code["descriptor_kernel"] = descriptor.info()
     provisional = bool(provisional or data["e0"]["record"]["record"]["provisional"])
     tag = subset_id.replace("/", "_")
@@ -297,8 +302,56 @@ def p_true_counts(da, db, true, s1, s2_deg):
     return int(inside.sum()), int(mask.sum())
 
 
-def compare_one(A, B, setting, s_d, lst, centre_b):
-    """One comparison of Part 2; `centre_b` None is the natural drift."""
+def true_shares(da, db, true, s1, s2_deg):
+    """For each true anchor pair of both regions, the share of its G - 1
+    true neighbour pairs that lie inside both windows; empty when G < 2."""
+    if len(true) < 2:
+        return np.zeros(0)
+    pa = {int(i): q for q, i in enumerate(da["region_minutiae"])}
+    pb = {int(j): q for q, j in enumerate(db["region_minutiae"])}
+    ia = np.array([pa[i] for i, _ in true])
+    jb = np.array([pb[j] for _, j in true])
+    dD = np.abs(da["distances"][np.ix_(ia, ia)] - db["distances"][np.ix_(jb, jb)])
+    d = np.abs(da["angles"][np.ix_(ia, ia)] - db["angles"][np.ix_(jb, jb)])
+    dA = np.minimum(d, 2.0 * math.pi - d)
+    mask = (ia[:, None] != ia[None, :]) & (jb[:, None] != jb[None, :])
+    inside = mask & (dD <= s1) & (dA <= s2_deg * (math.pi / 180.0))
+    return inside.sum(1) / mask.sum(1)
+
+
+def _var(v):
+    return float(np.var(v, ddof=1)) if len(v) >= 2 else None
+
+
+def extended(A, B, T, out, is_true, da, db, true, s1, s2):
+    """The fields of Step 1b: epsilon = |T(p_k) - p_l| of the best wrong
+    anchor pair (k, l) and its percentile among the other wrong pairs of the
+    comparison (smaller, ties counted half); the mean and the variance
+    (ddof 1) of the true-pair shares; the mean and the variance (ddof 1) of
+    the match count over the wrong anchor pairs."""
+    row = dict.fromkeys(EXT_FIELDS)
+    aa, ab = np.asarray(out["anchor_a"], int), np.asarray(out["anchor_b"], int)
+    w = ~is_true
+    if w.any():
+        eps = np.hypot(*(rigid.apply(T, A.p[aa[w]]) - B.p[ab[w]]).T)
+        row["eps_wrong_px"] = float(eps[0])
+        if len(eps) >= 2:
+            rest = eps[1:]
+            row["eps_wrong_pct"] = float(((rest < eps[0]).sum() + 0.5 * (rest == eps[0]).sum())
+                                         / len(rest))
+        m = np.asarray(out["matched_neighbours"], float)[w]
+        row["m_wrong_mean"] = float(m.mean())
+        row["m_wrong_var"] = _var(m)
+    sh = true_shares(da, db, true, s1, s2)
+    if len(sh):
+        row["share_true_mean"] = float(sh.mean())
+        row["share_true_var"] = _var(sh)
+    return row
+
+
+def compare_one(A, B, setting, s_d, lst, centre_b, T=None):
+    """One comparison of Part 2; `centre_b` None is the natural drift. With
+    the ground-truth transform `T`, the row also holds the fields of Step 1b."""
     name, region, angle, side, _, s2 = setting
     s1 = window(setting, s_d)
     da = descriptor.describe(A, region, angle, side)
@@ -332,6 +385,10 @@ def compare_one(A, B, setting, s_d, lst, centre_b):
         if mask.any():
             row["prand_mean"] = float(C[mask].mean())
             row["wrong_pairs"] = int(mask.sum())
+        if T is not None:
+            row.update(extended(A, B, T, out, is_true, da, db, true, s1, s2))
+    elif T is not None:
+        row.update(dict.fromkeys(EXT_FIELDS))
     return row, da["centre"]
 
 
@@ -346,7 +403,7 @@ def _controlled_task(k):
         lst = _JOB["lists"][str(k)][e]["delta"]
         head = {"pair": k, "finger": gt.finger_of(a), "extractor": e}
         for setting in SETTINGS:
-            row, ca = compare_one(A, B, setting, s_d, lst, None)
+            row, ca = compare_one(A, B, setting, s_d, lst, None, T)
             oc = rigid.apply(T, np.asarray(ca)[None])[0]
             cb = descriptor.describe(B, setting[1], setting[2], setting[3])["centre"]
             out.append(dict(row, **head, setting=setting[0], natural=True, d=None, psi=None,
@@ -354,7 +411,7 @@ def _controlled_task(k):
             for d in D_GRID:
                 for psi in PSI:
                     u = np.array([math.cos(math.radians(psi)), math.sin(math.radians(psi))])
-                    row, _ = compare_one(A, B, setting, s_d, lst, oc + d * u)
+                    row, _ = compare_one(A, B, setting, s_d, lst, oc + d * u, T)
                     out.append(dict(row, **head, setting=setting[0], natural=False, d=d,
                                     psi=psi, drift_px=d))
     return out
@@ -417,7 +474,24 @@ def controlled_tables(rows, fingers, idx):
     return curves, natural
 
 
-def run_controlled(repo_root, derived_root, log=print):
+def _csv_sha(fields, rows):
+    """The sha256 of the CSV text that `e1._csv_gz` would write."""
+    import csv
+    import hashlib
+    import io
+    buf = io.StringIO()
+    w = csv.DictWriter(buf, fieldnames=fields, lineterminator="\n")
+    w.writeheader()
+    for r in rows:
+        w.writerow({k: r.get(k) for k in fields})
+    return hashlib.sha256(buf.getvalue().encode("utf-8")).hexdigest()
+
+
+def run_controlled(repo_root, derived_root, log=print, extended_recording=False):
+    """Part 2. With `extended_recording` (Brief RECS-7B, Step 1b) the rows
+    also carry EXT_FIELDS, go to `drift-controlled-ext`, and the fields of
+    the first recording must digest to its recorded sha256, or the run
+    stops."""
     started = time.time()
     decl, decl_ref, sources, data, stat, idx = _common(repo_root, derived_root, CONTROLLED, log)
     levels = e2e3.read_source(decl, repo_root, derived_root, "levels_record")
@@ -433,6 +507,19 @@ def run_controlled(repo_root, derived_root, log=print):
             rows.extend(out)
     finally:
         _JOB.clear()
+    check = None
+    if extended_recording:
+        import json
+        path = os.path.join(repo_root, EXT_SOURCE[0])
+        with open(path, encoding="utf-8") as fp:
+            want = json.load(fp)["result"]["files_sha256"][EXT_SOURCE[1]]
+        got = _csv_sha(CONTROL_FIELDS, rows)
+        check = {"record": EXT_SOURCE[0], "record_sha256": corpus.sha256_of(path),
+                 "fields": list(CONTROL_FIELDS), "recorded_sha256": want,
+                 "this_run_sha256": got, "byte_identical": got == want}
+        log("the fields of the first recording are byte-identical: %s" % (got == want))
+        if got != want:
+            raise ValueError("the fields of %s differ from this run" % EXT_SOURCE[0])
     curves, natural = controlled_tables(rows, data["fingers"], idx)
     result = {"label": "the controlled displacement of the centre, a measurement only",
               "s_d_px": s_d, "d_px": list(D_GRID), "psi_deg": list(PSI),
@@ -449,6 +536,16 @@ def run_controlled(repo_root, derived_root, log=print):
                               "intervals": "per pair, the mean over the eight directions; "
                                            "then the cluster bootstrap by finger",
                               "natural_bins_px": [b for b in BINS if not math.isinf(b)]}}
-    return _write(repo_root, derived_root, CONTROLLED, "drift-controlled",
-                  "controlled displacement of the centre", decl_ref, data, sources, stat,
-                  result, {"comparisons.csv.gz": (CONTROL_FIELDS, rows)}, started, log)
+    if not extended_recording:
+        return _write(repo_root, derived_root, CONTROLLED, "drift-controlled",
+                      "controlled displacement of the centre", decl_ref, data, sources, stat,
+                      result, {"comparisons.csv.gz": (CONTROL_FIELDS, rows)}, started, log)
+    result["label"] += "; the recording of Brief RECS-7B, Step 1b"
+    result["check_against_first_recording"] = check
+    result["conventions"]["step_1b"] = (
+        "epsilon = |T(p_k) - p_l| of the first wrong anchor pair; its percentile among the "
+        "other wrong pairs, ties counted half; variances with ddof 1")
+    return _write(repo_root, derived_root, CONTROLLED, "drift-controlled-ext",
+                  "controlled displacement of the centre, extended recording", decl_ref, data,
+                  sources, stat, result,
+                  {"comparisons.csv.gz": (CONTROL_FIELDS + EXT_FIELDS, rows)}, started, log)

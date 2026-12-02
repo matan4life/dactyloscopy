@@ -117,3 +117,45 @@ def test_the_decomposition_distributions_and_one_comparison():
     r.update(G="0", R_true="")
     out = dd.one(r)
     assert out["P_lo"] is None and out["mt_mean"] is None and out["mw_mean"] == 0.0
+
+
+def test_the_extended_recording_of_one_comparison():
+    a = _set(5, n=40)
+    T = (0.0, 0.0, 0.0)
+    lst = [(i, i) for i in range(len(a.t))]
+    row, _ = drift.compare_one(a, a, drift.SETTINGS[2], 3.54, lst, None, T)
+    assert set(drift.EXT_FIELDS) <= set(row)
+    assert abs(row["share_true_mean"] - row["ptrue_inside"] / row["ptrue_total"]) < 1e-12
+    assert row["eps_wrong_px"] > 0 and 0.0 <= row["eps_wrong_pct"] <= 1.0
+    assert row["m_wrong_mean"] >= 0 and row["m_wrong_var"] >= 0
+    old, _ = drift.compare_one(a, a, drift.SETTINGS[2], 3.54, lst, None)
+    assert {k: old[k] for k in drift.CONTROL_FIELDS if k in old} == {
+        k: row[k] for k in drift.CONTROL_FIELDS if k in old}
+    rows = [dict(row, pair=0, finger="1", extractor="mindtct", setting="S3", natural=True,
+                 d=None, psi=None, drift_px=0.0)]
+    assert len(drift._csv_sha(drift.CONTROL_FIELDS, rows)) == 64
+
+
+def test_the_step_1_measures():
+    from implementation.library import drift_step1 as s1
+    pm, F = np.array([0.25, 0.5, 0.25]), np.array([0.25, 0.75, 1.0])
+    assert s1.pit(pm, F, 0) == 0.125 and s1.pit(pm, F, 1) == 0.5
+    r = {"G": "4", "share_true_mean": "0.5", "share_true_var": "0.25", "m_wrong_mean": "2.0",
+         "prand_mean": str(-np.log(0.5)), "n_a": "5"}
+    assert abs(s1.overdispersion(r) - 0.25 / (0.25 / 3)) < 1e-12
+    assert abs(s1.shortfall(r) - (1 - 2.0 / (4 * 0.5))) < 1e-12
+    r.update(G="2")
+    assert s1.overdispersion(r) is None
+    first = []
+    for psi in drift.PSI:
+        for s, g in (("S1", 6 if psi % 90 else 8), ("S2", 7)):
+            for d in drift.D_GRID:
+                first.append({"setting": s, "extractor": "mindtct", "natural": "False",
+                              "d": str(d), "psi": str(psi), "true_a": "10", "G": str(g),
+                              "rank": "1" if s == "S2" else "2"})
+    first += [dict(x, extractor="iso-extract") for x in first]
+    rng = {(x["setting"], x["d"]): x["range"] for x in s1.direction_range(first)
+           if x["extractor"] == "mindtct"}
+    assert abs(rng[("S1", 60.0)] - 0.2) < 1e-12 and rng[("S2", 60.0)] == 0.0
+    dm = s1.disk_minus_square(first)
+    assert all(x["S2_minus_S1"] == 1.0 for x in dm)
