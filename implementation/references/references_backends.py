@@ -16,117 +16,153 @@ import json
 import logging
 import os
 import time
+from typing import NamedTuple
 
 from implementation.alignment import alignment
-from implementation.common import corpus, matching, pool, runfiles
-from implementation.extraction import extraction, templates
+from implementation.common import corpus, runfiles
+from implementation.descriptor import descriptor_backends
+from implementation.extraction import templates
 from implementation.references import references
-from implementation.descriptor.descriptor_backends import _canon
 
 logger = logging.getLogger(__name__)
 
-MODULE = "implementation/references/references_backends.py"
-MODULES = tuple("implementation/references/%s.py" % m for m in (
+MODULES = tuple("implementation/references/%s.py" % module_name for module_name in (
     "references", "references_backends"))
 SUBSETS = ("fvc2002/DB1_B",)
-SERIAL_VAR = "REFERENCE_BACKENDS_SERIAL"
+SERIAL_VARIABLE = "REFERENCE_BACKENDS_SERIAL"
 LEVELS = "recs/e1-levels/fvc2002_DB1_B/record.json"
 PEAKS = 20
-EXAMPLES = 10
+BACKENDS = ("rust", "numpy")
 _JOB = {}
 
 
-def compare(A, B, Aal, Bal, levels, e, tol):
-    """`None` when both backends agree on every output; otherwise the first
-    output that differs, from each, as text."""
-    for c in references.C_GRID:
-        w = references.weights(levels, e, c)
-        one, two = (references.jy_rank(A, B, *w, backend=x) for x in ("rust", "numpy"))
-        if _canon(one) != _canon(two):
-            return {"what": "jy_rank c=%g" % c, "rust": _canon(one), "numpy": _canon(two)}
-    for m in references.M_GRID:
-        bins = (m * tol[1], m * tol[0], PEAKS)
-        one, two = (references.hough(Aal, Bal, *bins, backend=x) for x in ("rust", "numpy"))
-        if _canon(one) != _canon(two):
-            return {"what": "hough m=%g" % m, "rust": _canon(one), "numpy": _canon(two)}
-        for K in (1, PEAKS):
-            hyp = (one["phi"][:K], one["tx"][:K], one["ty"][:K])
-            x = references.hyp_search(Aal, Bal, *tol, *hyp, backend="rust")
-            y = references.hyp_search(Aal, Bal, *tol, *hyp, backend="numpy")
-            if _canon(x) != _canon(y):
-                return {"what": "hyp_search m=%g K=%d" % (m, K), "rust": _canon(x),
-                        "numpy": _canon(y)}
-    return None
+class Setting(NamedTuple):
+    """What the weights, the bins and the tolerances of one comparison come
+    from: the E1 levels, the extractor and its E0 tolerances (position_px,
+    direction_deg)."""
+    levels: dict
+    extractor: str
+    tolerances: tuple
 
 
-def _one(task):
-    k, e = task
-    a, b = _JOB["pairs"][k]
-    im = _JOB["images"]
-    return compare(im[a][e]["all"], im[b][e]["all"], im[a][e]["align"], im[b][e]["align"],
-                   _JOB["levels"], e, _JOB["tol"][e])
+def _compare_task(task):
+    pair_index, extractor = task
+    name_a, name_b = _JOB["pairs"][pair_index]
+    images = _JOB["images"]
+    return compare((images[name_a][extractor]["all"], images[name_b][extractor]["all"]),
+                   (images[name_a][extractor]["align"], images[name_b][extractor]["align"]),
+                   Setting(_JOB["levels"], extractor, _JOB["tol"][extractor]))
 
 
 def run(repo_root, subset_id, derived_root):
+    """Compare the two backends on every comparison of `subset_id`, and
+    write the record. Returns (the output directory, the record)."""
     if subset_id not in SUBSETS:
         raise ValueError("%s: the backend check runs on %s only" % (subset_id, ", ".join(SUBSETS)))
     started = time.time()
     alignment.BACKEND = "numpy"     # the numpy reference counts with numpy
-    res = matching.resolve(repo_root, subset_id)
-    verified = matching.verify_manifests_first(
-        repo_root, os.path.dirname(os.path.dirname(res["subset_dir"])))
-    expected = res["checksum_list"].pop("expected")
-    loaded = {e: templates.load_input(derived_root, subset_id, e) for e in templates.EXTRACTORS}
-    names = sorted(expected)
-    images = templates.load_images({e: loaded[e][0] for e in templates.EXTRACTORS}, names)
-    genuine = [p for p in matching.read_index(res["index"]["MFR"]["path"])
-               if expected[p[0]] != expected[p[1]]]
-    impostor = matching.read_index(res["index"]["MFA"]["path"])
+    subset = descriptor_backends.load_subset(repo_root, subset_id, derived_root)
     levels_path = os.path.join(derived_root, LEVELS)
-    with open(levels_path, encoding="utf-8") as fp:
-        levels = json.load(fp)["levels"]
+    levels = _read_levels(levels_path)
     e0 = runfiles.read_ground_truth(derived_root, subset_id)
-    got = e0["record"]["result"]["tolerance"]
-    tol = {e: (float(got[e]["position_px"]), float(got[e]["direction_deg"]))
-           for e in templates.EXTRACTORS}
-    logger.info("%s: %d genuine and %d impostor pairs, both extractors", subset_id, len(genuine),
-                len(impostor))
-    passes = []
-    for kind, todo in (("genuine", genuine), ("impostor", impostor)):
-        t0 = time.time()
-        _JOB.clear()
-        _JOB.update(images=images, pairs=todo, levels=levels, tol=tol)
-        tasks = [(k, e) for k in range(len(todo)) for e in templates.EXTRACTORS]
-        differ = []
-        try:
-            for task, out in zip(tasks, pool.run(tasks, _one, SERIAL_VAR)):
-                if out is not None:
-                    k, e = task
-                    differ.append({"a": todo[k][0], "b": todo[k][1], "extractor": e, **out})
-        finally:
-            _JOB.clear()
-        passes.append({"pairs": kind, "comparisons": len(tasks), "differ": len(differ),
-                       "examples": differ[:EXAMPLES], "seconds": time.time() - t0})
-        logger.info("%s pairs: %d comparisons, %d differ", kind, len(tasks), len(differ))
-    code, provisional = extraction.provenance()
-    code["modules"] = {m: corpus.sha256_of(os.path.join(repo_root, m)) for m in MODULES}
-    code["references_kernel"] = references.info()
-    inputs = {e: loaded[e][2] for e in templates.EXTRACTORS}
-    provisional = provisional or any(i["extraction_provisional"] for i in inputs.values())
-    record = {"record": {"kind": "reference methods, two implementations",
-                         "provisional": provisional},
-              "dataset": {"id": subset_id, "set": res["checksum_list"],
-                          "index": {k: {"name": v["name"], "sha256": v["sha256"]}
-                                    for k, v in res["index"].items()}},
-              "manifests_verified_before_run": verified, "inputs": inputs, "code": code,
-              "levels_record_sha256": corpus.sha256_of(levels_path),
-              "e0_record_sha256": e0["record_sha256"],
-              "c_grid": list(references.C_GRID), "m_grid": list(references.M_GRID),
-              "peaks": PEAKS, "tolerances": {e: list(v) for e, v in tol.items()},
-              "comparisons": sum(p["comparisons"] for p in passes),
-              "differ": sum(p["differ"] for p in passes), "passes": passes,
-              "wall_seconds": time.time() - started, "workers": pool.cpus()}
-    out = os.path.join(derived_root, "recs", "reference-backends", subset_id.replace("/", "_"))
-    os.makedirs(out, exist_ok=True)
-    runfiles.write_json(os.path.join(out, "record.json"), record)
-    return out, record
+    tolerances = _read_tolerances(e0["record"]["result"]["tolerance"])
+    logger.info("%s: %d genuine and %d impostor pairs, both extractors", subset_id,
+                len(subset.genuine), len(subset.impostor))
+    passes = _run_passes(subset, levels, tolerances)
+    record = {**_build_record_head(repo_root, subset),
+              "levels_record_sha256": corpus.compute_sha256(levels_path),
+              "e0_record_sha256": e0["record_sha256"], **_describe_grids(tolerances),
+              **descriptor_backends.build_record_tail(passes, started)}
+    return descriptor_backends.write_record(
+        runfiles.locate_output_dir(derived_root, "reference-backends", subset_id), record)
+
+
+def compare(minutiae_pair, alignment_pair, setting):
+    """`None` when both backends agree on every output for the full lists
+    `minutiae_pair` and the alignment sets `alignment_pair`; otherwise the
+    first output that differs, from each, as text."""
+    return descriptor_backends.find_first_difference(_list_differences(minutiae_pair,
+                                                                       alignment_pair, setting))
+
+
+def _list_differences(minutiae_pair, alignment_pair, setting):
+    """Each comparison, as a generator: the Jiang-Yau ranking at each c, then
+    the Hough peaks at each m with their verifications."""
+    for angle_weight_factor in references.C_GRID:
+        yield _compare_rankings(minutiae_pair, setting, angle_weight_factor)
+    for bin_factor in references.M_GRID:
+        yield from _compare_hough(alignment_pair, setting.tolerances, bin_factor)
+
+
+def _compare_rankings(minutiae_pair, setting, angle_weight_factor):
+    weights = references.compute_weights(setting.levels, setting.extractor, angle_weight_factor)
+    rust_output, numpy_output = (references.rank_by_jiang_yau(minutiae_pair, weights,
+                                                              backend=backend)
+                                 for backend in BACKENDS)
+    return descriptor_backends.describe_difference("jy_rank c=%g" % angle_weight_factor,
+                                                   rust_output, numpy_output)
+
+
+def _compare_hough(alignment_pair, tolerances, bin_factor):
+    """The Hough peaks at one m, then the verification of the top 1 and of
+    the top PEAKS peaks, as a generator."""
+    hough_setting = references.HoughSetting(bin_factor * tolerances[1],
+                                            bin_factor * tolerances[0], PEAKS)
+    rust_output, numpy_output = (references.find_hough_peaks(alignment_pair, hough_setting,
+                                                             backend=backend)
+                                 for backend in BACKENDS)
+    yield descriptor_backends.describe_difference("hough m=%g" % bin_factor, rust_output,
+                                                  numpy_output)
+    for list_length in (1, PEAKS):
+        hypotheses = (rust_output["phi"][:list_length], rust_output["tx"][:list_length],
+                      rust_output["ty"][:list_length])
+        rust_search, numpy_search = (
+            references.verify_hypotheses(alignment.Problem(*alignment_pair, *tolerances),
+                                         hypotheses, backend=backend)
+            for backend in BACKENDS)
+        yield descriptor_backends.describe_difference(
+            "hyp_search m=%g K=%d" % (bin_factor, list_length), rust_search, numpy_search)
+
+
+def _build_record_head(repo_root, subset):
+    provenance = descriptor_backends.collect_provenance(repo_root, MODULES, subset.loaded)
+    provenance.code["references_kernel"] = references.collect_kernel_provenance()
+    return descriptor_backends.build_record_head("reference methods, two implementations",
+                                                 subset, provenance)
+
+
+def _read_levels(levels_path):
+    """The levels of the E1 levels record."""
+    with open(levels_path, encoding="utf-8") as file:
+        return json.load(file)["levels"]
+
+
+def _read_tolerances(recorded_tolerance):
+    """The E0 tolerances of each extractor: (position_px, direction_deg)."""
+    return {extractor: (float(recorded_tolerance[extractor]["position_px"]),
+                        float(recorded_tolerance[extractor]["direction_deg"]))
+            for extractor in templates.EXTRACTORS}
+
+
+def _run_passes(subset, levels, tolerances):
+    check = descriptor_backends.BackendCheck(_JOB, _compare_task, SERIAL_VARIABLE, _list_tasks,
+                                             _describe_task)
+    return [descriptor_backends.run_pass(check, kind, {"images": subset.images, "pairs": pairs,
+                                                       "levels": levels, "tol": tolerances})
+            for kind, pairs in descriptor_backends.list_pair_kinds(subset)]
+
+
+def _list_tasks(n_pairs):
+    return [(pair_index, extractor) for pair_index in range(n_pairs)
+            for extractor in templates.EXTRACTORS]
+
+
+def _describe_task(pairs, task):
+    pair_index, extractor = task
+    return {"a": pairs[pair_index][0], "b": pairs[pair_index][1], "extractor": extractor}
+
+
+def _describe_grids(tolerances):
+    return {"c_grid": list(references.C_GRID), "m_grid": list(references.M_GRID), "peaks": PEAKS,
+            "tolerances": {extractor: list(extractor_tolerances)
+                           for extractor, extractor_tolerances in tolerances.items()}}

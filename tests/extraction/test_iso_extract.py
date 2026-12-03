@@ -46,6 +46,7 @@ import ctypes
 import math
 import os
 import subprocess
+from typing import NamedTuple
 
 import pytest
 
@@ -75,9 +76,32 @@ EX_SHORT = 8
 EX_TRAILING = 9
 
 WIDTH = HEIGHT = 384
+RIDGE_PERIOD_PX = 9.0
+SINGULAR_OFFSET_PX = 60.0    # the core above and the delta below the centre
+MEAN_LEVEL = 128.0
+AMPLITUDE = 110.0
+MAX_LEVEL = 255
+COUNT_OFFSET = 27            # the minutia count of a template
+FLAT_SIDE_PX = 200
 
 
-def _ridge_field(width, height):
+class PgmLayout(NamedTuple):
+    """How `write_pgm` writes a file: a comment in the header, bytes added
+    after the raster and bytes cut from its end. The last two deliberately
+    malform the raster."""
+    comment: bytes = None
+    extra: bytes = b""
+    trim: int = 0
+
+
+class MalformedFile(NamedTuple):
+    """A malformed file, by name, and the exit code it gets."""
+    name: str
+    content: bytes
+    code: int
+
+
+def _generate_ridge_field(width, height):
     """Return width * height bytes of a synthetic ridge field.
 
     The phase is ``(radius + 2 * angle_to_the_core - 2 * angle_to_the_delta)``
@@ -87,9 +111,9 @@ def _ridge_field(width, height):
     coordinates and of the five constants above, so the buffer this returns is
     known by construction and is recomputed, not stored.
     """
-    period = 9.0
-    core_x, core_y = width / 2.0, height / 2.0 - 60.0
-    delta_x, delta_y = width / 2.0, height / 2.0 + 60.0
+    period = RIDGE_PERIOD_PX
+    core_x, core_y = width / 2.0, height / 2.0 - SINGULAR_OFFSET_PX
+    delta_x, delta_y = width / 2.0, height / 2.0 + SINGULAR_OFFSET_PX
 
     pixels = bytearray(width * height)
     for y in range(height):
@@ -99,15 +123,15 @@ def _ridge_field(width, height):
             to_delta = math.atan2(y - delta_y, x - delta_x)
             phase = 2.0 * math.pi * (radius + 2.0 * to_core
                                      - 2.0 * to_delta) / period
-            value = 128.0 + 110.0 * math.cos(phase)
-            pixels[y * width + x] = max(0, min(255, int(round(value))))
+            value = MEAN_LEVEL + AMPLITUDE * math.cos(phase)
+            pixels[y * width + x] = max(0, min(MAX_LEVEL, int(round(value))))
     return bytes(pixels)
 
 
 @pytest.fixture(scope="module")
 def image():
     """The synthetic image, as (width, height, pixels)."""
-    return WIDTH, HEIGHT, _ridge_field(WIDTH, HEIGHT)
+    return WIDTH, HEIGHT, _generate_ridge_field(WIDTH, HEIGHT)
 
 
 @pytest.fixture(scope="module")
@@ -118,9 +142,9 @@ def library():
     possible, and it is the same resolution the caller's NEEDED entry uses, so
     a broken install fails here rather than somewhere subtler.
     """
-    lib = ctypes.CDLL(LIBFJFX)
-    lib.fjfx_create_fmd_from_raw.restype = ctypes.c_int
-    lib.fjfx_create_fmd_from_raw.argtypes = [
+    shared_library = ctypes.CDLL(LIBFJFX)
+    shared_library.fjfx_create_fmd_from_raw.restype = ctypes.c_int
+    shared_library.fjfx_create_fmd_from_raw.argtypes = [
         ctypes.c_char_p,            # raw_image
         ctypes.c_ushort,            # pixel_resolution_dpi
         ctypes.c_ushort,            # height
@@ -129,22 +153,24 @@ def library():
         ctypes.c_char_p,            # fmd
         ctypes.POINTER(ctypes.c_uint),   # size_of_fmd_ptr
     ]
-    return lib
+    return shared_library
 
 
-def extract_in_process(library, width, height, pixels):
-    """Call the library over exactly these bytes. Returns (rc, template)."""
-    out = ctypes.create_string_buffer(FJFX_FMD_BUFFER_SIZE)
+def extract_in_process(library, image):
+    """Call the library over exactly the bytes of `image`, (width, height,
+    pixels). Returns (return_code, template)."""
+    width, height, pixels = image
+    template_buffer = ctypes.create_string_buffer(FJFX_FMD_BUFFER_SIZE)
     size = ctypes.c_uint(FJFX_FMD_BUFFER_SIZE)
-    rc = library.fjfx_create_fmd_from_raw(
+    return_code = library.fjfx_create_fmd_from_raw(
         pixels, DECLARED_DPI, height, width,
-        ISO_19794_2_2005, out, ctypes.byref(size))
-    if rc != 0:
-        return rc, None
-    return 0, out.raw[:size.value]
+        ISO_19794_2_2005, template_buffer, ctypes.byref(size))
+    if return_code != 0:
+        return return_code, None
+    return 0, template_buffer.raw[:size.value]
 
 
-def pgm_header(width, height, comment=None):
+def build_pgm_header(width, height, comment=None):
     """The 'P5' header this test writes, as bytes.
 
     One newline after the magic, the two dimensions, the maximum value, and
@@ -159,10 +185,11 @@ def pgm_header(width, height, comment=None):
     return b"".join(parts)
 
 
-def write_pgm(path, width, height, pixels, comment=None, extra=b"", trim=0):
-    """Write a PGM. ``extra`` and ``trim`` deliberately malform the raster."""
-    body = pixels[:len(pixels) - trim] if trim else pixels
-    path.write_bytes(pgm_header(width, height, comment) + body + extra)
+def write_pgm(path, image, layout=PgmLayout()):
+    """Write `image`, (width, height, pixels), as a PGM laid out by `layout`."""
+    width, height, pixels = image
+    body = pixels[:len(pixels) - layout.trim] if layout.trim else pixels
+    path.write_bytes(build_pgm_header(width, height, layout.comment) + body + layout.extra)
     return path
 
 
@@ -191,12 +218,12 @@ def test_the_file_holds_exactly_the_bytes_that_were_written(tmp_path, image):
     bytes the file holds" and "the values written" are the same object.
     """
     width, height, pixels = image
-    path = write_pgm(tmp_path / "ridges.pgm", width, height, pixels)
+    path = write_pgm(tmp_path / "ridges.pgm", image)
 
-    data = path.read_bytes()
-    header = pgm_header(width, height)
-    assert data[:len(header)] == header
-    raster = data[len(header):]
+    file_bytes = path.read_bytes()
+    header = build_pgm_header(width, height)
+    assert file_bytes[:len(header)] == header
+    raster = file_bytes[len(header):]
 
     assert len(raster) == width * height
     assert raster == pixels
@@ -212,8 +239,7 @@ def test_the_extractor_reads_the_pixels_the_file_holds(tmp_path, image,
     The tool is run through the two-argument invocation ``REF-012`` C froze,
     with no other argument and no environment of its own.
     """
-    width, height, pixels = image
-    source = write_pgm(tmp_path / "ridges.pgm", width, height, pixels)
+    source = write_pgm(tmp_path / "ridges.pgm", image)
     target = tmp_path / "ridges.ist"
 
     result = run_extract(source, target)
@@ -221,14 +247,14 @@ def test_the_extractor_reads_the_pixels_the_file_holds(tmp_path, image,
     assert result.stdout == b""
     assert result.stderr == b""
 
-    rc, expected = extract_in_process(library, width, height, pixels)
-    assert rc == 0
+    return_code, expected = extract_in_process(library, image)
+    assert return_code == 0
     assert target.read_bytes() == expected
 
     # The template is not empty, and its length agrees with the minutia count
     # at offset 27 by the relation INV-007 F-8 measured, so the two ends of
     # the record agree independently of each other.
-    count = expected[27]
+    count = expected[COUNT_OFFSET]
     assert count > 0
     assert len(expected) == 24 + 6 + 6 * count
 
@@ -245,11 +271,11 @@ def test_a_shifted_buffer_gives_a_different_template(image, library):
     """
     width, height, pixels = image
 
-    rc, correct = extract_in_process(library, width, height, pixels)
-    assert rc == 0
-    rc, shifted = extract_in_process(library, width, height,
-                                     b"\x0a" + pixels[:-1])
-    assert rc == 0
+    return_code, correct = extract_in_process(library, image)
+    assert return_code == 0
+    return_code, shifted = extract_in_process(library, (width, height,
+                                                        b"\x0a" + pixels[:-1]))
+    assert return_code == 0
 
     assert shifted != correct
 
@@ -263,9 +289,7 @@ def test_a_trailing_byte_is_refused(tmp_path, image):
     That the well-formed file above exits 0 and this one exits 9 is what fixes
     the start of the raster to the byte.
     """
-    width, height, pixels = image
-    source = write_pgm(tmp_path / "long.pgm", width, height, pixels,
-                       extra=b"\x00")
+    source = write_pgm(tmp_path / "long.pgm", image, PgmLayout(extra=b"\x00"))
     target = tmp_path / "long.ist"
 
     result = run_extract(source, target)
@@ -277,8 +301,7 @@ def test_a_missing_byte_is_refused(tmp_path, image):
     """One byte too few. The check the upstream reader has cannot fire; this
     one does, because the whole file is in memory and the comparison is
     between two lengths."""
-    width, height, pixels = image
-    source = write_pgm(tmp_path / "short.pgm", width, height, pixels, trim=1)
+    source = write_pgm(tmp_path / "short.pgm", image, PgmLayout(trim=1))
     target = tmp_path / "short.ist"
 
     result = run_extract(source, target)
@@ -294,35 +317,37 @@ def test_a_comment_in_the_header_is_read_the_same_way(tmp_path, image):
     does, and it holds the branch to the only outcome that makes sense: the
     same raster, and therefore the same template.
     """
-    width, height, pixels = image
-    plain = write_pgm(tmp_path / "plain.pgm", width, height, pixels)
-    noted = write_pgm(tmp_path / "noted.pgm", width, height, pixels,
-                      comment=b" written by a test, not by a scanner")
+    plain = write_pgm(tmp_path / "plain.pgm", image)
+    noted = write_pgm(tmp_path / "noted.pgm", image,
+                      PgmLayout(comment=b" written by a test, not by a scanner"))
 
     assert noted.read_bytes() != plain.read_bytes()
 
-    plain_out = tmp_path / "plain.ist"
-    noted_out = tmp_path / "noted.ist"
-    assert run_extract(plain, plain_out).returncode == EX_OK
-    assert run_extract(noted, noted_out).returncode == EX_OK
+    plain_template = tmp_path / "plain.ist"
+    noted_template = tmp_path / "noted.ist"
+    assert run_extract(plain, plain_template).returncode == EX_OK
+    assert run_extract(noted, noted_template).returncode == EX_OK
 
-    assert noted_out.read_bytes() == plain_out.read_bytes()
+    assert noted_template.read_bytes() == plain_template.read_bytes()
 
 
-@pytest.mark.parametrize("name,content,code", [
-    ("magic", b"P2\n8 8\n255\n" + b"\x80" * 64, EX_MAGIC),
-    ("truncated-header", b"P5\n8 8\n", EX_HEADER),
-    ("no-fields", b"P5\n", EX_HEADER),
-    ("field-not-a-number", b"P5\nx 8\n255\n" + b"\x80" * 64, EX_HEADER),
-    ("no-separator", b"P5\n8 8\n255" + b"\x80" * 64, EX_HEADER),
-    ("maxval-127", b"P5\n8 8\n127\n" + b"\x80" * 64, EX_MAXVAL),
-    ("maxval-65535", b"P5\n8 8\n65535\n" + b"\x80" * 128, EX_MAXVAL),
-    ("zero-width", b"P5\n0 8\n255\n", EX_DIMENSION),
-    ("width-above-65535", b"P5\n70000 8\n255\n", EX_DIMENSION),
-    ("empty", b"", EX_MAGIC),
-])
-def test_a_malformed_file_is_refused_with_its_own_code(tmp_path, name,
-                                                       content, code):
+MALFORMED_FILES = [
+    MalformedFile("magic", b"P2\n8 8\n255\n" + b"\x80" * 64, EX_MAGIC),
+    MalformedFile("truncated-header", b"P5\n8 8\n", EX_HEADER),
+    MalformedFile("no-fields", b"P5\n", EX_HEADER),
+    MalformedFile("field-not-a-number", b"P5\nx 8\n255\n" + b"\x80" * 64, EX_HEADER),
+    MalformedFile("no-separator", b"P5\n8 8\n255" + b"\x80" * 64, EX_HEADER),
+    MalformedFile("maxval-127", b"P5\n8 8\n127\n" + b"\x80" * 64, EX_MAXVAL),
+    MalformedFile("maxval-65535", b"P5\n8 8\n65535\n" + b"\x80" * 128, EX_MAXVAL),
+    MalformedFile("zero-width", b"P5\n0 8\n255\n", EX_DIMENSION),
+    MalformedFile("width-above-65535", b"P5\n70000 8\n255\n", EX_DIMENSION),
+    MalformedFile("empty", b"", EX_MAGIC),
+]
+
+
+@pytest.mark.parametrize("malformed", MALFORMED_FILES,
+                         ids=[malformed.name for malformed in MALFORMED_FILES])
+def test_a_malformed_file_is_refused_with_its_own_code(tmp_path, malformed):
     """Each malformation gets its own exit code, and none of them is 0.
 
     Distinct codes because ``REF-012`` C makes the exit codes part of the
@@ -331,12 +356,12 @@ def test_a_malformed_file_is_refused_with_its_own_code(tmp_path, name,
     at all rather than carrying on is ``INV-004`` B-3: a tool whose failure is
     quiet is a tool a run reports a number from.
     """
-    source = tmp_path / (name + ".pgm")
-    source.write_bytes(content)
-    target = tmp_path / (name + ".ist")
+    source = tmp_path / (malformed.name + ".pgm")
+    source.write_bytes(malformed.content)
+    target = tmp_path / (malformed.name + ".ist")
 
     result = run_extract(source, target)
-    assert result.returncode == code, result.stderr.decode()
+    assert result.returncode == malformed.code, result.stderr.decode()
     assert not target.exists()
     assert result.stdout == b""
     assert result.stderr.startswith(b"iso-extract: ")
@@ -374,9 +399,8 @@ def test_an_image_the_library_refuses_is_reported_not_written(tmp_path):
     must leave no output file behind either way — a later step that found one
     would report a number from a run that failed.
     """
-    width = height = 200
-    source = write_pgm(tmp_path / "flat.pgm", width, height,
-                       b"\x80" * (width * height))
+    width = height = FLAT_SIDE_PX
+    source = write_pgm(tmp_path / "flat.pgm", (width, height, b"\x80" * (width * height)))
     target = tmp_path / "flat.ist"
 
     result = run_extract(source, target)

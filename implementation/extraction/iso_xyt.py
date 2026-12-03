@@ -37,25 +37,42 @@ Imported, never invoked as a command. Nothing here reads an image or runs
 a tool: bytes in, bytes out.
 """
 
-TEMPLATE_HEADER = 28        # the minutia count is the byte before, at 27
+TEMPLATE_HEADER_BYTES = 28        # the minutia count is the byte before, at 27
 MINUTIA_BYTES = 6
-XYT_FRACTION = 360.0 / 256.0
-MINDTCT_STEP = 11.25
+ISO_STEP_DEG = 360.0 / 256.0
+MINDTCT_STEP_DEG = 11.25
+MINUTIA_COUNT_OFFSET = 27         # the byte of the minutia count
+WIDTH_OFFSET = 14                 # the big-endian word of the image width
+HEIGHT_OFFSET = 16                # the big-endian word of the image height
+BITS_PER_BYTE = 8
+COORDINATE_MASK = 0x3FFF          # the low fourteen bits of a word
+TYPE_SHIFT_BITS = 14              # the top two bits of the X word are the type
+ANGLE_BYTE_OFFSET = 4             # in a minutia
+QUALITY_BYTE_OFFSET = 5           # in a minutia
+ROUNDING_HALF = 0.5
+N_MINDTCT_DIRECTIONS = 32
+MINDTCT_DIRECTION_ZERO_DEG = 270  # xytreps.c: the .xyt angle of direction index 0
+HALF_TURN_DEG = 180
 
 
-def _sround(x):
+def _round_half_away_from_zero(value):
     """`lfs.h` line 96: round half away from zero; non-negative here."""
-    return int(x + 0.5)
+    return int(value + ROUNDING_HALF)
 
 
 # xytreps.c lines 98-103 over the 32 direction indices, which INV-002 F-8
 # lists as 0 11 22 34 ... 337 349 and INV-012 F-7 observed all 32 of
-MINDTCT_GRID = tuple(sorted({(270 - _sround(d * MINDTCT_STEP)) % 360
-                             for d in range(32)}))
+MINDTCT_GRID_DEG = tuple(
+    sorted({(MINDTCT_DIRECTION_ZERO_DEG
+             - _round_half_away_from_zero(direction_index * MINDTCT_STEP_DEG)) % 360
+            for direction_index in range(N_MINDTCT_DIRECTIONS)}))
 
 
-def be16(b, o):
-    return (b[o] << 8) | b[o + 1]
+def convert(template, height, **params):
+    """Template bytes in, `.xyt` bytes and the minutia count out."""
+    minutiae, _, _ = read_ist(template)
+    rows = convert_to_xyt_rows(minutiae, height, **params)
+    return write_xyt(rows), len(rows)
 
 
 def read_ist(template):
@@ -65,24 +82,28 @@ def read_ist(template):
     minutia from 28 - a big-endian X word whose top two bits are the type and
     whose low fourteen are x, a Y word masked the same way, one angle byte,
     one quality byte."""
-    n = template[27]
-    out = []
-    for i in range(n):
-        o = TEMPLATE_HEADER + MINUTIA_BYTES * i
-        xw = be16(template, o)
-        out.append((xw & 0x3FFF, be16(template, o + 2) & 0x3FFF,
-                    template[o + 4], template[o + 5], xw >> 14))
-    return out, be16(template, 14), be16(template, 16)
+    minutiae = [_read_minutia(template, TEMPLATE_HEADER_BYTES + MINUTIA_BYTES * index)
+                for index in range(template[MINUTIA_COUNT_OFFSET])]
+    return (minutiae, read_big_endian_word(template, WIDTH_OFFSET),
+            read_big_endian_word(template, HEIGHT_OFFSET))
 
 
-def snap_to_mindtct_grid(theta):
-    """The nearest of `mindtct`'s 32 angle values, ties to the lower."""
-    best = min(MINDTCT_GRID, key=lambda g: (min(abs(theta - g), 360 - abs(theta - g)), g))
-    return best
+def _read_minutia(template, offset):
+    """(x, y, theta_byte, quality, type) of the minutia that starts at `offset`."""
+    x_word = read_big_endian_word(template, offset)
+    return (x_word & COORDINATE_MASK,
+            read_big_endian_word(template, offset + 2) & COORDINATE_MASK,
+            template[offset + ANGLE_BYTE_OFFSET],
+            template[offset + QUALITY_BYTE_OFFSET], x_word >> TYPE_SHIFT_BITS)
 
 
-def to_xyt(minutiae, height, turn_deg=180, quantise=None, quality="keep",
-           sense=1):
+def read_big_endian_word(template, offset):
+    """The unsigned 16-bit big-endian word at `offset`."""
+    return (template[offset] << BITS_PER_BYTE) | template[offset + 1]
+
+
+def convert_to_xyt_rows(minutiae, height, turn_deg=HALF_TURN_DEG, quantise=None, quality="keep",
+                        sense=1):
     """Rows of (x, y, theta_deg, q) in `mindtct`'s `.xyt` convention.
 
     turn_deg   the half turn `INV-012` measured, applied to the ISO angle;
@@ -94,30 +115,34 @@ def to_xyt(minutiae, height, turn_deg=180, quantise=None, quality="keep",
                which is what a frame flip would do to a direction if the
                two tools' angles ran opposite ways. `INV-012` measured
                that they do not; `INV-018` measures what -1 costs."""
+    _check_conversion(quantise, quality, sense)
+    rows = []
+    for x, y, angle_byte, quality_byte, _ in minutiae:
+        angle_deg = (sense * angle_byte * ISO_STEP_DEG + turn_deg) % 360.0
+        rounded_deg = int(round(angle_deg)) % 360
+        if quantise == "mindtct32":
+            rounded_deg = snap_to_mindtct_grid(rounded_deg)
+        rows.append((x, height - y, rounded_deg, quality_byte if quality == "keep" else 0))
+    return rows
+
+
+def _check_conversion(quantise, quality, sense):
+    """Refuse a parameter of `convert_to_xyt_rows` outside its values."""
     if quantise not in (None, "mindtct32"):
         raise ValueError("quantise must be None or 'mindtct32'")
     if quality not in ("keep", "zero"):
         raise ValueError("quality must be 'keep' or 'zero'")
     if sense not in (1, -1):
         raise ValueError("sense must be 1 or -1")
-    rows = []
-    for x, y, tb, q, _type in minutiae:
-        theta = (sense * tb * XYT_FRACTION + turn_deg) % 360.0
-        t = int(round(theta)) % 360
-        if quantise == "mindtct32":
-            t = snap_to_mindtct_grid(t)
-        rows.append((x, height - y, t, q if quality == "keep" else 0))
-    return rows
+
+
+def snap_to_mindtct_grid(angle_deg):
+    """The nearest of `mindtct`'s 32 angle values, ties to the lower."""
+    return min(MINDTCT_GRID_DEG, key=lambda grid_deg: (
+        min(abs(angle_deg - grid_deg), 360 - abs(angle_deg - grid_deg)), grid_deg))
 
 
 def write_xyt(rows):
     """The bytes of a `.xyt` file: one line per minutia, four integers,
     space-separated, newline-terminated, in the order given."""
-    return "".join("%d %d %d %d\n" % r for r in rows).encode("ascii")
-
-
-def convert(template, height, **params):
-    """Template bytes in, `.xyt` bytes and the minutia count out."""
-    minutiae, _, _ = read_ist(template)
-    rows = to_xyt(minutiae, height, **params)
-    return write_xyt(rows), len(rows)
+    return "".join("%d %d %d %d\n" % row for row in rows).encode("ascii")

@@ -12,17 +12,17 @@ CHUNK = 128
 def _count(phi, t, A, B, tol_p, tol_d):
     """The match sets of the hypotheses (phi, t), and the distance of each
     match."""
-    pa = np.einsum("hab,ib->hia", rigid.rots(phi), A.p) + t[:, None, :]
-    d = np.hypot(pa[:, :, None, 0] - B.p[None, None, :, 0],
-                 pa[:, :, None, 1] - B.p[None, None, :, 1])
+    pa = np.einsum("hab,ib->hia", rigid.build_rotation_matrices(phi), A.positions) + t[:, None, :]
+    d = np.hypot(pa[:, :, None, 0] - B.positions[None, None, :, 0],
+                 pa[:, :, None, 1] - B.positions[None, None, :, 1])
     ok = d <= tol_p
-    ok &= np.abs(rigid.wrap(B.t[None, None, :] - A.t[None, :, None]
-                            - phi[:, None, None])) <= tol_d
+    ok &= np.abs(rigid.wrap_angle(B.directions[None, None, :] - A.directions[None, :, None]
+                                  - phi[:, None, None])) <= tol_d
     dm = np.where(ok, d, np.inf)
     ja = dm.argmin(2)
     best = np.take_along_axis(dm, ja[..., None], 2)[..., 0]
     ib = dm.argmin(1)
-    mutual = np.take_along_axis(ib, ja, 1) == np.arange(len(A.p))[None, :]
+    mutual = np.take_along_axis(ib, ja, 1) == np.arange(len(A.positions))[None, :]
     keep = np.isfinite(best) & mutual
     return np.where(keep, ja, -1), np.where(keep, best, 0.0)
 
@@ -33,16 +33,16 @@ def _refine(ja, A, B, phi, t):
     ok = ja >= 0
     w = ok.astype(float)
     n = w.sum(1)
-    q = B.p[np.where(ok, ja, 0)]
+    q = B.positions[np.where(ok, ja, 0)]
     nn = np.maximum(n, 1)[:, None]
-    mp = (w[..., None] * A.p[None]).sum(1) / nn
+    mp = (w[..., None] * A.positions[None]).sum(1) / nn
     mq = (w[..., None] * q).sum(1) / nn
-    a = A.p[None] - mp[:, None]
+    a = A.positions[None] - mp[:, None]
     b = q - mq[:, None]
     sin = (w * (a[..., 0] * b[..., 1] - a[..., 1] * b[..., 0])).sum(1)
     cos = (w * (a[..., 0] * b[..., 0] + a[..., 1] * b[..., 1])).sum(1)
     phi1 = np.degrees(np.arctan2(sin, cos))
-    t1 = mq - np.einsum("hab,hb->ha", rigid.rots(phi1), mp)
+    t1 = mq - np.einsum("hab,hb->ha", rigid.build_rotation_matrices(phi1), mp)
     keep = n >= 2
     return np.where(keep, phi1, phi), np.where(keep[:, None], t1, t)
 
@@ -66,7 +66,7 @@ def search(A, B, tol_p, tol_d, keep=0):
     hypothesis against it (step 3). With `keep` above 0, also `candidates`:
     up to `keep` hypotheses with distinct match sets, the largest exclusive
     support first."""
-    n1, n2 = len(A.p), len(B.p)
+    n1, n2 = len(A.positions), len(B.positions)
     out = {"T": None, "n": 0, "rms": None, "matches": [], "n2": 0,
            "hypotheses": n1 * n2}
     if keep:
@@ -75,8 +75,9 @@ def search(A, B, tol_p, tol_d, keep=0):
         return out
     ii, jj = (g.ravel() for g in np.meshgrid(np.arange(n1), np.arange(n2),
                                               indexing="ij"))
-    phi0 = rigid.wrap(B.t[jj] - A.t[ii])
-    t0 = B.p[jj] - np.einsum("hab,hb->ha", rigid.rots(phi0), A.p[ii])
+    phi0 = rigid.wrap_angle(B.directions[jj] - A.directions[ii])
+    t0 = B.positions[jj] - np.einsum("hab,hb->ha", rigid.build_rotation_matrices(phi0),
+                                     A.positions[ii])
     H = len(ii)
     phis, ts = np.zeros(H), np.zeros((H, 2))
     ns, rmss = np.zeros(H, int), np.zeros(H)
@@ -102,7 +103,7 @@ def search(A, B, tol_p, tol_d, keep=0):
     n, rms = _stats(ja, d)
     same = ((jas >= 0) & (jas == ja[0][None, :])).sum(1)
     excl = ns - same
-    out.update({"T": (float(rigid.wrap(phi[0])), float(t[0, 0]), float(t[0, 1])),
+    out.update({"T": (float(rigid.wrap_angle(phi[0])), float(t[0, 0]), float(t[0, 1])),
                 "n": int(n[0]), "rms": float(rms[0]) if n[0] else None,
                 "matches": _pairs(ja[0]).tolist(), "n2": int(excl.max())})
     if keep:
@@ -114,7 +115,7 @@ def search(A, B, tol_p, tol_d, keep=0):
             if key in seen:
                 continue
             seen.add(key)
-            cands.append({"T": (float(rigid.wrap(phis[h])), float(ts[h, 0]),
+            cands.append({"T": (float(rigid.wrap_angle(phis[h])), float(ts[h, 0]),
                                 float(ts[h, 1])),
                           "n": int(ns[h]), "exclusive": int(excl[h]),
                           "matches": _pairs(jas[h]).tolist()})
@@ -132,7 +133,7 @@ def distinct(result, k, most=3):
     for c in result.get("candidates", []):
         if c["exclusive"] < k:
             break
-        if all(rigid.exclusive(c["matches"], o["matches"]) >= k for o in chosen):
+        if all(rigid.count_exclusive(c["matches"], o["matches"]) >= k for o in chosen):
             chosen.append(c)
             if len(chosen) == most:
                 break

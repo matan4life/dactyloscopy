@@ -1,0 +1,12 @@
+[package]
+name = "alignment_search"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "The E0 match rule, its refinement and the search of a list of hypotheses, shared by the kernels"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+rigid = { path = "../../common/kernel" }

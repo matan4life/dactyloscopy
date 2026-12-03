@@ -7,165 +7,138 @@ sha256 against the run records, and computes no descriptor and no drift.
    (45, 135, 225, 315 deg), at each d of D, both extractors. Per pair the
    mean over the four directions of a group, then the mean over the pairs
    with the cluster interval by finger.
-2. S1, the natural drift: in the bins of `drift.BINS`, the number of pairs,
+2. S1, the natural drift: in the bins of `drift.BINS_PX`, the number of pairs,
    the mean E0 overlap share (from the drift terms), the mean number of true
    pairs of a's region and of G, and hit@1 and hit@20.
 
 Outputs: `derived/recs/drift-extracts/fvc2002_DB1_B/record.json` and
 `runs/<date>-fvc2002_DB1_B-drift-extracts-<rev7>/results.json`.
 """
-import datetime
+import itertools
 import logging
 import math
-import os
 import time
 
 import numpy as np
 
-from implementation.common import corpus, declarations, matching, runfiles, stats
-from implementation.extraction import extraction, templates
+from implementation.common import declarations, runfiles
+from implementation.extraction import templates
 from implementation.studies.drift import drift
 
 logger = logging.getLogger(__name__)
 
 MODULE = "implementation/studies/drift/drift_extracts.py"
-NO_DECLARATION = ("none: a measurement after the result; the sources, the seed and the "
-                  "tolerances are read from the file in read_from")
 SUBSET = "fvc2002/DB1_B"
-# name, the run record, the directory under derived/recs, the file
-SOURCES = (("controlled", "runs/20261202-fvc2002_DB1_B-drift-controlled-ed36417/results.json",
-            "drift-controlled", "comparisons.csv.gz"),
-           ("terms", "runs/20261202-fvc2002_DB1_B-drift-terms-6165592/results.json",
-            "drift-terms", "terms.csv.gz"))
+# the name and the recording of each source
+SOURCES = (("controlled", drift.FIRST_RECORDING),
+           ("terms", drift.Recording(
+               "runs/20261202-fvc2002_DB1_B-drift-terms-6165592/results.json", SUBSET,
+               "drift-terms", "terms.csv.gz")))
 SETTING = "S1"
-D = (20.0, 40.0, 60.0, 80.0)
+D_PX = (20.0, 40.0, 60.0, 80.0)
 GROUPS = (("axes", (0.0, 90.0, 180.0, 270.0)), ("diagonals", (45.0, 135.0, 225.0, 315.0)),
-          ("all eight", tuple(drift.PSI)))
-
-
-def _num(v):
-    return None if v == "" else float(v)
-
-
-def read_sources(repo_root, derived_root):
-    """{name: rows} and {name: {record, file}} digests."""
-    import json
-    tag = SUBSET.replace("/", "_")
-    rows, digests, records = {}, {}, {}
-    for name, record, kind, fname in SOURCES:
-        path = os.path.join(repo_root, record)
-        with open(path, encoding="utf-8") as fp:
-            rec = json.load(fp)
-        if rec["provisional"] or rec["dirty"]:
-            raise ValueError("%s is provisional or from a dirty tree" % record)
-        sha = rec["result"]["files_sha256"][fname]
-        rows[name] = runfiles.read_csv_gz(os.path.join(derived_root, "recs", kind, tag, fname),
-                                          sha)
-        digests[name] = {"record": record, "record_sha256": corpus.sha256_of(path),
-                         "file": fname, "content_sha256": sha}
-        records[name] = rec
-    return rows, digests, records
-
-
-def by_direction(rows, fingers, idx):
-    out = []
-    for e in templates.EXTRACTORS:
-        for d in D:
-            for group, psis in GROUPS:
-                rs = [r for r in rows if r["setting"] == SETTING and r["natural"] == "False"
-                      and r["extractor"] == e and float(r["d"]) == d
-                      and float(r["psi"]) in psis and int(r["true_a"]) > 0]
-                per = {}
-                for r in rs:
-                    per.setdefault(int(r["pair"]), (r["finger"], []))[1].append(
-                        int(r["G"]) / int(r["true_a"]))
-                pp = [{"pair": p, "finger": f, "v": float(np.mean(v))}
-                      for p, (f, v) in sorted(per.items())]
-                v = np.array([x["v"] for x in pp])
-                cell = stats.interval(float(v.mean()), stats.boot_mean(v, stats.fid(pp, fingers),
-                                                                       len(fingers), idx))
-                out.append({"extractor": e, "d": d, "directions": group,
-                            "psi_deg": list(psis), "pairs": len(pp), "comparisons": len(rs),
-                            "G_over_true_a": cell})
-    return out
-
-
-def natural_bins(rows, terms):
-    share = {}
-    for t in terms:
-        share[(int(t["pair"]), t["extractor"])] = _num(t["overlap_share"])
-    out = []
-    for e in templates.EXTRACTORS:
-        nat = [r for r in rows if r["setting"] == SETTING and r["natural"] == "True"
-               and r["extractor"] == e]
-        bins = []
-        for lo, hi in zip(drift.BINS[:-1], drift.BINS[1:]):
-            b = [r for r in nat if lo <= float(r["drift_px"]) < hi]
-            s = [share[(int(r["pair"]), e)] for r in b]
-            rank = [None if r["rank"] == "" else int(r["rank"]) for r in b]
-            bins.append({
-                "drift_from_px": lo, "drift_to_px": None if math.isinf(hi) else hi,
-                "pairs": len(b),
-                "overlap_share_mean": float(np.mean(s)) if b else None,
-                "true_a_mean": float(np.mean([int(r["true_a"]) for r in b])) if b else None,
-                "G_mean": float(np.mean([int(r["G"]) for r in b])) if b else None,
-                "hit@1": float(np.mean([x is not None and x <= 1 for x in rank])) if b else None,
-                "hit@20": float(np.mean([x is not None and x <= 20 for x in rank])) if b
-                else None})
-        out.append({"extractor": e, "pairs": len(nat), "bins": bins})
-    return out
+          ("all eight", tuple(drift.PSI_DEG)))
+RUN = drift.AfterResultRun(
+    module=MODULE, kind="drift-extracts", subset_id=SUBSET, record_kind="drift extracts",
+    brief="RECS-7", protocol_id="Brief RECS-7: extracts from recorded runs",
+    statistics="means with cluster intervals by finger; not a registered metric")
 
 
 def run(repo_root, derived_root):
+    """The two extracts from the first recording of Part 2 and the terms."""
     started = time.time()
-    decl, decl_ref = declarations.read(repo_root, drift.TUNED_DECLARATION)
-    stat = decl["statistics"]
-    res = matching.resolve(repo_root, SUBSET)
-    logger.info("verifying the manifests")
-    verified = matching.verify_manifests_first(
-        repo_root, os.path.dirname(os.path.dirname(res["subset_dir"])))
+    declaration, declaration_file = declarations.read(repo_root, drift.TUNED_DECLARATION)
+    verified = drift.verify_manifests(repo_root, SUBSET)
     rows, digests, records = read_sources(repo_root, derived_root)
-    comps, terms = rows["controlled"], rows["terms"]
-    fingers = sorted({r["finger"] for r in comps}, key=int)
-    idx = stats.draws(stat["seed"], stat["streams"]["bootstrap"], fingers)
-    logger.info("%d comparisons and %d terms rows read", len(comps), len(terms))
+    comparisons, terms = rows["controlled"], rows["terms"]
+    bootstrap = drift.draw_bootstrap(declaration["statistics"], comparisons)
+    logger.info("%d comparisons and %d terms rows read", len(comparisons), len(terms))
     result = {"label": "two extracts from the recorded runs of Brief RECS-7; no new computation "
                        "of the descriptor or the drift",
-              "setting": SETTING, "by_direction": by_direction(comps, fingers, idx),
-              "natural_bins": natural_bins(comps, terms)}
-    code, provisional = extraction.provenance()
-    code["modules"] = {MODULE: corpus.sha256_of(os.path.join(repo_root, MODULE))}
-    src = records["controlled"]
-    tag = SUBSET.replace("/", "_")
-    out = os.path.join(derived_root, "recs", "drift-extracts", tag)
-    partial = out + ".partial"
-    os.makedirs(partial, exist_ok=True)
-    record = {"record": {"kind": "drift extracts", "created": datetime.date.today().isoformat(),
-                         "provisional": bool(provisional)},
-              "declaration": None, "declaration_note": NO_DECLARATION, "read_from": decl_ref,
-              "brief": "RECS-7", "code": code, "sources": digests,
-              "manifests_verified_before_run": verified,
-              "result": result, "wall_seconds": time.time() - started}
-    runfiles.write_json(os.path.join(partial, "record.json"), record)
-    outcome = runfiles.settle(out, partial)
-    rid = "%s-%s-drift-extracts-%s" % (datetime.date.today().strftime("%Y%m%d"), tag,
-                                       code["revision"][:7])
-    d = os.path.join(repo_root, "runs", rid)
-    path = os.path.join(d, "results.json")
-    tracked = {"run_id": rid, "dataset_id": SUBSET, "set": src["set"],
-               "protocol_id": "Brief RECS-7: extracts from recorded runs",
-               "declaration": None, "declaration_note": NO_DECLARATION, "read_from": decl_ref,
-               "metric_id": None,
-               "statistics": "means with cluster intervals by finger; not a registered metric",
-               "code_revision": code["revision"], "dirty": code["dirty"],
-               "provisional": bool(provisional), "seed": stat["seed"],
-               "n_genuine": src["n_genuine"], "n_impostor": 0, "tools": src["tools"],
-               "manifests_verified_before_run": verified,
-               "sources": digests, "result": result, "wall_seconds": record["wall_seconds"]}
-    if os.path.exists(path):
-        path += " (kept; not replaced)"
-    else:
-        os.makedirs(d, exist_ok=True)
-        runfiles.write_json(path, tracked)
-    logger.info("%s: %s", outcome, out)
-    return outcome, out, record, path
+              "setting": SETTING, "by_direction": extract_by_direction(comparisons, bootstrap),
+              "natural_bins": extract_natural_bins(comparisons, terms)}
+    inputs = drift.RecordedInputs(declaration_file, verified, records["controlled"], digests,
+                                  declaration["statistics"]["seed"])
+    output = runfiles.open_output(derived_root, RUN.kind, RUN.subset_id)
+    return drift.publish_after_result(
+        repo_root, drift.AfterResultReport(RUN, inputs, output, result, started))
+
+
+def read_sources(repo_root, derived_root):
+    """{name: rows}, {name: {record, file} digests} and {name: run record}."""
+    rows, digests, records = {}, {}, {}
+    for name, recording in SOURCES:
+        rows[name], records[name], digests[name] = drift.read_recording(
+            repo_root, derived_root, recording)
+    return rows, digests, records
+
+
+def extract_by_direction(rows, bootstrap):
+    """G / (true pairs of a's region) of S1 for each extractor, d and group
+    of directions: per pair the mean over the directions, then the mean over
+    the pairs with its cluster interval by finger."""
+    out = []
+    for extractor, d_px in itertools.product(templates.EXTRACTORS, D_PX):
+        displaced_rows = drift.select_rows(drift.select_displaced_rows(rows, extractor, d_px),
+                                           setting=SETTING)
+        out.extend(dict(_extract_group(displaced_rows, group, bootstrap), extractor=extractor,
+                        d=d_px) for group in GROUPS)
+    return out
+
+
+def _extract_group(displaced_rows, group, bootstrap):
+    name, group_psi_deg = group
+    group_rows = [row for row in displaced_rows
+                  if float(row["psi"]) in group_psi_deg and int(row["true_a"]) > 0]
+    pair_means = _average_found_share_per_pair(group_rows)
+    return {"directions": name, "psi_deg": list(group_psi_deg), "pairs": len(pair_means),
+            "comparisons": len(group_rows), "G_over_true_a": bootstrap.compute_row_interval(
+                pair_means, drift.read_pair_value)}
+
+
+def _average_found_share_per_pair(group_rows):
+    """[{pair, finger, v}]: the mean G / (true pairs of a's region) of each
+    pair."""
+    per_pair = {}
+    for row in group_rows:
+        per_pair.setdefault(int(row["pair"]), (row["finger"], []))[1].append(
+            int(row["G"]) / int(row["true_a"]))
+    return [{"pair": pair_index, "finger": finger, "v": float(np.mean(values))}
+            for pair_index, (finger, values) in sorted(per_pair.items())]
+
+
+def extract_natural_bins(rows, terms):
+    """The natural drift of S1 in the bins of `drift.BINS_PX`, per extractor."""
+    overlap_shares = {(int(term["pair"]), term["extractor"]):
+                      drift.parse_number(term["overlap_share"]) for term in terms}
+    out = []
+    for extractor in templates.EXTRACTORS:
+        natural_rows = drift.select_rows(rows, setting=SETTING, natural="True",
+                                         extractor=extractor)
+        bins = [_extract_natural_bin(natural_rows, bin_px, overlap_shares)
+                for bin_px in zip(drift.BINS_PX[:-1], drift.BINS_PX[1:])]
+        out.append({"extractor": extractor, "pairs": len(natural_rows), "bins": bins})
+    return out
+
+
+def _extract_natural_bin(natural_rows, bin_px, overlap_shares):
+    lower_px, upper_px = bin_px
+    bin_rows = [row for row in natural_rows if lower_px <= float(row["drift_px"]) < upper_px]
+    cell = {"drift_from_px": lower_px, "drift_to_px": None if math.isinf(upper_px) else upper_px,
+            "pairs": len(bin_rows), "overlap_share_mean": None, "true_a_mean": None,
+            "G_mean": None, "hit@1": None, "hit@20": None}
+    if bin_rows:
+        cell.update(_measure_natural_bin(bin_rows, overlap_shares))
+    return cell
+
+
+def _measure_natural_bin(bin_rows, overlap_shares):
+    ranks = [None if row["rank"] == "" else int(row["rank"]) for row in bin_rows]
+    cell = {"overlap_share_mean": float(
+        np.mean([overlap_shares[(int(row["pair"]), row["extractor"])] for row in bin_rows])),
+            "true_a_mean": float(np.mean([int(row["true_a"]) for row in bin_rows])),
+            "G_mean": float(np.mean([int(row["G"]) for row in bin_rows]))}
+    for rank_cutoff in drift.RANK_CUTOFFS:
+        cell["hit@%d" % rank_cutoff] = float(
+            np.mean([rank is not None and rank <= rank_cutoff for rank in ranks]))
+    return cell

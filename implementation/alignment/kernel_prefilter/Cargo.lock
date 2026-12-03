@@ -3,5 +3,20 @@
 version = 4
 
 [[package]]
+name = "alignment_search"
+version = "0.1.0"
+dependencies = [
+ "rigid",
+]
+
+[[package]]
 name = "prefilter"
+version = "0.1.0"
+dependencies = [
+ "alignment_search",
+ "rigid",
+]
+
+[[package]]
+name = "rigid"
 version = "0.1.0"

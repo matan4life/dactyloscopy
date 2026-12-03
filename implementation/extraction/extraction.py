@@ -24,16 +24,17 @@ import logging
 import os
 import shutil
 import subprocess
+from typing import NamedTuple
 
 from PIL import Image
 
-from implementation.common import corpus, matching, pool
+from implementation.common import corpus, matching, pool, runfiles
 from implementation.extraction import iso_xyt
 
 logger = logging.getLogger(__name__)
 
-WORK = os.environ.get("EXTRACT_WORK", "/tmp/extract")
-SERIAL_VAR = "EXTRACT_SERIAL"
+WORK_DIRECTORY = os.environ.get("EXTRACT_WORK", "/tmp/extract")
+SERIAL_VARIABLE = "EXTRACT_SERIAL"
 
 KEPT = {
     "mindtct": (".dm", ".hcm", ".lcm", ".lfm", ".min", ".qm", ".xyt"),
@@ -48,272 +49,394 @@ MODULES = (
     "implementation/extraction/iso_xyt.py",
     "implementation/common/manifest_verify.py",
     "implementation/common/pool.py",
+    "implementation/common/runfiles.py",
 )
+STDERR_SHOWN_BYTES = 200   # the start of the stderr of a failed mindtct, in the message
 
 
-def output_dir(derived_root, subset_id, extractor):
-    """The directory of one subset and one extractor under `derived/`."""
-    return os.path.join(derived_root, "minutiae",
-                        "%s_%s" % (subset_id.replace("/", "_"), extractor))
+class TemplateSet(NamedTuple):
+    """One subset extracted with one extractor."""
+    subset_id: str
+    extractor: str
+
+
+class _Checked(NamedTuple):
+    """What a run checks before it extracts."""
+    template_set: TemplateSet
+    resolved: dict
+    verification_report: dict
+    digests: dict
+    names: list
+
+
+class _Extracted(NamedTuple):
+    """What a run extracts, and how its counts compare with the reference run."""
+    counts: dict
+    refusals: dict
+    stderr: dict
+    sums: str
+    reference_run: dict
+    failures: list
+
+
+_JOB = {}
+
+
+def run(repo_root, derived_root, template_set):
+    """Extract one subset with one extractor. Returns the outcome and the
+    record; the record is also written beside the templates."""
+    if template_set.extractor not in KEPT:
+        raise ValueError("extractor must be one of %s" % sorted(KEPT))
+    os.makedirs(WORK_DIRECTORY, exist_ok=True)
+    checked = _check_inputs(repo_root, template_set)
+    reference_run = find_reference_run(repo_root, *template_set)
+    output_dir = locate_output_dir(derived_root, *template_set)
+    partial = output_dir + ".partial"
+    make_empty_directory(partial)
+    counts, refusals, stderr = _extract_all(checked, partial)
+    failures = compare_counts(counts, refusals, reference_run) if reference_run else []
+    sums = _write_checksum_list(partial)
+    extracted = _Extracted(counts, refusals, stderr, sums, reference_run, failures)
+    record = _build_record(repo_root, checked, extracted)
+    runfiles.write_json(os.path.join(partial, RECORD), record)
+    outcome = settle(output_dir, partial, failures)
+    return {"outcome": outcome, "out": output_dir, "record": record, "failures": failures}
+
+
+def _check_inputs(repo_root, template_set):
+    """Resolve the subset, verify the manifests, the tool binaries and the
+    images, and list the images."""
+    resolved = matching.resolve(repo_root, *template_set)
+    verification_report = verify_manifests(repo_root, resolved)
+    digests = matching.check_binaries(resolved["tools"])
+    corpus.verify_images(resolved)
+    names = sorted(resolved["checksum_list"].pop("expected"))
+    logger.info("%s: %d images verified against %s", template_set.subset_id, len(names),
+                resolved["checksum_list"]["path"])
+    return _Checked(template_set, resolved, verification_report, digests, names)
+
+
+def verify_manifests(repo_root, resolved):
+    """Verify the manifests of the corpus of a resolved subset. Returns the
+    report."""
+    return matching.verify_manifests_first(
+        repo_root, os.path.dirname(os.path.dirname(resolved["subset_dir"])))
 
 
 # ------------------------------------------------------------ the reference
-def extractor_of(res):
-    """The extractor a run record names.
-
-    The two mindtct records of 2026-09-22 have no `extractor` key. Their
-    `tools` block names the extractor beside the matcher."""
-    if res.get("extractor"):
-        return res["extractor"]
-    others = sorted(set(res.get("tools", {})) - {matching.MATCHER})
-    return others[0] if len(others) == 1 else None
-
-
-def reference(repo_root, subset_id, extractor):
+def find_reference_run(repo_root, subset_id, extractor):
     """The counts of the run under `runs/` for this subset and extractor.
 
     Returns None when no run matches. Raises when two runs match, or when
     the observation does not digest to what its `results.json` says."""
-    runs = os.path.join(repo_root, "runs")
-    found = []
-    for run_id in sorted(os.listdir(runs)) if os.path.isdir(runs) else []:
-        path = os.path.join(runs, run_id, "results.json")
-        if not os.path.isfile(path):
-            continue
-        with open(path, encoding="utf-8") as fp:
-            res = json.load(fp)
-        if (res.get("dataset", {}).get("id") == subset_id
-                and extractor_of(res) == extractor):
-            found.append((run_id, res))
+    runs_directory = os.path.join(repo_root, "runs")
+    found = _find_matching_runs(runs_directory, subset_id, extractor)
     if not found:
         return None
     if len(found) > 1:
         raise ValueError("%s with %s: %d runs match: %s" % (
-            subset_id, extractor, len(found), [r for r, _ in found]))
-    run_id, res = found[0]
-    obs_path = os.path.join(runs, run_id, res["observation"]["path"])
-    got = corpus.sha256_of(obs_path)
-    if got != res["observation"]["sha256"]:
+            subset_id, extractor, len(found), [run_id for run_id, _ in found]))
+    run_id, record = found[0]
+    return _read_reference_counts(runs_directory, run_id, record)
+
+
+def _find_matching_runs(runs_directory, subset_id, extractor):
+    """(run id, record) of each run under `runs_directory` of this subset and
+    extractor, by run id."""
+    run_ids = sorted(os.listdir(runs_directory)) if os.path.isdir(runs_directory) else []
+    found = []
+    for run_id in run_ids:
+        path = os.path.join(runs_directory, run_id, "results.json")
+        if not os.path.isfile(path):
+            continue
+        with open(path, encoding="utf-8") as file:
+            record = json.load(file)
+        if (record.get("dataset", {}).get("id") == subset_id
+                and find_extractor(record) == extractor):
+            found.append((run_id, record))
+    return found
+
+
+def find_extractor(record):
+    """The extractor a run record names.
+
+    The two mindtct records of 2026-09-22 have no `extractor` key. Their
+    `tools` block names the extractor beside the matcher."""
+    if record.get("extractor"):
+        return record["extractor"]
+    others = sorted(set(record.get("tools", {})) - {matching.MATCHER})
+    return others[0] if len(others) == 1 else None
+
+
+def _read_reference_counts(runs_directory, run_id, record):
+    """The counts and the refusals of the observation of one run, refused
+    unless the observation digests to what its record says."""
+    observation_path = os.path.join(runs_directory, run_id, record["observation"]["path"])
+    observation_sha256 = corpus.compute_sha256(observation_path)
+    if observation_sha256 != record["observation"]["sha256"]:
         raise ValueError("%s: sha256 %s, results.json says %s"
-                         % (obs_path, got, res["observation"]["sha256"]))
-    with open(obs_path, encoding="utf-8") as fp:
-        obs = json.load(fp)
-    return {"run": "runs/" + run_id, "observation_sha256": got,
-            "minutia_count": obs["minutia_count"],
-            "extractor_refusals": obs.get("extractor_refusals", {})}
-
-
-def compare_counts(counts, refusals, ref):
-    """Every difference between this run and the reference, as text.
-
-    An empty list means the same images, the same count for each image and
-    the same refusals."""
-    out = []
-    want = ref["minutia_count"]
-    for name in sorted(set(want) - set(counts)):
-        out.append("%s: in the reference, not extracted" % name)
-    for name in sorted(set(counts) - set(want)):
-        out.append("%s: extracted, not in the reference" % name)
-    for name in sorted(set(counts) & set(want)):
-        if counts[name] != want[name]:
-            out.append("%s: %d minutiae, the reference has %d"
-                       % (name, counts[name], want[name]))
-    want_ref = {k: int(v) for k, v in ref["extractor_refusals"].items()}
-    got_ref = {k: int(v) for k, v in refusals.items()}
-    if got_ref != want_ref:
-        out.append("refusals %s, the reference has %s"
-                   % (sorted(got_ref.items()), sorted(want_ref.items())))
-    return out
-
-
-# --------------------------------------------------------------- the files
-def checksum_lines(directory):
-    """`sha256sum` lines for every template file in `directory`, by name."""
-    names = sorted(n for n in os.listdir(directory) if n not in (SUMS, RECORD))
-    return "".join("%s  %s\n" % (corpus.sha256_of(os.path.join(directory, n)),
-                                 n) for n in names)
-
-
-def settle(out, partial, gate_failures):
-    """Publish, reject or compare `partial`, and return what happened.
-
-    - `rejected`: a gate failed. `partial` moves to `<out>.rejected`.
-    - `published`: `out` did not exist. `partial` becomes `out`.
-    - `reproduced`: `out` exists and its templates are byte-identical.
-      `partial` is deleted.
-    - `differs`: `out` exists and its templates differ. `partial` moves to
-      `<out>.differs`. `out` is not touched."""
-    def move(dst):
-        if os.path.exists(dst):
-            shutil.rmtree(dst)
-        os.rename(partial, dst)
-
-    if gate_failures:
-        move(out + ".rejected")
-        return "rejected"
-    if not os.path.exists(out):
-        os.rename(partial, out)
-        return "published"
-    with open(os.path.join(out, SUMS), encoding="ascii") as fp:
-        kept = fp.read()
-    with open(os.path.join(partial, SUMS), encoding="ascii") as fp:
-        new = fp.read()
-    if kept == new:
-        shutil.rmtree(partial)
-        return "reproduced"
-    move(out + ".differs")
-    return "differs"
-
-
-def provenance(env=None):
-    """The code block of the record, read from what the Makefile passes.
-
-    The image has no git, so the host reads the revision and the dirty
-    state. A missing value or a dirty tree makes the record provisional."""
-    env = os.environ if env is None else env
-    rev = env.get("RUN_CODE_REVISION") or None
-    dirty_raw = env.get("RUN_TREE_DIRTY")
-    dirty = None if dirty_raw in (None, "") else dirty_raw != "0"
-    code = {"revision": rev, "dirty": dirty,
-            "dirty_files": None if dirty is None else int(dirty_raw),
-            "branch": env.get("RUN_BRANCH") or None,
-            "image_id": env.get("RUN_IMAGE_ID") or None}
-    provisional = rev is None or dirty is None or dirty
-    return code, provisional
+                         % (observation_path, observation_sha256, record["observation"]["sha256"]))
+    with open(observation_path, encoding="utf-8") as file:
+        observation = json.load(file)
+    return {"run": "runs/" + run_id, "observation_sha256": observation_sha256,
+            "minutia_count": observation["minutia_count"],
+            "extractor_refusals": observation.get("extractor_refusals", {})}
 
 
 # ---------------------------------------------------------------- the work
-_JOB = {}
+def make_empty_directory(path):
+    """Create `path`, after deleting what is there."""
+    if os.path.exists(path):
+        shutil.rmtree(path)
+    os.makedirs(path)
+
+
+def _extract_all(checked, partial):
+    """Extract every image into `partial`. Returns the count of each image,
+    the exit code of each refused image and the stderr of each image that
+    wrote one."""
+    extractor = checked.template_set.extractor
+    _JOB.clear()
+    _JOB.update({"subset_dir": checked.resolved["subset_dir"], "extractor": extractor,
+                 "flags": list(checked.resolved["tools"][extractor]["flags"]),
+                 "conversion": dict(matching.CONVERSION_DEFAULT), "dest": partial,
+                 "work": WORK_DIRECTORY})
+    counts, refusals, stderr = {}, {}, {}
+    for extracted in pool.run(checked.names, _extract_one, SERIAL_VARIABLE):
+        counts[extracted["name"]] = extracted["count"]
+        if extracted["refused"]:
+            refusals[extracted["name"]] = extracted["refused"]
+        if extracted["stderr"]:
+            stderr[extracted["name"]] = extracted["stderr"]
+    logger.info("  extracted %d images with %s, %d refused", len(counts), extractor, len(refusals))
+    return counts, refusals, stderr
 
 
 def _extract_one(name):
     """One image to its kept templates in `_JOB["dest"]`."""
-    stem = os.path.splitext(name)[0]
-    wk = pool.scratch(_JOB["work"])
-    img = Image.open(os.path.join(_JOB["subset_dir"], name)).convert("L")
-    refused, stderr = False, b""
+    scratch_directory = pool.make_scratch_directory(_JOB["work"])
+    image = Image.open(os.path.join(_JOB["subset_dir"], name)).convert("L")
     if _JOB["extractor"] == "mindtct":
-        png = os.path.join(wk, "a.png")
-        img.save(png)
-        run = subprocess.run(["mindtct"] + _JOB["flags"]
-                             + [png, os.path.join(wk, "a")],
-                             capture_output=True)
-        if run.returncode:
-            raise RuntimeError("mindtct exited %d on %s: %r"
-                               % (run.returncode, name, run.stderr[:200]))
-        stderr = run.stderr
-        files = {ext: os.path.join(wk, "a" + ext) for ext in KEPT["mindtct"]}
-        for ext, src in files.items():
-            shutil.copyfile(src, os.path.join(_JOB["dest"], stem + ext))
-        with open(files[".xyt"], "rb") as fp:
-            count = sum(1 for line in fp.read().splitlines() if line.strip())
+        refused, count, stderr = _run_mindtct(image, name, scratch_directory)
     else:
-        pgm = os.path.join(wk, "a.pgm")
-        img.save(pgm)
-        ist = os.path.join(wk, "a.ist")
-        run = subprocess.run(["iso-extract"] + _JOB["flags"] + [pgm, ist],
-                             capture_output=True)
-        stderr = run.stderr
-        if run.returncode:
-            refused, count = run.returncode, 0
-        else:
-            with open(ist, "rb") as fp:
-                template = fp.read()
-            xyt, count = iso_xyt.convert(template, img.size[1],
-                                         **_JOB["conversion"])
-            shutil.copyfile(ist, os.path.join(_JOB["dest"], stem + ".ist"))
-            with open(os.path.join(_JOB["dest"], stem + ".xyt"), "wb") as fp:
-                fp.write(xyt)
-    for e in os.listdir(wk):
-        os.remove(os.path.join(wk, e))
+        refused, count, stderr = _run_iso_extract(image, name, scratch_directory)
+    for entry in os.listdir(scratch_directory):
+        os.remove(os.path.join(scratch_directory, entry))
     return {"name": name, "count": count, "refused": refused,
             "stderr": stderr.decode("utf-8", "replace")}
 
 
-def run(repo_root, subset_id, extractor, derived_root, work=None):
-    """Extract one subset with one extractor. Returns the outcome and the
-    record; the record is also written beside the templates."""
-    if extractor not in KEPT:
-        raise ValueError("extractor must be one of %s" % sorted(KEPT))
-    work = work or WORK
-    os.makedirs(work, exist_ok=True)
-    res = matching.resolve(repo_root, subset_id, extractor)
-    verified = matching.verify_manifests_first(
-        repo_root, os.path.dirname(os.path.dirname(res["subset_dir"])))
-    digests = matching.check_binaries(res["tools"])
-    corpus.verify_images(res)
-    names = sorted(res["checksum_list"].pop("expected"))
-    logger.info("%s: %d images verified against %s", subset_id, len(names),
-                res["checksum_list"]["path"])
-    ref = reference(repo_root, subset_id, extractor)
+def _run_mindtct(image, name, scratch_directory):
+    """Run `mindtct` on one image and keep its outputs. Returns (refused,
+    count, stderr); `mindtct` never refuses, and a failure raises."""
+    png_path = os.path.join(scratch_directory, "a.png")
+    image.save(png_path)
+    process = subprocess.run(["mindtct"] + _JOB["flags"]
+                             + [png_path, os.path.join(scratch_directory, "a")],
+                             capture_output=True)
+    if process.returncode:
+        raise RuntimeError("mindtct exited %d on %s: %r"
+                           % (process.returncode, name, process.stderr[:STDERR_SHOWN_BYTES]))
+    files = {extension: os.path.join(scratch_directory, "a" + extension)
+             for extension in KEPT["mindtct"]}
+    stem = os.path.splitext(name)[0]
+    for extension, source in files.items():
+        shutil.copyfile(source, os.path.join(_JOB["dest"], stem + extension))
+    with open(files[".xyt"], "rb") as file:
+        count = sum(1 for line in file.read().splitlines() if line.strip())
+    return False, count, process.stderr
 
-    out = output_dir(derived_root, subset_id, extractor)
-    partial = out + ".partial"
-    if os.path.exists(partial):
-        shutil.rmtree(partial)
-    os.makedirs(partial)
-    conv = dict(matching.CONVERSION_DEFAULT)
-    _JOB.clear()
-    _JOB.update({"subset_dir": res["subset_dir"], "extractor": extractor,
-                 "flags": list(res["tools"][extractor]["flags"]),
-                 "conversion": conv, "dest": partial, "work": work})
-    counts, refusals, stderr = {}, {}, {}
-    for o in pool.run(names, _extract_one, SERIAL_VAR):
-        counts[o["name"]] = o["count"]
-        if o["refused"]:
-            refusals[o["name"]] = o["refused"]
-        if o["stderr"]:
-            stderr[o["name"]] = o["stderr"]
-    logger.info("  extracted %d images with %s, %d refused", len(counts), extractor, len(refusals))
 
-    failures = compare_counts(counts, refusals, ref) if ref else []
-    sums = checksum_lines(partial)
-    with open(os.path.join(partial, SUMS), "w", encoding="ascii",
-              newline="\n") as fp:
-        fp.write(sums)
-    code, provisional = provenance()
-    code["modules"] = {m: corpus.sha256_of(os.path.join(repo_root, m))
-                       for m in MODULES}
-    tool = dict(res["tools"][extractor], sha256_measured=digests[extractor])
-    if extractor + " library" in digests:
-        tool["library_sha256_measured"] = digests[extractor + " library"]
+def _run_iso_extract(image, name, scratch_directory):
+    """Run `iso-extract` on one image, keep its `.ist` and write its `.xyt`.
+    Returns (refused, count, stderr); refused is the exit code of a refusal."""
+    pgm_path = os.path.join(scratch_directory, "a.pgm")
+    image.save(pgm_path)
+    ist_path = os.path.join(scratch_directory, "a.ist")
+    process = subprocess.run(["iso-extract"] + _JOB["flags"] + [pgm_path, ist_path],
+                             capture_output=True)
+    if process.returncode:
+        return process.returncode, 0, process.stderr
+    with open(ist_path, "rb") as file:
+        template = file.read()
+    xyt, count = iso_xyt.convert(template, image.size[1], **_JOB["conversion"])
+    stem = os.path.splitext(name)[0]
+    shutil.copyfile(ist_path, os.path.join(_JOB["dest"], stem + ".ist"))
+    with open(os.path.join(_JOB["dest"], stem + ".xyt"), "wb") as file:
+        file.write(xyt)
+    return False, count, process.stderr
+
+
+def compare_counts(counts, refusals, reference_run):
+    """Every difference between this run and the reference, as text.
+
+    An empty list means the same images, the same count for each image and
+    the same refusals."""
+    differences = []
+    reference_counts = reference_run["minutia_count"]
+    for name in sorted(set(reference_counts) - set(counts)):
+        differences.append("%s: in the reference, not extracted" % name)
+    for name in sorted(set(counts) - set(reference_counts)):
+        differences.append("%s: extracted, not in the reference" % name)
+    for name in sorted(set(counts) & set(reference_counts)):
+        if counts[name] != reference_counts[name]:
+            differences.append("%s: %d minutiae, the reference has %d"
+                               % (name, counts[name], reference_counts[name]))
+    reference_refusals = {name: int(exit_code)
+                          for name, exit_code in reference_run["extractor_refusals"].items()}
+    own_refusals = {name: int(exit_code) for name, exit_code in refusals.items()}
+    if own_refusals != reference_refusals:
+        differences.append("refusals %s, the reference has %s"
+                           % (sorted(own_refusals.items()), sorted(reference_refusals.items())))
+    return differences
+
+
+# --------------------------------------------------------------- the files
+def _write_checksum_list(directory):
+    """Write the checksum list of the templates in `directory`. Returns it."""
+    sums = compute_checksum_lines(directory)
+    with open(os.path.join(directory, SUMS), "w", encoding="ascii", newline="\n") as file:
+        file.write(sums)
+    return sums
+
+
+def compute_checksum_lines(directory):
+    """`sha256sum` lines for every template file in `directory`, by name."""
+    names = sorted(name for name in os.listdir(directory) if name not in (SUMS, RECORD))
+    return "".join("%s  %s\n" % (corpus.compute_sha256(os.path.join(directory, name)),
+                                 name) for name in names)
+
+
+def _build_record(repo_root, checked, extracted):
+    """The record of a run: what it checked, the tool, the code, the
+    counts and the comparison with the reference run."""
+    extractor = checked.template_set.extractor
+    code, is_provisional = describe_code(repo_root, MODULES)
     record = {
         "record": {"kind": "extraction", "schema": "extraction v1",
                    "created": datetime.date.today().isoformat(),
-                   "provisional": provisional},
-        "dataset": {"id": subset_id,
-                    "manifest": res["corpus_manifest"],
-                    "set": res["checksum_list"],
-                    "images_used": len(names),
-                    "every_image_verified_against_the_list": True},
+                   "provisional": is_provisional},
+        "dataset": _describe_dataset(checked),
         "extractor": extractor,
-        "tool": tool,
-        "tools_manifest": res["tools_manifest"],
-        "manifests_verified_before_run": verified,
-        "conversion": (dict(conv, module="implementation/extraction/iso_xyt.py")
-                       if extractor == "iso-extract" else None),
+        "tool": _describe_tool(checked),
+        "tools_manifest": checked.resolved["tools_manifest"],
+        "manifests_verified_before_run": checked.verification_report,
+        "conversion": _describe_conversion(extractor),
         "kept_extensions": list(KEPT[extractor]),
         "code": code,
         "seed": None,
         "seed_note": "The extraction draws nothing at random.",
-        "counts": {"images": len(counts),
-                   "minutiae_total": sum(counts.values()),
-                   "refused": len(refusals)},
-        "minutia_count": counts,
-        "extractor_refusals": refusals,
-        "stderr_by_image": stderr,
-        "templates": {"checksum_list": SUMS,
-                      "sha256": hashlib.sha256(sums.encode("ascii"))
-                      .hexdigest(),
-                      "files": sums.count("\n")},
-        "reference": (None if ref is None else {
-            "run": ref["run"], "observation_sha256": ref["observation_sha256"],
-            "counts_equal": not failures, "differences": failures}),
     }
-    with open(os.path.join(partial, RECORD), "w", encoding="utf-8",
-              newline="\n") as fp:
-        json.dump(record, fp, indent=1, sort_keys=True)
-        fp.write("\n")
-    outcome = settle(out, partial, failures)
-    return {"outcome": outcome, "out": out, "record": record,
-            "failures": failures}
+    record.update(_describe_outputs(extracted))
+    return record
+
+
+def _describe_dataset(checked):
+    """The dataset block: the subset, its manifest and its checksum list,
+    and the images used, each verified against the list."""
+    return {"id": checked.template_set.subset_id,
+            "manifest": checked.resolved["corpus_manifest"],
+            "set": checked.resolved["checksum_list"],
+            "images_used": len(checked.names),
+            "every_image_verified_against_the_list": True}
+
+
+def _describe_conversion(extractor):
+    """The conversion of the `.ist` to the `.xyt`, for iso-extract only."""
+    if extractor != "iso-extract":
+        return None
+    return dict(matching.CONVERSION_DEFAULT, module="implementation/extraction/iso_xyt.py")
+
+
+def describe_code(repo_root, module_paths):
+    """The code block of a record, with the sha256 of each module, and
+    whether the record is provisional; see `read_provenance`."""
+    code, is_provisional = read_provenance()
+    code["modules"] = {module_path: corpus.compute_sha256(os.path.join(repo_root, module_path))
+                       for module_path in module_paths}
+    return code, is_provisional
+
+
+def read_provenance(environment=None):
+    """The code block of the record, read from what the Makefile passes.
+
+    The image has no git, so the host reads the revision and the dirty
+    state. A missing value or a dirty tree makes the record provisional."""
+    environment = os.environ if environment is None else environment
+    revision = environment.get("RUN_CODE_REVISION") or None
+    dirty_value = environment.get("RUN_TREE_DIRTY")
+    is_dirty = None if dirty_value in (None, "") else dirty_value != "0"
+    code = {"revision": revision, "dirty": is_dirty,
+            "dirty_files": None if is_dirty is None else int(dirty_value),
+            "branch": environment.get("RUN_BRANCH") or None,
+            "image_id": environment.get("RUN_IMAGE_ID") or None}
+    is_provisional = revision is None or is_dirty is None or is_dirty
+    return code, is_provisional
+
+
+def _describe_tool(checked):
+    """The tool block: the tool of the manifest and its measured digests."""
+    extractor = checked.template_set.extractor
+    tool = dict(checked.resolved["tools"][extractor], sha256_measured=checked.digests[extractor])
+    if extractor + " library" in checked.digests:
+        tool["library_sha256_measured"] = checked.digests[extractor + " library"]
+    return tool
+
+
+def _describe_outputs(extracted):
+    """The counts, the templates and the reference blocks of a record."""
+    reference_run = extracted.reference_run
+    return {
+        "counts": {"images": len(extracted.counts),
+                   "minutiae_total": sum(extracted.counts.values()),
+                   "refused": len(extracted.refusals)},
+        "minutia_count": extracted.counts,
+        "extractor_refusals": extracted.refusals,
+        "stderr_by_image": extracted.stderr,
+        "templates": {"checksum_list": SUMS,
+                      "sha256": hashlib.sha256(extracted.sums.encode("ascii")).hexdigest(),
+                      "files": extracted.sums.count("\n")},
+        "reference": (None if reference_run is None else {
+            "run": reference_run["run"], "observation_sha256": reference_run["observation_sha256"],
+            "counts_equal": not extracted.failures, "differences": extracted.failures}),
+    }
+
+
+def settle(output_dir, partial, gate_failures):
+    """Publish, reject or compare `partial`, and return what happened.
+
+    - `rejected`: a gate failed. `partial` moves to `<out>.rejected`.
+    - `published`: `output_dir` did not exist. `partial` becomes `output_dir`.
+    - `reproduced`: `output_dir` exists and its templates are byte-identical.
+      `partial` is deleted.
+    - `differs`: `output_dir` exists and its templates differ. `partial` moves to
+      `<output_dir>.differs`. `output_dir` is not touched."""
+    if gate_failures:
+        replace_directory(partial, output_dir + ".rejected")
+        return "rejected"
+    if not os.path.exists(output_dir):
+        os.rename(partial, output_dir)
+        return "published"
+    if _read_checksum_list(output_dir) == _read_checksum_list(partial):
+        shutil.rmtree(partial)
+        return "reproduced"
+    replace_directory(partial, output_dir + ".differs")
+    return "differs"
+
+
+def replace_directory(source, destination):
+    """Rename `source` to `destination`, after deleting what is there."""
+    if os.path.exists(destination):
+        shutil.rmtree(destination)
+    os.rename(source, destination)
+
+
+def _read_checksum_list(directory):
+    with open(os.path.join(directory, SUMS), encoding="ascii") as file:
+        return file.read()
+
+
+def locate_output_dir(derived_root, subset_id, extractor):
+    """The directory of one subset and one extractor under `derived/`."""
+    return os.path.join(derived_root, "minutiae",
+                        "%s_%s" % (subset_id.replace("/", "_"), extractor))

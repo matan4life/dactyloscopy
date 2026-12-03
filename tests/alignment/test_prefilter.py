@@ -6,71 +6,102 @@ import numpy as np
 
 from implementation.alignment import alignment, prefilter
 from implementation.common import rigid
-from tests.synthetic import finger, impression
+from tests.synthetic import (Capture, MasterShape, is_bitwise_equal, make_impression_minutiae,
+                             make_master_minutiae, round_minutiae)
 
-
-def _same_bits(a, b):
-    return np.array_equal(np.asarray(a, np.float64).view(np.uint64),
-                          np.asarray(b, np.float64).view(np.uint64))
-
-
-def _same(x, y):
-    assert (x["n"], x["matches"], x["hypotheses"]) == (y["n"], y["matches"], y["hypotheses"])
-    assert _same_bits(x["T"], y["T"])
-    assert (x["rms"] is None) == (y["rms"] is None)
-    if x["rms"] is not None:
-        assert _same_bits([x["rms"]], [y["rms"]])
-
-
-def _pair(rng, trial):
-    m = finger(rng, n=int(rng.integers(10, 60)))
-    A, _ = impression(rng, m, (0.0, 0.0, 0.0))
-    B, _ = impression(rng, m, (float(rng.uniform(-60, 60)), *map(float, rng.uniform(-40, 40, 2))))
-    if trial % 2:
-        A = rigid.Minutiae(np.round(A.p), np.round(A.t))
-        B = rigid.Minutiae(np.round(B.p), np.round(B.t))
-    return A, B
+IDENTITY = (0.0, 0.0, 0.0)
+MIN_MINUTIAE = 10
+MAX_MINUTIAE = 60
+MAX_ROTATION_DEG = 60
+MAX_TRANSLATION_PX = 40
+LIST_SEED = 31
+N_LIST_TRIALS = 40
+LIST_TOLERANCES = ((8.0, 24.0), (7.5, 12.8), (5.0, 10.0))
+EXHAUSTIVE_SEED = 32
+N_EXHAUSTIVE_TRIALS = 12
+E0_TOLERANCE = (7.5, 18.0)
+EMPTY_SEED = 33
+N_MINUTIAE = 30
+TOLERANCE_PX = 8.0
+TOLERANCE_DEG = 24.0
+COPY_TRANSFORM = (25.0, 14.0, -9.0)
+COPY_CANDIDATE = 3           # in a copy, a minutia and its image are a true pair
+TRANSFORM_ERROR_LIMIT = 1e-9
 
 
 def test_the_rust_list_search_equals_the_numpy_reference(monkeypatch):
     monkeypatch.setattr(alignment, "BACKEND", "numpy")
-    rng = np.random.default_rng(31)
-    for trial in range(40):
-        A, B = _pair(rng, trial)
-        ii, jj = prefilter.every_pair(len(A.t), len(B.t))
-        k = int(rng.integers(1, len(ii) + 1))
-        pick = rng.permutation(len(ii))[:k]
-        tol = [(8.0, 24.0), (7.5, 12.8), (5.0, 10.0)][trial % 3]
-        rust = prefilter.search(A, B, *tol, ii[pick], jj[pick])
-        ref = prefilter.search(A, B, *tol, ii[pick], jj[pick], backend="numpy")
-        _same(rust, ref)
-        assert ii[pick][rust["candidate"]] * len(B.t) + jj[pick][rust["candidate"]] == \
-            ii[pick][ref["candidate"]] * len(B.t) + jj[pick][ref["candidate"]]
+    random_generator = np.random.default_rng(LIST_SEED)
+    for trial in range(N_LIST_TRIALS):
+        minutiae_a, minutiae_b = _make_minutiae_pair(random_generator, trial)
+        every_i, every_j = prefilter.list_every_minutia_pair(
+            len(minutiae_a.directions), len(minutiae_b.directions))
+        n_picked = int(random_generator.integers(1, len(every_i) + 1))
+        picked = random_generator.permutation(len(every_i))[:n_picked]
+        tolerance = LIST_TOLERANCES[trial % len(LIST_TOLERANCES)]
+        problem = alignment.Problem(minutiae_a, minutiae_b, *tolerance)
+        rust = prefilter.search(problem, (every_i[picked], every_j[picked]))
+        reference = prefilter.search(problem, (every_i[picked], every_j[picked]),
+                                     backend="numpy")
+        _assert_same_result(rust, reference)
+        assert (every_i[picked][rust["candidate"]] * len(minutiae_b.directions)
+                + every_j[picked][rust["candidate"]] == every_i[picked][reference["candidate"]]
+                * len(minutiae_b.directions) + every_j[picked][reference["candidate"]])
 
 
 def test_the_exhaustive_list_gives_the_e0_search(monkeypatch):
-    rng = np.random.default_rng(32)
+    random_generator = np.random.default_rng(EXHAUSTIVE_SEED)
     for backend in ("rust", "numpy"):
         monkeypatch.setattr(alignment, "BACKEND", backend)
-        for trial in range(12):
-            A, B = _pair(rng, trial)
-            want = alignment.search(A, B, 7.5, 18.0)
-            ii, jj = prefilter.every_pair(len(A.t), len(B.t))
-            for pf in ("rust", "numpy"):
-                got = prefilter.search(A, B, 7.5, 18.0, ii, jj, backend=pf)
-                assert got["n"] == want["n"] and got["matches"] == want["matches"]
-                assert _same_bits(got["T"], want["T"]) and _same_bits([got["rms"]], [want["rms"]])
-                assert got["hypotheses"] == want["hypotheses"]
+        for trial in range(N_EXHAUSTIVE_TRIALS):
+            _assert_exhaustive_list_gives_e0(*_make_minutiae_pair(random_generator, trial))
 
 
 def test_an_empty_list_gives_no_transform_and_a_copy_is_found():
-    rng = np.random.default_rng(33)
-    m = finger(rng, n=30)
-    A, _ = impression(rng, m, (0.0, 0.0, 0.0))
-    out = prefilter.search(A, A, 8.0, 24.0, [], [])
+    random_generator = np.random.default_rng(EMPTY_SEED)
+    master = make_master_minutiae(random_generator, MasterShape(n_minutiae=N_MINUTIAE))
+    minutiae_a, _ = make_impression_minutiae(random_generator, master, Capture(IDENTITY))
+    out = prefilter.search(alignment.Problem(minutiae_a, minutiae_a, TOLERANCE_PX, TOLERANCE_DEG),
+                           ([], []))
     assert out["T"] is None and out["n"] == 0 and out["hypotheses"] == 0
-    T = (25.0, 14.0, -9.0)
-    B = rigid.Minutiae(rigid.apply(T, A.p), A.t + 25.0)
-    out = prefilter.search(A, B, 8.0, 24.0, [3], [3])
-    assert out["n"] == len(A.t)
-    assert np.allclose(out["T"], T, atol=1e-9)
+    minutiae_b = rigid.Minutiae(rigid.apply_transform(COPY_TRANSFORM, minutiae_a.positions),
+                                minutiae_a.directions + COPY_TRANSFORM[0])
+    out = prefilter.search(alignment.Problem(minutiae_a, minutiae_b, TOLERANCE_PX, TOLERANCE_DEG),
+                           ([COPY_CANDIDATE], [COPY_CANDIDATE]))
+    assert out["n"] == len(minutiae_a.directions)
+    assert np.allclose(out["T"], COPY_TRANSFORM, atol=TRANSFORM_ERROR_LIMIT)
+
+
+def _make_minutiae_pair(random_generator, trial):
+    master = make_master_minutiae(random_generator, MasterShape(
+        n_minutiae=int(random_generator.integers(MIN_MINUTIAE, MAX_MINUTIAE))))
+    minutiae_a, _ = make_impression_minutiae(random_generator, master, Capture(IDENTITY))
+    minutiae_b, _ = make_impression_minutiae(random_generator, master, Capture((float(
+        random_generator.uniform(-MAX_ROTATION_DEG, MAX_ROTATION_DEG)), *map(
+            float, random_generator.uniform(-MAX_TRANSLATION_PX, MAX_TRANSLATION_PX, 2)))))
+    if trial % 2:
+        return round_minutiae(minutiae_a), round_minutiae(minutiae_b)
+    return minutiae_a, minutiae_b
+
+
+def _assert_same_result(first, second):
+    assert (first["n"], first["matches"],
+            first["hypotheses"]) == (second["n"], second["matches"], second["hypotheses"])
+    assert is_bitwise_equal(first["T"], second["T"])
+    assert (first["rms"] is None) == (second["rms"] is None)
+    if first["rms"] is not None:
+        assert is_bitwise_equal([first["rms"]], [second["rms"]])
+
+
+def _assert_exhaustive_list_gives_e0(minutiae_a, minutiae_b):
+    """The search over every minutia pair, under both backends, equals the E0 search."""
+    problem = alignment.Problem(minutiae_a, minutiae_b, *E0_TOLERANCE)
+    want = alignment.search(problem)
+    every_i, every_j = prefilter.list_every_minutia_pair(
+        len(minutiae_a.directions), len(minutiae_b.directions))
+    for prefilter_backend in ("rust", "numpy"):
+        got = prefilter.search(problem, (every_i, every_j), backend=prefilter_backend)
+        assert got["n"] == want["n"] and got["matches"] == want["matches"]
+        assert (is_bitwise_equal(got["T"], want["T"])
+                and is_bitwise_equal([got["rms"]], [want["rms"]]))
+        assert got["hypotheses"] == want["hypotheses"]

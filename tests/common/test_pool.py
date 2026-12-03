@@ -16,42 +16,46 @@ import pytest
 from implementation.common import pool
 
 SERIAL = "TEST_POOL_SERIAL"
+SLEEP_STEP_S = 0.02
+N_TASKS = 8
 
 
-def slow_square(task):
-    i, n = task
-    time.sleep(0.02 * (n - i))
-    return (i, i * i, os.getpid())
+def square_slowly(task):
+    index, n_tasks = task
+    time.sleep(SLEEP_STEP_S * (n_tasks - index))
+    return (index, index * index, os.getpid())
 
 
 def test_cpus_is_at_least_one_and_at_most_the_machine():
-    n = pool.cpus()
-    assert 1 <= n <= (os.cpu_count() or 1)
+    n_workers = pool.count_workers()
+    assert 1 <= n_workers <= (os.cpu_count() or 1)
 
 
 def test_results_come_back_in_task_order_from_the_pool():
-    if pool.cpus() < 2:
+    if pool.count_workers() < 2:
         pytest.skip("one worker: the pool is never started")
     os.environ.pop(SERIAL, None)
-    tasks = [(i, 8) for i in range(8)]
-    out = list(pool.run(tasks, slow_square, SERIAL))
-    assert [(i, sq) for i, sq, _ in out] == [(i, i * i) for i in range(8)]
-    assert len({pid for _, _, pid in out}) > 1, "no task left this process"
+    tasks = [(index, N_TASKS) for index in range(N_TASKS)]
+    out = list(pool.run(tasks, square_slowly, SERIAL))
+    assert [(index, square)
+            for index, square, _ in out] == [(index, index * index) for index in range(N_TASKS)]
+    assert len({process_id for _, _, process_id in out}) > 1, "no task left this process"
 
 
 def test_serial_variable_runs_every_task_in_this_process():
     os.environ[SERIAL] = "1"
     try:
-        tasks = [(i, 8) for i in range(8)]
-        out = list(pool.run(tasks, slow_square, SERIAL))
+        tasks = [(index, N_TASKS) for index in range(N_TASKS)]
+        out = list(pool.run(tasks, square_slowly, SERIAL))
     finally:
         del os.environ[SERIAL]
-    assert [(i, sq) for i, sq, _ in out] == [(i, i * i) for i in range(8)]
-    assert {pid for _, _, pid in out} == {os.getpid()}
+    assert [(index, square)
+            for index, square, _ in out] == [(index, index * index) for index in range(N_TASKS)]
+    assert {process_id for _, _, process_id in out} == {os.getpid()}
 
 
 def test_scratch_is_one_directory_per_process(tmp_path):
-    d = pool.scratch(str(tmp_path))
-    assert os.path.isdir(d)
-    assert os.path.basename(d) == str(os.getpid())
-    assert pool.scratch(str(tmp_path)) == d
+    directory = pool.make_scratch_directory(str(tmp_path))
+    assert os.path.isdir(directory)
+    assert os.path.basename(directory) == str(os.getpid())
+    assert pool.make_scratch_directory(str(tmp_path)) == directory

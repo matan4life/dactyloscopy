@@ -1,0 +1,11 @@
+[package]
+name = "rigid"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "The minutiae of implementation/common/rigid.py and the arithmetic of numpy that the Rust kernels repeat bit for bit"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]

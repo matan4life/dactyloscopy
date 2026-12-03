@@ -44,7 +44,7 @@ manuscript appears only as a reference to its formula.
 
 The minutiae of one impression: position (x_k, y_k) in pixels and direction
 θ_k in degrees, k = 0 … n − 1. They are the full list (`all`) that
-`ground_truth.load_images` reads, in the frame of
+`templates.load_images` reads, in the frame of
 `implementation/common/rigid.py`. Their indices are the indices of the E0
 true pairs. The descriptor converts θ_k to radians as θ_k · (π / 180).
 

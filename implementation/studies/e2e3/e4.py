@@ -4,7 +4,7 @@ the rigid alignment of E0, and step 0b, its gate on fvc2002/DB1_B.
 A filter ranks the anchor pairs of the regions of two impressions. Its
 first K anchor pairs are the candidates of `prefilter.search`, the E0
 search restricted to a list. The kept transform succeeds when
-`transforms.apart`, the E0 stability measure, puts it at most the E0
+`transforms.measure_apart`, the E0 stability measure, puts it at most the E0
 position tolerance from the ground-truth transform.
 
 Indices: a filter gives indices into the full list of an impression (`all`);
@@ -16,15 +16,14 @@ in K and is counted.
 Step 0b: on the main-set pairs of fvc2002/DB1_B, the exhaustive list must
 give the E0 best transform bit for bit and its match count. Otherwise stop.
 """
-import datetime
 import logging
-import os
 import time
+from typing import NamedTuple
 
 import numpy as np
 
-from implementation.alignment import prefilter
-from implementation.common import corpus, declarations, pool, runfiles
+from implementation.alignment import alignment, prefilter
+from implementation.common import declarations, runfiles
 from implementation.extraction import extraction, templates
 from implementation.studies.e2e3 import e2e3
 
@@ -34,99 +33,121 @@ MODULE = "implementation/studies/e2e3/e4.py"
 MODULES = ("implementation/alignment/alignment.py", "implementation/alignment/prefilter.py",
            "implementation/studies/e2e3/e2e3.py", MODULE)
 GATE_SUBSET = "fvc2002/DB1_B"
-GATE_SERIAL_VAR = "E4_GATE_SERIAL"
+GATE_SERIAL_VARIABLE = "E4_GATE_SERIAL"
 GATE_SOURCES = ("e0_record_DB1_B",)
 _JOB = {}
 
 
+class GateInputs(NamedTuple):
+    """What step 0b reads. `paths`: (repo_root, derived_root)."""
+    paths: tuple
+    declaration_file: dict
+    sources: dict
+    loaded_subset: dict
+    tolerances: dict
+
+
 # ------------------------------------------------------------ step 0b
-def _gate_task(k):
-    rec = _JOB["records"][k]
+def run_gate(repo_root, derived_root):
+    """Step 0b on fvc2002/DB1_B: (outcome, output_dir, record, tracked path)."""
+    started = time.time()
+    inputs = _read_gate_inputs(repo_root, derived_root)
+    rows = _search_main_set(inputs)
+    return _write_outputs(inputs, _build_result(inputs, rows), started)
+
+
+def _read_gate_inputs(repo_root, derived_root):
+    declaration, declaration_file = declarations.read(repo_root, e2e3.DECLARATION)
+    if declaration["step0b"]["subset"] != GATE_SUBSET:
+        raise ValueError("step 0b runs on %s" % GATE_SUBSET)
+    roots = declarations.Roots(repo_root, derived_root)
+    sources = declarations.check_sources(declaration, roots, GATE_SOURCES)
+    loaded_subset = templates.load_subset(roots, GATE_SUBSET, declaration)
+    tolerances = prefilter.check_gate_tolerances(declaration, loaded_subset["e0"]["record"],
+                                                 "tolerance_DB1_B")
+    return GateInputs((repo_root, derived_root), declaration_file, sources, loaded_subset,
+                      tolerances)
+
+
+def _search_main_set(inputs):
+    """The exhaustive list of every main-set pair, both extractors."""
+    loaded_subset = inputs.loaded_subset
+    _JOB.clear()
+    _JOB.update(records=loaded_subset["e0"]["pairs"], images=loaded_subset["images"],
+                tol=inputs.tolerances)
+    try:
+        logger.info("%d main-set pairs, both extractors, the exhaustive list",
+                    len(loaded_subset["main"]))
+        return e2e3.collect_task_rows(loaded_subset["main"], _check_gate_pair,
+                                      GATE_SERIAL_VARIABLE)
+    finally:
+        _JOB.clear()
+
+
+def _check_gate_pair(pair_index):
+    pair_record = _JOB["records"][pair_index]
     out = []
-    for e in templates.EXTRACTORS:
-        A = _JOB["images"][rec["a"]][e]["align"]
-        B = _JOB["images"][rec["b"]][e]["align"]
-        ii, jj = prefilter.every_pair(len(A.t), len(B.t))
-        got = prefilter.search(A, B, *_JOB["tol"][e], ii, jj)
-        want = rec["per_extractor"][e]
-        same_T = (got["T"] is not None and want["best_transform"] is not None
-                  and np.array_equal(np.array(got["T"], np.float64).view(np.uint64),
-                                     np.array(want["best_transform"], np.float64).view(np.uint64)))
-        out.append({"pair": k, "a": rec["a"], "b": rec["b"], "extractor": e,
-                    "hypotheses": got["hypotheses"], "n": got["n"], "n_star": want["n_star"],
-                    "same_transform": bool(same_T), "same_n": got["n"] == want["n_star"]})
+    for extractor in templates.EXTRACTORS:
+        alignment_minutiae_a = _JOB["images"][pair_record["a"]][extractor]["align"]
+        alignment_minutiae_b = _JOB["images"][pair_record["b"]][extractor]["align"]
+        candidate_i, candidate_j = prefilter.list_every_minutia_pair(
+            len(alignment_minutiae_a.directions), len(alignment_minutiae_b.directions))
+        got = prefilter.search(
+            alignment.Problem(alignment_minutiae_a, alignment_minutiae_b, *_JOB["tol"][extractor]),
+            (candidate_i, candidate_j))
+        want = pair_record["per_extractor"][extractor]
+        out.append({"pair": pair_index, "a": pair_record["a"], "b": pair_record["b"],
+                    "extractor": extractor, "hypotheses": got["hypotheses"], "n": got["n"],
+                    "n_star": want["n_star"], "same_transform": bool(is_same_transform(got, want)),
+                    "same_n": got["n"] == want["n_star"]})
     return out
 
 
-def run_gate(repo_root, derived_root):
-    started = time.time()
-    decl, decl_ref = declarations.read(repo_root, e2e3.DECLARATION)
-    if decl["step0b"]["subset"] != GATE_SUBSET:
-        raise ValueError("step 0b runs on %s" % GATE_SUBSET)
-    sources = declarations.check_sources(decl, repo_root, derived_root, GATE_SOURCES)
-    data = templates.load_subset(repo_root, derived_root, GATE_SUBSET, decl)
-    e0 = data["e0"]
-    tol = prefilter.gate_tolerances(decl, e0["record"], "tolerance_DB1_B")
-    main = data["main"]
-    _JOB.clear()
-    _JOB.update(records=e0["pairs"], images=data["images"], tol=tol)
-    rows = []
-    try:
-        logger.info("%d main-set pairs, both extractors, the exhaustive list", len(main))
-        for out in pool.run(main, _gate_task, GATE_SERIAL_VAR):
-            rows.extend(out)
-    finally:
-        _JOB.clear()
-    differ = [r for r in rows if not (r["same_transform"] and r["same_n"])]
-    stops = ["step 0b: %d of %d searches differ from E0" % (len(differ), len(rows))] if differ else []
-    result = {"pairs": len(main), "searches": len(rows),
-              "same_transform": sum(r["same_transform"] for r in rows),
-              "same_n": sum(r["same_n"] for r in rows),
-              "differ": [{k: r[k] for k in ("a", "b", "extractor", "n", "n_star")} for r in differ],
-              "hypotheses": int(sum(r["hypotheses"] for r in rows)),
-              "tolerances": {e: list(v) for e, v in tol.items()}, "stops": stops}
-    code, provisional = extraction.provenance()
-    code["modules"] = {m: corpus.sha256_of(os.path.join(repo_root, m)) for m in MODULES}
-    code["prefilter_kernel"] = prefilter.info()
-    code["serial_var"] = GATE_SERIAL_VAR
-    provisional = (provisional or e0["record"]["record"]["provisional"]
-                   or any(i["extraction_provisional"] for i in data["inputs"].values()))
-    tag = GATE_SUBSET.replace("/", "_")
-    out = os.path.join(derived_root, "recs", "e4-gate", tag)
-    partial = out + ".partial"
-    os.makedirs(partial, exist_ok=True)
-    record = {"record": {"kind": "E2E3 step 0b", "created": datetime.date.today().isoformat(),
-                         "provisional": provisional},
-              "declaration": decl_ref, "dataset": data["dataset"],
-              "manifests_verified_before_run": data["verified"], "inputs": data["inputs"],
-              "code": code, "sources_sha256": sources, "result": result,
-              "wall_seconds": time.time() - started}
-    runfiles.write_json(os.path.join(partial, "record.json"), record)
-    outcome = runfiles.settle(out, partial)
-    tracked = write_gate(repo_root, record, len(main))
-    logger.info("%s: %s", outcome, out)
-    return outcome, out, record, tracked
+def is_same_transform(got, want):
+    """Whether the search kept the E0 best transform, bit for bit."""
+    return (got["T"] is not None and want["best_transform"] is not None
+            and np.array_equal(np.array(got["T"], np.float64).view(np.uint64),
+                               np.array(want["best_transform"], np.float64).view(np.uint64)))
 
 
-def write_gate(repo_root, record, n_genuine):
-    code = record["code"]
-    rid = "%s-%s-e4-gate-%s" % (datetime.date.today().strftime("%Y%m%d"),
-                                GATE_SUBSET.replace("/", "_"), code["revision"][:7])
-    d = os.path.join(repo_root, "runs", rid)
-    path = os.path.join(d, "results.json")
-    tracked = {"run_id": rid, "dataset_id": GATE_SUBSET, "set": record["dataset"]["set"],
-               "protocol_id": "E2E3-DB1A step 0b: the E4 search against the E0 search",
-               "declaration": record["declaration"], "metric_id": None,
-               "statistics": "counts of equal searches; no metric",
-               "code_revision": code["revision"], "dirty": code["dirty"],
-               "provisional": record["record"]["provisional"], "seed": None,
-               "n_genuine": n_genuine, "n_impostor": 0, "tools": record["inputs"],
-               "prefilter_kernel": code["prefilter_kernel"],
-               "manifests_verified_before_run": record["manifests_verified_before_run"],
-               "sources_sha256": record["sources_sha256"], "result": record["result"],
-               "wall_seconds": record["wall_seconds"]}
-    if os.path.exists(path):
-        return path + " (kept; not replaced)"
-    os.makedirs(d, exist_ok=True)
-    runfiles.write_json(path, tracked)
-    return path
+def _build_result(inputs, rows):
+    differ = [row for row in rows if not (row["same_transform"] and row["same_n"])]
+    stops = (["step 0b: %d of %d searches differ from E0" % (len(differ), len(rows))]
+             if differ else [])
+    return {"pairs": len(inputs.loaded_subset["main"]), "searches": len(rows),
+            "same_transform": sum(row["same_transform"] for row in rows),
+            "same_n": sum(row["same_n"] for row in rows),
+            "differ": [{field: row[field] for field in (
+                "a", "b", "extractor", "n", "n_star")} for row in differ],
+            "hypotheses": int(sum(row["hypotheses"] for row in rows)),
+            "tolerances": {extractor: list(extractor_tolerances)
+                           for extractor, extractor_tolerances in inputs.tolerances.items()},
+            "stops": stops}
+
+
+def _write_outputs(inputs, result, started):
+    """Write the record and the tracked record."""
+    repo_root, derived_root = inputs.paths
+    code, is_provisional = extraction.read_provenance()
+    code["modules"] = runfiles.hash_modules(repo_root, MODULES)
+    code["prefilter_kernel"] = prefilter.collect_kernel_provenance()
+    code["serial_var"] = GATE_SERIAL_VARIABLE
+    is_provisional = is_provisional or e2e3.is_subset_provisional(inputs.loaded_subset)
+    output = runfiles.open_output(derived_root, "e4-gate", GATE_SUBSET)
+    record = dict(e2e3.start_record("E2E3 step 0b", is_provisional, inputs.loaded_subset),
+                  declaration=inputs.declaration_file, code=code, sources_sha256=inputs.sources,
+                  result=result, wall_seconds=time.time() - started)
+    outcome = runfiles.settle_record(output, record)
+    tracked = write_tracked(repo_root, record, len(inputs.loaded_subset["main"]))
+    logger.info("%s: %s", outcome, output.output_dir)
+    return outcome, output.output_dir, record, tracked
+
+
+def write_tracked(repo_root, record, n_genuine):
+    tracked = dict(
+        e2e3.start_tracked_record(GATE_SUBSET, "e4-gate", record),
+        protocol_id="E2E3-DB1A step 0b: the E4 search against the E0 search",
+        statistics="counts of equal searches; no metric", seed=None, n_genuine=n_genuine,
+        n_impostor=0, prefilter_kernel=record["code"]["prefilter_kernel"],
+        result=record["result"])
+    return runfiles.write_tracked(repo_root, tracked)

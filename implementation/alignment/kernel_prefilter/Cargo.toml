@@ -10,6 +10,8 @@ crate-type = ["cdylib"]
 path = "src/lib.rs"
 
 [dependencies]
+alignment_search = { path = "../kernel_search" }
+rigid = { path = "../../common/kernel" }
 
 [profile.release]
 opt-level = 3

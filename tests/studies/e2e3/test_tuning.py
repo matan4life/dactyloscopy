@@ -10,68 +10,89 @@ from implementation.studies.e2e3 import e2e3, tuning
 
 STEP0 = {"square_side_px": [160.0, 190.0, "all"], "sigma1_factors": [0.5, 1.0, 2.0],
          "sigma2_deg": [24.0, 48.0]}
+N_MINUTIAE = 40
+N_SPREAD_MINUTIAE = 30    # minutiae spread over a 400 px square
 
 
 def test_the_declaration_parses_and_names_its_sources():
-    decl, ref = declarations.read(".", e2e3.DECLARATION, approved=False)
-    assert ref["path"] == e2e3.DECLARATION and len(ref["sha256"]) == 64
+    declaration, declaration_file = declarations.read_without_approval(
+        ".", e2e3.DECLARATION)
+    assert declaration_file["path"] == e2e3.DECLARATION and len(declaration_file["sha256"]) == 64
     for name in tuning.SOURCES:
-        assert len(decl["sources"][name + "_sha256"]) == 64
-    assert decl["step0"]["square_side_px"][-1] == "all"
+        assert len(declaration["sources"][name + "_sha256"]) == 64
+    assert declaration["step0"]["square_side_px"][-1] == "all"
 
 
 def test_a_side_of_all_holds_every_minutia():
-    rng = np.random.default_rng(3)
-    m = rigid.Minutiae(np.round(rng.uniform(0, 400, (30, 2))), np.round(rng.uniform(0, 360, 30)))
-    d = descriptor.describe(m, *filters.MODEL, e2e3.side_value("all"))
-    assert len(d["region_minutiae"]) == 30
-    assert e2e3.side_value(160.0) == 160.0 and math.isinf(e2e3.side_value("all"))
+    random_generator = np.random.default_rng(3)
+    minutiae = rigid.Minutiae(np.round(random_generator.uniform(0, 400, (N_SPREAD_MINUTIAE, 2))),
+                              np.round(random_generator.uniform(0, 360, N_SPREAD_MINUTIAE)))
+    description = descriptor.describe(minutiae, *filters.MODEL,
+                                      e2e3.convert_to_kernel_side_px("all"))
+    assert len(description["region_minutiae"]) == N_SPREAD_MINUTIAE
+    assert (e2e3.convert_to_kernel_side_px(160.0) == 160.0
+            and math.isinf(e2e3.convert_to_kernel_side_px("all")))
 
 
 def test_the_settings_keep_the_declared_order():
-    s = tuning.settings(STEP0, 2.0)
-    assert len(s) == 3 * 3 * 2
-    assert s[0] == (160.0, 0.5, 1.0, 24.0) and s[1] == (160.0, 0.5, 1.0, 48.0)
-    assert s[-1] == ("all", 2.0, 4.0, 48.0)
+    setting_list = tuning.list_variant_settings(STEP0, 2.0)
+    assert len(setting_list) == 3 * 3 * 2
+    assert (setting_list[0] == (160.0, 0.5, 1.0, 24.0)
+            and setting_list[1] == (160.0, 0.5, 1.0, 48.0))
+    assert setting_list[-1] == ("all", 2.0, 4.0, 48.0)
 
 
 def test_the_choice_takes_the_first_of_a_tie_and_names_its_edges():
     cells = [{"k": 0, "hit20_mean_of_extractors": 0.5},
              {"k": 1, "hit20_mean_of_extractors": 0.7},
              {"k": 2, "hit20_mean_of_extractors": 0.7}]
-    assert tuning.choose(cells)["k"] == 1
-    e = tuning.edges(STEP0, ("all", 1.0, 2.0, 24.0))
-    assert [(x["dimension"], x["edge"]) for x in e] == [("square_side_px", "highest"),
+    assert e2e3.find_first_best(cells)["k"] == 1
+    edges = tuning.find_edges(STEP0, ("all", 1.0, 2.0, 24.0))
+    assert [(edge["dimension"], edge["edge"]) for edge in edges] == [("square_side_px", "highest"),
                                                          ("sigma2_deg", "lowest")]
-    assert tuning.edges(STEP0, (190.0, 1.0, 2.0, 30.0)) == []
+    assert tuning.find_edges(STEP0, (190.0, 1.0, 2.0, 30.0)) == []
 
 
 def test_one_pair_through_the_task_and_the_tables():
     """b is a by a translation: every setting puts a true anchor pair first."""
-    rng = np.random.default_rng(5)
-    a = rigid.Minutiae(np.round(rng.uniform(0, 200, (40, 2))), np.round(rng.uniform(0, 360, 40)))
-    perm = np.random.default_rng(2).permutation(40)
-    T = [0.0, 17.0, -11.0]
-    b = rigid.Minutiae(rigid.apply(T, a.p)[perm], a.t[perm])
-    copy = {int(s): q for q, s in enumerate(perm)}
-    true = [[i, copy[i]] for i in range(40)]
-    images = {"1_1.tif": {"mindtct": {"all": a}, "iso-extract": {"all": a}},
-              "1_2.tif": {"mindtct": {"all": b}, "iso-extract": {"all": b}}}
-    setting_list = tuning.settings(STEP0, 2.0)
-    tuning._JOB.update(records=[{"a": "1_1.tif", "b": "1_2.tif"}],
-                       lists={"0": {e: {"delta": true} for e in ("mindtct", "iso-extract")}},
-                       images=images, sides=STEP0["square_side_px"], settings=setting_list)
+    setting_list = tuning.list_variant_settings(STEP0, 2.0)
+    tuning._JOB.update(records=[{"a": "1_1.tif", "b": "1_2.tif"}], images=_make_translated_pair(),
+                       lists={"0": {extractor: {"delta": _list_true_pairs()}
+                                    for extractor in ("mindtct", "iso-extract")}},
+                       sides=STEP0["square_side_px"], settings=setting_list)
     try:
-        rows = tuning._task(0)
+        rows = tuning._measure_grid_pair(0)
     finally:
         tuning._JOB.clear()
     assert len(rows) == 2 * len(setting_list)
-    assert all(r["rank"] == 1 for r in rows)
-    assert all(r["n_a"] == 40 for r in rows if r["side_px"] == "all")
-    idx = stats.draws(1, 1, ["1"], B=50)
-    cells = tuning.tables(rows, setting_list, ["1"], idx)
-    assert all(c["hit20_mean_of_extractors"] == 1.0 for c in cells)
-    assert tuning.choose(cells)["side_px"] == 160.0
+    assert all(row["rank"] == 1 for row in rows)
+    assert all(row["n_a"] == N_MINUTIAE for row in rows if row["side_px"] == "all")
+    draws = stats.draw_fingers(stats.RandomStream(1, 1), ["1"], n_draws=50)
+    cells = tuning.compute_grid_cells(rows, setting_list, stats.FingerBootstrap(["1"], draws))
+    assert all(cell["hit20_mean_of_extractors"] == 1.0 for cell in cells)
+    assert e2e3.find_first_best(cells)["side_px"] == 160.0
+
+
+def _make_translated_pair():
+    """Impression a, and b: a moved by a translation and permuted."""
+    random_generator = np.random.default_rng(5)
+    minutiae_a = rigid.Minutiae(np.round(random_generator.uniform(0, 200, (N_MINUTIAE, 2))),
+                                np.round(random_generator.uniform(0, 360, N_MINUTIAE)))
+    permutation = _permute_minutiae()
+    minutiae_b = rigid.Minutiae(
+        rigid.apply_transform([0.0, 17.0, -11.0], minutiae_a.positions)[permutation],
+        minutiae_a.directions[permutation])
+    return {"1_1.tif": {"mindtct": {"all": minutiae_a}, "iso-extract": {"all": minutiae_a}},
+            "1_2.tif": {"mindtct": {"all": minutiae_b}, "iso-extract": {"all": minutiae_b}}}
+
+
+def _permute_minutiae():
+    return np.random.default_rng(2).permutation(N_MINUTIAE)
+
+
+def _list_true_pairs():
+    index_in_b = {int(i): j for j, i in enumerate(_permute_minutiae())}
+    return [[i, index_in_b[i]] for i in range(N_MINUTIAE)]
 
 
 def test_the_check_against_part_a():

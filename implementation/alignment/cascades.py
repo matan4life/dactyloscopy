@@ -2,6 +2,8 @@
 list and extractor, and, as stage 1 of a cascade that falls back to the
 exhaustive search below k_min, whether the filter pays off.
 """
+from typing import NamedTuple
+
 import numpy as np
 
 from implementation.common import stats
@@ -10,41 +12,83 @@ from implementation.extraction import templates
 ONE_RIDGE = (0.75, 1.25)     # [measures] one_ridge: the bin of the E0 diagnostic
 
 
-def success_value(r):
-    return 1.0 if r["success"] else 0.0
+class Outcome(NamedTuple):
+    """The cascade on one row: accepted at stage 1, the final success, a
+    false accept, and the total time."""
+    is_accepted: bool
+    is_successful: bool
+    is_false_accept: bool
+    time_ns: int
 
 
-def success_cells(rows, fingers, idx):
+class CascadeGroup(NamedTuple):
+    """The rows of one filter, K and extractor, paired with the exhaustive
+    search: the finger of each row, its exhaustive success and times."""
+    filter_name: str
+    list_label: str
+    extractor: str
+    rows: list
+    finger_indices: np.ndarray
+    exhaustive_success: np.ndarray
+    exhaustive_ns: np.ndarray
+    stage1_ns: np.ndarray
+
+
+class Level(NamedTuple):
+    name: str
+    k_min: int
+
+
+class CascadeSetting(NamedTuple):
+    """The ridge period of each pair and the stats.FingerBootstrap."""
+    periods: dict
+    bootstrap: stats.FingerBootstrap
+
+
+def score_success(row):
+    return 1.0 if row["success"] else 0.0
+
+
+def build_success_cells(rows, bootstrap):
     """Success of each filter, list and extractor, and against the
-    exhaustive search, paired by pair."""
-    by = {}
-    for r in rows:
-        by.setdefault((r["filter"], r["list"], r["extractor"]), []).append(r)
-    for key in by:
-        by[key].sort(key=lambda r: r["pair"])
+    exhaustive search, paired by pair, with intervals of the
+    stats.FingerBootstrap `bootstrap`."""
+    groups = _group_rows(rows)
+    for key in groups:
+        groups[key].sort(key=lambda row: row["pair"])
     out = {}
-    for (name, label, e), rs in by.items():
-        v = np.array([1.0 if r["success"] else 0.0 for r in rs])
-        cell = {"pairs": len(rs), "skipped": int(sum(r["skipped"] for r in rs)),
-                "success": stats.interval(float(v.mean()), stats.boot_mean(v, stats.fid(rs,
-                                                                                        fingers),
-                                                                           len(fingers), idx))}
-        if name != "exhaustive":
-            cell["minus_exhaustive"] = stats.paired(rs, by[("exhaustive", "all", e)],
-                                                    success_value, fingers, idx)
-        out[(name, label, e)] = cell
-    return out, by
+    for (filter_name, list_label, extractor), group_rows in groups.items():
+        cell = _build_success_cell(group_rows, bootstrap)
+        if filter_name != "exhaustive":
+            cell["minus_exhaustive"] = stats.compute_paired_difference(
+                (group_rows, groups[("exhaustive", "all", extractor)]), score_success, bootstrap)
+        out[(filter_name, list_label, extractor)] = cell
+    return out, groups
 
 
-def outcome(row, k_min):
+def _group_rows(rows):
+    """The rows by (filter, list, extractor), in the order of rows."""
+    groups = {}
+    for row in rows:
+        groups.setdefault((row["filter"], row["list"], row["extractor"]), []).append(row)
+    return groups
+
+
+def _build_success_cell(group_rows, bootstrap):
+    return {
+        "pairs": len(group_rows), "skipped": int(sum(row["skipped"] for row in group_rows)),
+        "success": bootstrap.compute_row_interval(group_rows, score_success)}
+
+
+def compute_outcome(row, k_min):
     """(accepted, final success, false accept, total time) of one row."""
-    acc = row["n"] >= k_min
-    final = row["stage1_success"] if acc else row["exhaustive_success"]
-    t = row["filter_ns"] + row["verify_ns"] + (0 if acc else row["exhaustive_ns"])
-    return acc, final, acc and not row["stage1_success"], t
+    is_accepted = row["n"] >= k_min
+    is_successful = row["stage1_success"] if is_accepted else row["exhaustive_success"]
+    time_ns = row["filter_ns"] + row["verify_ns"] + (0 if is_accepted else row["exhaustive_ns"])
+    return Outcome(is_accepted, is_successful, is_accepted and not row["stage1_success"], time_ns)
 
 
-def about_one_ridge(apart_px, period_px):
+def is_about_one_ridge(apart_px, period_px):
     """apart / period in [0.75, 1.25); a false accept without a period is
     not about one ridge period."""
     if apart_px is None or not period_px:
@@ -52,58 +96,94 @@ def about_one_ridge(apart_px, period_px):
     return ONE_RIDGE[0] <= apart_px / period_px < ONE_RIDGE[1]
 
 
-def _q(v):
-    v = np.asarray(v, float)
-    return {"mean": float(v.mean()), "median": float(np.median(v))}
-
-
-def cells(rows, levels, periods, fingers, idx):
-    """One cell per filter, K, extractor and level, in the order of rows."""
-    by = {}
-    for r in rows:
-        by.setdefault((r["filter"], r["list"], r["extractor"]), []).append(r)
+def build_cells(rows, levels, setting):
+    """One cell per filter, K, extractor and level, in the order of rows,
+    under the CascadeSetting `setting`."""
     out = []
-    for (name, label, e), rs in by.items():
-        f = stats.fid(rs, fingers)
-        ex_s = np.array([r["exhaustive_success"] for r in rs], float)
-        ex_t = np.array([r["exhaustive_ns"] for r in rs], float)
-        stage = np.array([r["filter_ns"] + r["verify_ns"] for r in rs], float)
-        for level, km in levels.items():
-            res = [outcome(r, km[e]) for r in rs]
-            acc = np.array([x[0] for x in res], bool)
-            final = np.array([x[1] for x in res], float)
-            t = np.array([x[3] for x in res], float)
-            fa = [r for r, x in zip(rs, res) if x[2]]
-            ridge = [about_one_ridge(r["apart_px"], periods.get(r["pair"])) for r in fa]
-            d = final - ex_s
-            boot = stats.boot_mean(d, f, len(fingers), idx)
-            minus = dict(stats.interval(float(d.mean()), boot), p=stats.p_value(float(d.mean()),
-                                                                                boot))
-            saving = float(ex_t.mean() - t.mean())
-            extra = float(stage.mean())
-            out.append({
-                "filter": name, "list": label, "extractor": e, "level": level,
-                "k_min": km[e], "pairs": len(rs),
-                "success": stats.interval(float(final.mean()),
-                                          stats.boot_mean(final, f, len(fingers), idx)),
-                "minus_exhaustive": minus,
-                "accepted": float(acc.mean()), "fallback": float(1.0 - acc.mean()),
-                "false_accepts": {"count": len(fa), "share": len(fa) / len(rs)},
-                "one_ridge": {"count": int(sum(ridge)),
-                              "share_of_false_accepts": sum(ridge) / len(fa) if fa else None,
-                              "without_period": sum(not periods.get(r["pair"]) for r in fa)},
-                "time_ns": _q(t), "exhaustive_ns": _q(ex_t),
-                "speed_up": float(ex_t.mean() / t.mean()),
-                "break_even": {"extra_ns": extra, "saving_ns": saving,
-                               "p_star": extra / (extra + saving) if saving > 0 else None},
-                "pays_off": bool(minus["hi"] >= 0.0 and t.mean() < ex_t.mean())})
+    for key, group_rows in _group_rows(rows).items():
+        group = _prepare_group(key, group_rows, setting.bootstrap.fingers)
+        for level, k_min_by_extractor in levels.items():
+            out.append(_build_cell(group, Level(level, k_min_by_extractor[group.extractor]),
+                                   setting))
     return out
 
 
-def payoff_list(cs, main):
+def _prepare_group(key, group_rows, fingers):
+    filter_name, list_label, extractor = key
+    return CascadeGroup(
+        filter_name, list_label, extractor, group_rows,
+        stats.find_finger_indices(group_rows, fingers),
+        np.array([row["exhaustive_success"] for row in group_rows], float),
+        np.array([row["exhaustive_ns"] for row in group_rows], float),
+        np.array([row["filter_ns"] + row["verify_ns"] for row in group_rows], float))
+
+
+def _build_cell(group, level, setting):
+    """The cell of one group at one level: success, acceptance, times and
+    whether the filter pays off."""
+    outcomes = [compute_outcome(row, level.k_min) for row in group.rows]
+    final = np.array([outcome.is_successful for outcome in outcomes], float)
+    time_ns = np.array([outcome.time_ns for outcome in outcomes], float)
+    minus = _compare_with_exhaustive(group, final, setting)
+    cell = {"filter": group.filter_name, "list": group.list_label, "extractor": group.extractor,
+            "level": level.name, "k_min": level.k_min, "pairs": len(group.rows),
+            "success": setting.bootstrap.compute_index_interval(final, group.finger_indices),
+            "minus_exhaustive": minus}
+    cell.update(_count_acceptances(group, outcomes, setting.periods))
+    cell.update(_measure_times(group, time_ns))
+    cell["pays_off"] = bool(minus["hi"] >= 0.0 and time_ns.mean() < group.exhaustive_ns.mean())
+    return cell
+
+
+def _compare_with_exhaustive(group, final, setting):
+    """The final success minus the exhaustive success: interval and p-value."""
+    differences = final - group.exhaustive_success
+    bootstrap_means = stats.compute_bootstrap_means(differences, group.finger_indices,
+                                                    setting.bootstrap)
+    return dict(stats.compute_interval(float(differences.mean()), bootstrap_means),
+                p=stats.compute_p_value(float(differences.mean()), bootstrap_means))
+
+
+def _count_acceptances(group, outcomes, periods):
+    """The accepted and fallback shares, the false accepts, and those about
+    one ridge period apart."""
+    is_accepted = np.array([outcome.is_accepted for outcome in outcomes], bool)
+    false_accepts = [row for row, outcome in zip(group.rows, outcomes)
+                     if outcome.is_false_accept]
+    is_one_ridge = [is_about_one_ridge(row["apart_px"], periods.get(row["pair"]))
+                    for row in false_accepts]
+    return {"accepted": float(is_accepted.mean()),
+            "fallback": float(1.0 - is_accepted.mean()), "false_accepts": {
+                "count": len(false_accepts), "share": len(false_accepts) / len(group.rows)},
+            "one_ridge": {"count": int(sum(is_one_ridge)),
+                          "share_of_false_accepts": sum(is_one_ridge) / len(false_accepts)
+                          if false_accepts else None,
+                          "without_period": sum(not periods.get(row["pair"])
+                                                for row in false_accepts)}}
+
+
+def _measure_times(group, time_ns):
+    """The times of the cascade and of the exhaustive search, the speed-up
+    and the break-even share of stage 1."""
+    saving_ns = float(group.exhaustive_ns.mean() - time_ns.mean())
+    extra_ns = float(group.stage1_ns.mean())
+    return {"time_ns": compute_mean_and_median(time_ns),
+            "exhaustive_ns": compute_mean_and_median(group.exhaustive_ns),
+            "speed_up": float(group.exhaustive_ns.mean() / time_ns.mean()), "break_even": {
+                "extra_ns": extra_ns, "saving_ns": saving_ns,
+                "p_star": extra_ns / (extra_ns + saving_ns) if saving_ns > 0 else None}}
+
+
+def compute_mean_and_median(values):
+    values = np.asarray(values, float)
+    return {"mean": float(values.mean()), "median": float(np.median(values))}
+
+
+def list_payoffs(cascade_cells, main_level):
     """The (filter, K) that pay off for both extractors at the main level."""
-    by = {}
-    for c in cs:
-        if c["level"] == main:
-            by.setdefault((c["filter"], c["list"]), []).append(c["pays_off"])
-    return [list(k) for k, v in by.items() if len(v) == len(templates.EXTRACTORS) and all(v)]
+    groups = {}
+    for cell in cascade_cells:
+        if cell["level"] == main_level:
+            groups.setdefault((cell["filter"], cell["list"]), []).append(cell["pays_off"])
+    return [list(key) for key, is_paying_off in groups.items()
+            if len(is_paying_off) == len(templates.EXTRACTORS) and all(is_paying_off)]

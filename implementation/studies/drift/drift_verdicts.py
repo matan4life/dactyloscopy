@@ -5,10 +5,12 @@ its point estimate; a cluster bootstrap interval by finger is given beside
 the means; the withdrawn ones are reported.
 
 It applies, unchanged, the committed code of the decomposition
-(`drift_decompose.one`), the collapse (`drift_collapse.margin`,
-`binned`, `half_point`), Step 1 (`drift_step1.sides`, `overdispersion`,
-`shortfall`, `disk_minus_square`, `direction_range`) and the checks
-(`drift_checks.p12`, `p14`, the kappa formulas).
+(`drift_decompose.build_decomposition_row`, `compute_model_p_lo_and_p_hi`),
+the collapse (`drift_collapse.compute_margin`, `compute_bins`,
+`find_half_point`), Step 1 (`drift_step1.compute_sides`,
+`compute_overdispersion`, `compute_shortfall`, `compute_disk_minus_square`,
+`compute_direction_range`) and the checks (`drift_checks.compute_p12`,
+`compute_p14`, the kappa formulas).
 
 Conventions fixed here, before the data of P18 are read: Spearman of P18
 is taken over every recorded true-pair row of the setting and extractor,
@@ -19,471 +21,686 @@ Outputs: `derived/recs/drift-verdicts/<subset>/` and
 `runs/<date>-<subset>-drift-verdicts-<rev7>/results.json`.
 """
 import datetime
-import json
+import itertools
 import logging
 import math
 import os
 import time
+from typing import NamedTuple
 
 import numpy as np
 
-from implementation.common import corpus, declarations, runfiles, stats
-from implementation.extraction import extraction, templates
+from implementation.common import corpus, declarations, pool, runfiles, stats
+from implementation.extraction import templates
 from implementation.studies.drift import drift
-from implementation.common import matching, pool
-from implementation.studies.drift import drift_checks as dk
-from implementation.studies.drift import drift_collapse as dc
-from implementation.studies.drift import drift_decompose as dd
-from implementation.studies.drift import drift_step1 as s1
+from implementation.studies.drift import drift_checks
+from implementation.studies.drift import drift_collapse
+from implementation.studies.drift import drift_decompose
+from implementation.studies.drift import drift_step1
 
 logger = logging.getLogger(__name__)
+
+
+class Evidence(NamedTuple):
+    """What the verdicts judge: the recorded comparisons, the true-pair rows,
+    the columns of the comparisons, the columns of the model, and the
+    bootstrap."""
+    rows: list
+    true_pair_rows: list
+    columns: dict
+    model: dict
+    bootstrap: stats.FingerBootstrap
+
+
+class Sample(NamedTuple):
+    """Values with the pair index and the finger index of each."""
+    values: np.ndarray
+    pair_indices: np.ndarray
+    finger_indices: np.ndarray
+
+
+class VerdictsReport(NamedTuple):
+    """A finished run of the verdicts: what it read, where it writes, its
+    result block and its start time."""
+    inputs: drift.RecordedInputs
+    output: runfiles.Output
+    result: dict
+    started: float
+
 
 MODULE = "implementation/studies/drift/drift_verdicts.py"
 SUBSETS = ("fvc2002/DB1_B", "fvc2002/DB1_A")
 KIND = "drift-part2"
-SERIAL_VAR = "DRIFT_VERDICTS_SERIAL"
+SERIAL_VARIABLE = "DRIFT_VERDICTS_SERIAL"
 MIN_BIN = 30
-P1_D = (20.0, 30.0, 40.0, 60.0, 80.0)
-P2_D = (40.0, 60.0, 80.0)
+P1_D_PX = (20.0, 30.0, 40.0, 60.0, 80.0)
+P2_D_PX = (40.0, 60.0, 80.0)
 SQUARES = ("S1", "S3", "S4", "S5")
-AXES = (0.0, 90.0, 180.0, 270.0)
-DIAGONALS = (45.0, 135.0, 225.0, 315.0)
+AXES_DEG = (0.0, 90.0, 180.0, 270.0)
+DIAGONALS_DEG = (45.0, 135.0, 225.0, 315.0)
+DIRECTION_GROUPS = (("axes", AXES_DEG), ("diagonals", DIAGONALS_DEG))
+P8_SETTINGS = ("S4", "S5")
+NUMBER_COLUMNS = ("d", "psi", "G", "true_a", "n_a", "n_b", "eps_wrong_pct", "eps_wrong_px",
+                  "drift_px")
+MODEL_COLUMNS = ("P_lo", "P_hi", "M", "mw_obs", "mw_mean", "mw_pit", "mt_obs", "mt_mean", "mt_pit",
+                 "Pv_lo", "Pv_hi")
+SIDE_COLUMNS = ("mw_obs", "mw_mean", "mw_pit", "mt_obs", "mt_mean", "mt_pit")
 _JOB = {}
-
-
-# ------------------------------------------------------------ inputs
-def recording(repo_root, subset_id, decl_ref):
-    """The one committed record of the declared Part 2 of the subset."""
-    d = os.path.join(repo_root, "runs")
-    tag = "-%s-%s-" % (subset_id.replace("/", "_"), KIND)
-    found = [os.path.join("runs", n, "results.json") for n in sorted(os.listdir(d)) if tag in n]
-    if len(found) != 1:
-        raise ValueError("the verdicts need one record of %s for %s, found %d"
-                         % (KIND, subset_id, len(found)))
-    with open(os.path.join(repo_root, found[0]), encoding="utf-8") as fp:
-        rec = json.load(fp)
-    if rec["provisional"] or rec["dirty"]:
-        raise ValueError("%s is provisional or from a dirty tree" % found[0])
-    if rec["declaration"] != decl_ref:
-        raise ValueError("%s was made under another declaration" % found[0])
-    return found[0], rec
-
-
-def read_files(repo_root, derived_root, subset_id, path, rec):
-    tag = subset_id.replace("/", "_")
-    d = os.path.join(derived_root, "recs", KIND, tag)
-    sha = rec["result"]["files_sha256"]
-    rows = runfiles.read_csv_gz(os.path.join(d, "comparisons.csv.gz"), sha["comparisons.csv.gz"])
-    pairs = runfiles.read_csv_gz(os.path.join(d, "true_pairs.csv.gz"), sha["true_pairs.csv.gz"])
-    return rows, pairs, {"record": path, "record_sha256": corpus.sha256_of(
-        os.path.join(repo_root, path)), "files_sha256": sha}
-
-
-# ------------------------------------------------------------ the model per row
-def model_p(G, n_a, n_b, p_true, q):
-    """(P_lo, P_hi) of the exact-count model with a given q, by the
-    primitives of drift_decompose; None where it is not defined."""
-    c = min(n_a - 1, n_b - 1)
-    if G == 0 or q is None or c < 1 or (G >= 2 and p_true is None):
-        return None, None
-    t_pm, _ = dd.max_of(dd.cap(dd.true_base(G, n_a, p_true, q), c), G)
-    N_w = n_a * n_b - G
-    if N_w <= 0:
-        return 1.0, 1.0
-    _, w_F = dd.max_of(dd.cap(dd.wrong_base(n_a, q), c), N_w)
-    return dd.p_pair(t_pm, w_F)
-
-
-def per_row(r):
-    one = dd.one(r)
-    sd = s1.sides(r)
-    G, n_a, n_b = int(r["G"]), int(r["n_a"]), int(r["n_b"])
-    lam = s1._num(r["prand_mean"])
-    tot = int(r["ptrue_total"])
-    p_true = int(r["ptrue_inside"]) / tot if tot else None
-    _, M = dc.margin(G, n_a, p_true, lam)
-    m = s1._num(r["m_wrong_mean"])
-    qv = None if m is None or n_a < 2 else min(1.0, max(0.0, m / (n_a - 1)))
-    v_lo, v_hi = model_p(G, n_a, n_b, p_true, qv)
-    return (one["P_lo"], one["P_hi"], M, sd["mw_obs"], sd["mw_mean"], sd["mw_pit"],
-            sd["mt_obs"], sd["mt_mean"], sd["mt_pit"], v_lo, v_hi)
-
-
-def _chunk_task(span):
-    lo, hi = span
-    return [per_row(r) for r in _JOB["rows"][lo:hi]]
-
-
-def model_columns(rows):
-    spans = [(q, min(q + 2000, len(rows))) for q in range(0, len(rows), 2000)]
-    _JOB.clear()
-    _JOB["rows"] = rows
-    out = []
-    try:
-        for n, part in enumerate(pool.run(spans, _chunk_task, SERIAL_VAR)):
-            out.extend(part)
-            if (n + 1) % 100 == 0:
-                logger.info("model: %d of %d chunks", n + 1, len(spans))
-    finally:
-        _JOB.clear()
-    names = ("P_lo", "P_hi", "M", "mw_obs", "mw_mean", "mw_pit", "mt_obs", "mt_mean", "mt_pit",
-             "Pv_lo", "Pv_hi")
-    return {k: np.array([np.nan if x[q] is None else float(x[q]) for x in out])
-            for q, k in enumerate(names)}
-
-
-# ------------------------------------------------------------ columns
-def columns(rows, fingers):
-    pos = {f: q for q, f in enumerate(fingers)}
-
-    def num(k):
-        return np.array([np.nan if r[k] == "" else float(r[k]) for r in rows])
-    col = {k: num(k) for k in ("d", "psi", "G", "true_a", "n_a", "n_b", "eps_wrong_pct",
-                                "eps_wrong_px", "drift_px")}
-    col["setting"] = np.array([r["setting"] for r in rows])
-    col["extractor"] = np.array([r["extractor"] for r in rows])
-    col["natural"] = np.array([r["natural"] == "True" for r in rows])
-    col["pair"] = np.array([int(r["pair"]) for r in rows])
-    col["f"] = np.array([pos[r["finger"]] for r in rows])
-    col["hit1"] = np.array([r["rank"] == "1" for r in rows], float)
-    col["hit20"] = np.array([r["rank"] != "" and int(r["rank"]) <= 20 for r in rows], float)
-    col["over"] = np.array([np.nan if x is None else x for x in map(s1.overdispersion, rows)])
-    col["short"] = np.array([np.nan if x is None else x for x in map(s1.shortfall, rows)])
-    return col
-
-
-def ci(v, f, nf, idx):
-    ok = np.isfinite(v)
-    if not ok.any():
-        return {"mean": None, "lo": None, "hi": None, "n": 0}
-    out = stats.interval(float(v[ok].mean()), stats.boot_mean(v[ok], f[ok], nf, idx))
-    out["n"] = int(ok.sum())
-    return out
-
-
-def per_pair_ci(v, pair, f, nf, idx):
-    """The mean over the comparisons of each pair, then over the pairs."""
-    ok = np.isfinite(v)
-    keys, inv = np.unique(pair[ok], return_inverse=True)
-    s = np.bincount(inv, weights=v[ok])
-    n = np.bincount(inv)
-    fp = np.zeros(len(keys), int)
-    fp[inv] = f[ok]
-    return ci(s / n, fp, nf, idx)
-
-
-# ------------------------------------------------------------ predictions
-def _sel(col, **kw):
-    m = np.ones(len(col["pair"]), bool)
-    for k, v in kw.items():
-        m &= (np.isin(col[k], v) if isinstance(v, (tuple, list)) else (col[k] == v))
-    return m
-
-
-def p1(col, nf, idx):
-    out, ok = [], True
-    ratio = np.where(col["true_a"] > 0, col["G"] / np.where(col["true_a"] > 0, col["true_a"], 1),
-                     np.nan)
-    for s in drift.SETTINGS:
-        for e in templates.EXTRACTORS:
-            for d in P1_D:
-                m = _sel(col, setting=s[0], extractor=e, natural=False, d=d)
-                c = per_pair_ci(ratio[m], col["pair"][m], col["f"][m], nf, idx)
-                k = dk.formula(s[0], d)
-                held = abs(c["mean"] - k) <= 0.03
-                ok &= held
-                out.append({"setting": s[0], "extractor": e, "d": d, "ratio": c, "kappa": k,
-                            "deviation": c["mean"] - k, "held": bool(held)})
-    return {"held": bool(ok), "cells": out}
-
-
-def p2(col, nf, idx):
-    out, ok = [], True
-    ratio = np.where(col["true_a"] > 0, col["G"] / np.where(col["true_a"] > 0, col["true_a"], 1),
-                     np.nan)
-    for s in SQUARES:
-        for e in templates.EXTRACTORS:
-            for d in P2_D:
-                for group, psis in (("axes", AXES), ("diagonals", DIAGONALS)):
-                    m = _sel(col, setting=s, extractor=e, natural=False, d=d, psi=psis)
-                    c = per_pair_ci(ratio[m], col["pair"][m], col["f"][m], nf, idx)
-                    k = float(np.mean([dk.kappa_square(d, p) for p in psis]))
-                    dev = c["mean"] - k
-                    held = abs(dev) <= 0.03 if group == "axes" else dev > 0.0
-                    ok &= held
-                    out.append({"setting": s, "extractor": e, "d": d, "directions": group,
-                                "ratio": c, "kappa": k, "deviation": dev, "held": bool(held)})
-    return {"held": bool(ok), "cells": out}
-
-
-def _curves(col):
-    out = []
-    for s in drift.SETTINGS:
-        for natural in (False, True):
-            for e in templates.EXTRACTORS:
-                out.append(((s[0], natural, e), _sel(col, setting=s[0], natural=natural,
-                                                     extractor=e)))
-    return out
-
-
-def _bins_of(x, edges):
-    """The bin of each value: edges are increasing; the last bin is closed."""
-    b = np.searchsorted(edges, x, side="right") - 1
-    b = np.where(x == edges[-1], len(edges) - 2, b)
-    return np.where(~np.isnan(x) & (b >= 0) & (b <= len(edges) - 2), b, -1)
-
-
-def p4_p5(col, mc, nf, idx):
-    pmid = (mc["P_lo"] + mc["P_hi"]) / 2.0
-    edges = np.array(dd.P_EDGES)
-    b = _bins_of(pmid, edges)
-    bins, ok4, ok5 = [], True, True
-    for q in range(len(edges) - 1):
-        m = b == q
-        cell = {"from": float(edges[q]), "to": float(edges[q + 1]), "comparisons": int(m.sum())}
-        if m.sum() >= MIN_BIN:
-            diff = ci(col["hit1"][m] - pmid[m], col["f"][m], nf, idx)
-            cell.update(hit1=float(col["hit1"][m].mean()), P_mid=float(pmid[m].mean()),
-                        P_lo=float(mc["P_lo"][m].mean()), P_hi=float(mc["P_hi"][m].mean()),
-                        difference=diff)
-            ok4 &= abs(diff["mean"]) <= 0.15
-            if edges[q + 1] <= 0.8 + 1e-12:
-                ok5 &= diff["mean"] > 0.0
-        bins.append(cell)
-    g0 = col["G"] == 0
-    return ({"held": bool(ok4), "bins": bins},
-            {"held": bool(ok5), "bins_below": [x for x in bins if x["to"] <= 0.8 + 1e-12]},
-            {"G0": int(g0.sum()), "G0_hit1": int(col["hit1"][g0].sum())})
-
-
-def _spread(col, x, edges, keep):
-    b = _bins_of(x, np.array(edges))
-    spreads = []
-    for q in keep:
-        ys = []
-        for _, m in _curves(col):
-            mm = m & (b == q)
-            if mm.sum() >= MIN_BIN:
-                ys.append(float(col["hit1"][mm].mean()))
-        spreads.append(max(ys) - min(ys) if len(ys) >= 2 else None)
-    v = [x for x in spreads if x is not None]
-    return {"spreads": spreads, "mean": float(np.mean(v)) if v else None}
-
-
-def p6(col, mc):
-    pmid = (mc["P_lo"] + mc["P_hi"]) / 2.0
-    sp_p = _spread(col, pmid, dd.P_EDGES, range(len(dd.P_EDGES) - 1))
-    edges = dc.M_EDGES
-    keep = [q for q in range(len(edges) - 1) if edges[q] >= 0.5 and edges[q + 1] <= 2.5]
-    sp_m = _spread(col, mc["M"], edges, keep)
-    return {"held": bool(sp_p["mean"] < sp_m["mean"]), "P_mid": sp_p, "M_0.5_to_2.5": sp_m}
-
-
-def p7_p8(col, mc, nf, idx):
-    c7, c8, ok7, ok8 = [], [], True, True
-    for s in drift.SETTINGS:
-        for e in templates.EXTRACTORS:
-            mean = {}
-            for d in (0.0, 80.0):
-                m = _sel(col, setting=s[0], extractor=e, natural=False, d=d)
-                mean[("true", d)] = ci(mc["mt_obs"][m], col["f"][m], nf, idx)
-                mean[("wrong", d)] = ci(mc["mw_obs"][m], col["f"][m], nf, idx)
-            fall = mean[("true", 0.0)]["mean"] - mean[("true", 80.0)]["mean"]
-            change = mean[("wrong", 80.0)]["mean"] - mean[("wrong", 0.0)]["mean"]
-            held = fall > abs(change)
-            ok7 &= held
-            c7.append({"setting": s[0], "extractor": e, "true_d0": mean[("true", 0.0)],
-                       "true_d80": mean[("true", 80.0)], "wrong_d0": mean[("wrong", 0.0)],
-                       "wrong_d80": mean[("wrong", 80.0)], "true_fall": fall,
-                       "wrong_change": change, "held": bool(held)})
-            if s[0] in ("S4", "S5"):
-                m = _sel(col, setting=s[0], extractor=e, natural=False)
-                for side in ("mt", "mw"):
-                    both = m & np.isfinite(mc[side + "_obs"]) & np.isfinite(mc[side + "_mean"])
-                    diff = ci(mc[side + "_obs"][both] - mc[side + "_mean"][both],
-                              col["f"][both], nf, idx)
-                    held = diff["mean"] > 0.0
-                    ok8 &= held
-                    c8.append({"setting": s[0], "extractor": e,
-                               "side": "true" if side == "mt" else "wrong",
-                               "observed": float(mc[side + "_obs"][both].mean()),
-                               "predicted": float(mc[side + "_mean"][both].mean()),
-                               "difference": diff, "held": bool(held)})
-    return {"held": bool(ok7), "cells": c7}, {"held": bool(ok8), "cells": c8}
-
-
-def p11_p16_p17(col, nf, idx):
-    c11, c16, c17 = [], [], []
-    ok11 = ok16 = ok17 = True
-    for e in templates.EXTRACTORS:
-        short, eps, over = {}, {}, {}
-        for s in drift.SETTINGS:
-            m = _sel(col, setting=s[0], extractor=e, natural=False)
-            short[s[0]] = ci(col["short"][m], col["f"][m], nf, idx)
-            eps[s[0]] = ci(col["eps_wrong_pct"][m], col["f"][m], nf, idx)
-            over[s[0]] = ci(col["over"][m], col["f"][m], nf, idx)
-            ok16 &= eps[s[0]]["mean"] < 0.5
-        h11 = short["S1"]["mean"] > 0.0 and short["S1"]["mean"] > short["S4"]["mean"]
-        h16 = all(eps[s]["mean"] < 0.5 for s in eps) and eps["S1"]["mean"] < eps["S5"]["mean"]
-        h17 = max(over, key=lambda s: over[s]["mean"]) == "S5"
-        ok11 &= h11
-        ok16 &= h16
-        ok17 &= h17
-        c11.append({"extractor": e, "shortfall": short, "held": bool(h11)})
-        c16.append({"extractor": e, "eps_percentile": eps, "held": bool(h16)})
-        c17.append({"extractor": e, "overdispersion": over, "held": bool(h17)})
-    return ({"held": bool(ok11), "cells": c11}, {"held": bool(ok16), "cells": c16},
-            {"held": bool(ok17), "cells": c17})
-
-
-def p13(col, mc):
-    cells, ok = [], True
-    edges = np.array(dc.M_EDGES)
-    b = _bins_of(mc["M"], edges)
-    for (s, natural, e), m in _curves(col):
-        if natural:
-            continue
-        bins = []
-        for q in range(len(edges) - 1):
-            if edges[q] < 3.5:
-                continue
-            mm = m & (b == q)
-            if mm.sum() >= MIN_BIN:
-                h = float(col["hit1"][mm].mean())
-                bins.append({"from": float(edges[q]), "to": None if math.isinf(edges[q + 1])
-                             else float(edges[q + 1]), "comparisons": int(mm.sum()), "hit1": h})
-                ok &= h >= 0.90
-        cells.append({"setting": s, "extractor": e, "bins": bins,
-                      "held": all(x["hit1"] >= 0.90 for x in bins)})
-    return {"held": bool(ok), "cells": cells}
-
-
-def p18(pairs):
-    cells, ok = [], True
-    for e in templates.EXTRACTORS:
-        rho = {}
-        for s in drift.STEP1D_SETTINGS:
-            rs = [r for r in pairs if r["extractor"] == e and r["setting"] == s]
-            rho[s] = {"rows": len(rs), "spearman": stats.spearman(
-                np.array([float(r["abs_delta_deg"]) for r in rs]),
-                np.array([float(r["share"]) for r in rs]))}
-        held = (rho["S5"]["spearman"] is not None and rho["S5"]["spearman"] < 0.0
-                and rho["S1"]["spearman"] is not None
-                and abs(rho["S1"]["spearman"]) < abs(rho["S5"]["spearman"]))
-        ok &= held
-        cells.append({"extractor": e, "rho": rho, "held": bool(held)})
-    return {"held": bool(ok), "cells": cells}
-
-
-def reported(rows, col, mc, nf, idx):
-    out = {"P3_ranges": s1.direction_range(rows),
-           "P9_eps_percentile_and_P10_overdispersion": "see P16 and P17"}
-    curves = []
-    for (s, natural, e), m in _curves(col):
-        cell = {"setting": s, "natural": natural, "extractor": e, "comparisons": int(m.sum()),
-                "mid_pit_wrong": ci(mc["mw_pit"][m], col["f"][m], nf, idx)["mean"],
-                "mid_pit_true": ci(mc["mt_pit"][m], col["f"][m], nf, idx)["mean"],
-                "eps_px_median": float(np.nanmedian(col["eps_wrong_px"][m]))
-                if np.isfinite(col["eps_wrong_px"][m]).any() else None}
-        sub = [{"M": None if not np.isfinite(x) else x, "hit1": bool(h)}
-               for x, h in zip(mc["M"][m], col["hit1"][m])]
-        cell["M_half"] = dc.half_point(dc.binned(sub, "M", dc.M_EDGES))
-        if not natural:
-            cell["by_d"] = []
-            for d in drift.D_GRID:
-                mm = m & (col["d"] == d)
-                cell["by_d"].append({"d": d, "hit1": float(col["hit1"][mm].mean()),
-                                     "hit20": float(col["hit20"][mm].mean()),
-                                     "n_b_mean": float(col["n_b"][mm].mean())})
-        curves.append(cell)
-    out["curves"] = curves
-    pv = (mc["Pv_lo"] + mc["Pv_hi"]) / 2.0
-    edges = np.array(dd.P_EDGES)
-    b = _bins_of(pv, edges)
-    out["variant_q_tilde"] = [
-        {"from": float(edges[q]), "to": float(edges[q + 1]), "comparisons": int((b == q).sum()),
-         "hit1": float(col["hit1"][b == q].mean()) if (b == q).any() else None,
-         "P_mid": float(pv[b == q].mean()) if (b == q).any() else None}
-        for q in range(len(edges) - 1)]
-    return out
+CHUNK_COMPARISONS = 2000   # comparisons in one task of the pool
+LOG_EVERY_CHUNKS = 100
+KAPPA_TOLERANCE = 0.03     # P1 and P2: |ratio - kappa| <= 0.03
+P4_TOLERANCE = 0.15
+P5_BIN_LIMIT = 0.8
+EDGE_TOLERANCE = 1e-12
+P6_MARGIN_FROM = 0.5
+P6_MARGIN_TO = 2.5
+P7_FAR_D_PX = 80.0
+P13_MARGIN_FROM = 3.5
+P13_MIN_HIT1 = 0.9
+P15_TOLERANCE = 0.05
+P16_PERCENTILE_LIMIT = 0.5
 
 
 # ------------------------------------------------------------ run
 def run(repo_root, derived_root, subset_id):
+    """The verdicts on the declared Part 2 of one subset."""
     started = time.time()
     if subset_id not in SUBSETS:
         raise ValueError("the verdicts run on %s only" % ", ".join(SUBSETS))
-    decl, decl_ref = declarations.read(repo_root, drift.DECLARATION_7B)
-    res = matching.resolve(repo_root, subset_id)
-    logger.info("verifying the manifests")
-    verified = matching.verify_manifests_first(
-        repo_root, os.path.dirname(os.path.dirname(res["subset_dir"])))
-    path, rec = recording(repo_root, subset_id, decl_ref)
-    rows, pairs, sources = read_files(repo_root, derived_root, subset_id, path, rec)
-    logger.info("%d comparisons and %d true-pair rows", len(rows), len(pairs))
-    fingers = sorted({r["finger"] for r in rows}, key=int)
-    stat = decl["statistics"]
-    idx = stats.draws(stat["seed"], stat["streams"]["bootstrap"], fingers)
-    nf = len(fingers)
-    col = columns(rows, fingers)
-    mc = model_columns(rows)
+    declaration, declaration_file = declarations.read(repo_root, drift.DECLARATION_7B)
+    verified = drift.verify_manifests(repo_root, subset_id)
+    path, part2_record = read_part2_record(repo_root, subset_id, declaration_file)
+    rows, true_pair_rows = read_part2_files(derived_root, subset_id, part2_record)
+    logger.info("%d comparisons and %d true-pair rows", len(rows), len(true_pair_rows))
+    evidence = _gather_evidence(rows, true_pair_rows, declaration["statistics"])
     logger.info("the verdicts")
-    v = {"P1": p1(col, nf, idx), "P2": p2(col, nf, idx)}
-    v["P4"], v["P5"], g0 = p4_p5(col, mc, nf, idx)
-    v["P6"] = p6(col, mc)
-    v["P7"], v["P8"] = p7_p8(col, mc, nf, idx)
-    v["P11"], v["P16"], v["P17"] = p11_p16_p17(col, nf, idx)
-    p12 = dk.p12(rows)
-    v["P12"] = {"held": all(x["spearman_drift_m_a"] < 0 and all(
-        b["ratio_at_least_formula"] for b in x["bins"]) for x in p12), "cells": p12}
-    v["P13"] = p13(col, mc)
-    p14 = dk.p14(rows)
-    v["P14"] = {"held": all(x["S5_highest"] and x["S1_S2_lowest"] for x in p14), "cells": p14}
-    p15 = s1.disk_minus_square(rows)
-    v["P15"] = {"held": all(abs(x["S2_minus_S1"]) <= 0.05 for x in p15), "cells": p15}
-    v["P18"] = p18(pairs)
-    status = {k: decl["predictions"][k]["status"] for k in decl["predictions"]
-              if k.startswith("P")}
-    summary = {k: ("withdrawn" if status[k] == "withdrawn" else
-                   ("held" if v[k]["held"] else "failed"))
-               for k in sorted(status, key=lambda x: int(x[1:]))}
-    result = {"label": "the verdicts of experiments/RECS7-part2-DB1A.toml on %s" % subset_id,
-              "summary": summary, "verdicts": v, "G0": g0,
-              "reported": reported(rows, col, mc, nf, idx),
-              "conventions": {"P18": "Spearman over every recorded true-pair row of the setting "
-                                     "and extractor, controlled and natural",
-                              "variant": "q~ = mean m over the wrong pairs / (n_a - 1)",
-                              "intervals": "cluster bootstrap by finger, %d draws" % len(idx)}}
-    code, provisional = extraction.provenance()
-    code["modules"] = {MODULE: corpus.sha256_of(os.path.join(repo_root, MODULE))}
-    tag = subset_id.replace("/", "_")
-    out = os.path.join(derived_root, "recs", "drift-verdicts", tag)
-    partial = out + ".partial"
-    os.makedirs(partial, exist_ok=True)
+    result = _build_result(declaration, evidence, subset_id)
+    inputs = drift.RecordedInputs(declaration_file, verified, part2_record,
+                                  _describe_sources(repo_root, path, part2_record),
+                                  declaration["statistics"]["seed"])
+    output = runfiles.open_output(derived_root, "drift-verdicts", subset_id)
+    return _publish(repo_root, VerdictsReport(inputs, output, result, started))
+
+
+# ------------------------------------------------------------ inputs
+def read_part2_record(repo_root, subset_id, declaration_file):
+    """The one committed record of the declared Part 2 of the subset."""
+    found = drift.find_run_records(repo_root, subset_id, KIND)
+    if len(found) != 1:
+        raise ValueError("the verdicts need one record of %s for %s, found %d"
+                         % (KIND, subset_id, len(found)))
+    part2_record = drift.read_committed_record(repo_root, found[0])
+    if part2_record["declaration"] != declaration_file:
+        raise ValueError("%s was made under another declaration" % found[0])
+    return found[0], part2_record
+
+
+def read_part2_files(derived_root, subset_id, part2_record):
+    """The comparisons and the true-pair rows of the declared Part 2,
+    checked against their sha256."""
+    directory = runfiles.locate_output_dir(derived_root, KIND, subset_id)
+    files_sha256 = part2_record["result"]["files_sha256"]
+    return [runfiles.read_gzip_csv(os.path.join(directory, name), files_sha256[name])
+            for name in ("comparisons.csv.gz", "true_pairs.csv.gz")]
+
+
+def _describe_sources(repo_root, path, part2_record):
+    return {"record": path, "record_sha256": corpus.compute_sha256(os.path.join(repo_root, path)),
+            "files_sha256": part2_record["result"]["files_sha256"]}
+
+
+def _gather_evidence(rows, true_pair_rows, statistics):
+    bootstrap = drift.draw_bootstrap(statistics, rows)
+    columns = build_comparison_columns(rows, bootstrap.fingers)
+    return Evidence(rows, true_pair_rows, columns, compute_model_columns(rows), bootstrap)
+
+
+def _build_result(declaration, evidence, subset_id):
+    verdicts, zero_true_pair_counts = judge_predictions(evidence)
+    return {"label": "the verdicts of experiments/RECS7-part2-DB1A.toml on %s" % subset_id,
+            "summary": summarise_verdicts(declaration, verdicts), "verdicts": verdicts,
+            "G0": zero_true_pair_counts, "reported": compute_reported(evidence),
+            "conventions": {"P18": "Spearman over every recorded true-pair row of the setting "
+                                   "and extractor, controlled and natural",
+                            "variant": "q~ = mean m over the wrong pairs / (n_a - 1)",
+                            "intervals": "cluster bootstrap by finger, %d draws"
+                                         % len(evidence.bootstrap.draws)}}
+
+
+def summarise_verdicts(declaration, verdicts):
+    """{prediction: withdrawn, held or failed}, in the order of the numbers."""
+    status = {prediction: declaration["predictions"][prediction]["status"]
+              for prediction in declaration["predictions"] if prediction.startswith("P")}
+    return {prediction: ("withdrawn" if status[prediction] == "withdrawn" else
+                         ("held" if verdicts[prediction]["held"] else "failed"))
+            for prediction in sorted(status, key=lambda prediction: int(prediction[1:]))}
+
+
+# ------------------------------------------------------------ the model per row
+def compute_model_columns(rows):
+    """{name: array} of MODEL_COLUMNS over the comparisons; NaN where a
+    value is None."""
+    spans = [(start, min(start + CHUNK_COMPARISONS, len(rows)))
+             for start in range(0, len(rows), CHUNK_COMPARISONS)]
+    _JOB.clear()
+    _JOB["rows"] = rows
+    out = []
+    try:
+        for chunk_index, chunk in enumerate(
+            pool.run(spans, _compute_chunk_model_values, SERIAL_VARIABLE)):
+            out.extend(chunk)
+            _log_progress(chunk_index, len(spans))
+    finally:
+        _JOB.clear()
+    return {name: np.array([np.nan if row_values[column_index] is None
+                            else float(row_values[column_index]) for row_values in out])
+            for column_index, name in enumerate(MODEL_COLUMNS)}
+
+
+def _log_progress(chunk_index, n_chunks):
+    if (chunk_index + 1) % LOG_EVERY_CHUNKS == 0:
+        logger.info("model: %d of %d chunks", chunk_index + 1, n_chunks)
+
+
+def _compute_chunk_model_values(span):
+    start, stop = span
+    return [compute_model_values(comparison) for comparison in _JOB["rows"][start:stop]]
+
+
+def compute_model_values(comparison):
+    """The values of MODEL_COLUMNS of one comparison: the model, its margin,
+    both sides, and the variant model with q~."""
+    decomposition = drift_decompose.build_decomposition_row(comparison)
+    sides_row = drift_step1.compute_sides(comparison)
+    parameters = drift_decompose.read_model_parameters(comparison)
+    variant_p_lo, variant_p_hi = drift_decompose.compute_model_p_lo_and_p_hi(
+        parameters._replace(random_match_probability=_compute_variant_probability(
+            comparison, parameters.n_a)))
+    values = {"P_lo": decomposition["P_lo"], "P_hi": decomposition["P_hi"],
+              "M": drift_collapse.compute_margin(parameters), "Pv_lo": variant_p_lo,
+              "Pv_hi": variant_p_hi, **{key: sides_row[key] for key in SIDE_COLUMNS}}
+    return tuple(values[name] for name in MODEL_COLUMNS)
+
+
+def _compute_variant_probability(comparison, n_a):
+    """q~ = (mean m over the wrong pairs) / (n_a - 1), within [0, 1]."""
+    wrong_count_mean = drift.parse_number(comparison["m_wrong_mean"])
+    return (None if wrong_count_mean is None or n_a < 2
+            else min(1.0, max(0.0, wrong_count_mean / (n_a - 1))))
+
+
+# ------------------------------------------------------------ columns
+def build_comparison_columns(rows, fingers):
+    """{name: array} of the comparisons: the numbers (NaN when empty), the
+    labels, the finger index "f", hit@1, hit@20, the overdispersion "over"
+    and the shortfall "short"."""
+    columns = {key: np.array([np.nan if row[key] == "" else float(row[key]) for row in rows])
+               for key in NUMBER_COLUMNS}
+    columns.update(_build_label_columns(rows, fingers))
+    columns["hit1"] = np.array([row["rank"] == "1" for row in rows], float)
+    columns["hit20"] = np.array(
+        [row["rank"] != "" and int(row["rank"]) <= drift.WIDE_RANK_CUTOFF for row in rows], float)
+    columns["over"] = _build_optional_column(map(drift_step1.compute_overdispersion, rows))
+    columns["short"] = _build_optional_column(map(drift_step1.compute_shortfall, rows))
+    return columns
+
+
+def _build_label_columns(rows, fingers):
+    finger_index = {finger: index for index, finger in enumerate(fingers)}
+    return {"setting": np.array([row["setting"] for row in rows]),
+            "extractor": np.array([row["extractor"] for row in rows]),
+            "natural": np.array([row["natural"] == "True" for row in rows]),
+            "pair": np.array([int(row["pair"]) for row in rows]),
+            "f": np.array([finger_index[row["finger"]] for row in rows])}
+
+
+def _build_optional_column(values):
+    return np.array([np.nan if value is None else value for value in values])
+
+
+# ------------------------------------------------------------ predictions
+def judge_predictions(evidence):
+    """The verdict of each prediction, and the counts of G = 0."""
+    verdicts = {"P1": judge_p1(evidence), "P2": judge_p2(evidence)}
+    verdicts["P4"], verdicts["P5"], zero_true_pair_counts = judge_p4_p5(evidence)
+    verdicts.update(P6=judge_p6(evidence), P7=judge_p7(evidence), P8=judge_p8(evidence),
+                    P11=judge_p11(evidence), P16=judge_p16(evidence), P17=judge_p17(evidence),
+                    P12=judge_p12(evidence.rows), P13=judge_p13(evidence),
+                    P14=judge_p14(evidence.rows), P15=judge_p15(evidence.rows),
+                    P18=judge_p18(evidence.true_pair_rows))
+    return verdicts, zero_true_pair_counts
+
+
+def judge_p1(evidence):
+    """P1: the controlled ratio of every setting, extractor and d of P1_D_PX
+    lies within KAPPA_TOLERANCE of kappa."""
+    ratio = _compute_found_ratio(evidence.columns)
+    cells = []
+    for setting, extractor, d_px in itertools.product(drift.SETTINGS, templates.EXTRACTORS,
+                                                      P1_D_PX):
+        is_selected = _is_selected(evidence.columns, setting=setting.name, extractor=extractor,
+                                   natural=False, d=d_px)
+        ratio_interval = _compute_per_pair_interval_of(ratio, is_selected, evidence)
+        kappa = drift_checks.compute_kappa(setting.name, d_px)
+        cells.append({"setting": setting.name, "extractor": extractor, "d": d_px,
+                      "ratio": ratio_interval, "kappa": kappa,
+                      "deviation": ratio_interval["mean"] - kappa,
+                      "held": bool(abs(ratio_interval["mean"] - kappa) <= KAPPA_TOLERANCE)})
+    return {"held": all(cell["held"] for cell in cells), "cells": cells}
+
+
+def judge_p2(evidence):
+    """P2: in the squares, the ratio along the axes lies within
+    KAPPA_TOLERANCE of kappa_square, and along the diagonals above it."""
+    ratio = _compute_found_ratio(evidence.columns)
+    cells = []
+    for setting, extractor, d_px, (group, group_psi_deg) in itertools.product(
+            SQUARES, templates.EXTRACTORS, P2_D_PX, DIRECTION_GROUPS):
+        is_selected = _is_selected(evidence.columns, setting=setting, extractor=extractor,
+                                   natural=False, d=d_px, psi=group_psi_deg)
+        ratio_interval = _compute_per_pair_interval_of(ratio, is_selected, evidence)
+        kappa = float(np.mean([drift_checks.compute_kappa_square(d_px, psi_deg)
+                               for psi_deg in group_psi_deg]))
+        deviation = ratio_interval["mean"] - kappa
+        is_cell_held = abs(deviation) <= KAPPA_TOLERANCE if group == "axes" else deviation > 0.0
+        cells.append({"setting": setting, "extractor": extractor, "d": d_px,
+                      "directions": group, "ratio": ratio_interval, "kappa": kappa,
+                      "deviation": deviation, "held": bool(is_cell_held)})
+    return {"held": all(cell["held"] for cell in cells), "cells": cells}
+
+
+def _compute_per_pair_interval_of(values, is_selected, evidence):
+    """`compute_per_pair_interval` of the selected values."""
+    columns = evidence.columns
+    return compute_per_pair_interval(
+        Sample(values[is_selected], columns["pair"][is_selected], columns["f"][is_selected]),
+        evidence.bootstrap)
+
+
+def compute_per_pair_interval(sample, bootstrap):
+    """The mean over the comparisons of each pair, then over the pairs."""
+    is_finite = np.isfinite(sample.values)
+    pair_keys, pair_positions = np.unique(sample.pair_indices[is_finite], return_inverse=True)
+    sums = np.bincount(pair_positions, weights=sample.values[is_finite])
+    counts = np.bincount(pair_positions)
+    pair_fingers = np.zeros(len(pair_keys), int)
+    pair_fingers[pair_positions] = sample.finger_indices[is_finite]
+    return compute_mean_interval(sums / counts, pair_fingers, bootstrap)
+
+
+def _compute_found_ratio(columns):
+    """G / (true pairs of a's region); NaN without true pairs there."""
+    return np.where(columns["true_a"] > 0,
+                    columns["G"] / np.where(columns["true_a"] > 0, columns["true_a"], 1), np.nan)
+
+
+def judge_p4_p5(evidence):
+    """P4 and P5 over the bins of P_mid, and the counts of G = 0."""
+    p_mid = drift_decompose.compute_p_mid(evidence.model["P_lo"], evidence.model["P_hi"])
+    edges = np.array(drift_decompose.P_MID_EDGES)
+    bin_indices = _find_bins(p_mid, edges)
+    bins = []
+    for bin_index in range(len(edges) - 1):
+        is_in_bin = bin_indices == bin_index
+        bins.append({"from": float(edges[bin_index]), "to": float(edges[bin_index + 1]),
+                     "comparisons": int(is_in_bin.sum()),
+                     **_measure_p_mid_bin(evidence, p_mid, is_in_bin)})
+    measured = [cell for cell in bins if "difference" in cell]
+    has_no_true_pairs = evidence.columns["G"] == 0
+    return ({"held": all(abs(cell["difference"]["mean"]) <= P4_TOLERANCE for cell in measured),
+             "bins": bins},
+            {"held": all(cell["difference"]["mean"] > 0.0 for cell in measured
+                         if _is_below_p5_limit(cell)),
+             "bins_below": [cell for cell in bins if _is_below_p5_limit(cell)]},
+            {"G0": int(has_no_true_pairs.sum()),
+             "G0_hit1": int(evidence.columns["hit1"][has_no_true_pairs].sum())})
+
+
+def _measure_p_mid_bin(evidence, p_mid, is_in_bin):
+    """hit@1, the mean P_mid, P_lo and P_hi of a bin with MIN_BIN
+    comparisons, and hit@1 - P_mid with its interval; nothing otherwise."""
+    if is_in_bin.sum() < MIN_BIN:
+        return {}
+    columns, model = evidence.columns, evidence.model
+    return {"hit1": float(columns["hit1"][is_in_bin].mean()),
+            "P_mid": float(p_mid[is_in_bin].mean()),
+            "P_lo": float(model["P_lo"][is_in_bin].mean()),
+            "P_hi": float(model["P_hi"][is_in_bin].mean()),
+            "difference": _compute_interval_of(columns["hit1"] - p_mid, is_in_bin, evidence)}
+
+
+def _is_below_p5_limit(cell):
+    return cell["to"] <= P5_BIN_LIMIT + EDGE_TOLERANCE
+
+
+def judge_p6(evidence):
+    """P6: the mean spread of hit@1 between the curves is smaller over the
+    bins of P_mid than over the bins of M from 0.5 to 2.5."""
+    columns, model = evidence.columns, evidence.model
+    p_mid = drift_decompose.compute_p_mid(model["P_lo"], model["P_hi"])
+    spread_p_mid = _compute_spread(columns, _find_bins(
+        p_mid, np.array(drift_decompose.P_MID_EDGES)), range(len(drift_decompose.P_MID_EDGES) - 1))
+    edges = drift_collapse.MARGIN_EDGES
+    kept_bins = [bin_index for bin_index in range(len(edges) - 1)
+                 if edges[bin_index] >= P6_MARGIN_FROM and edges[bin_index + 1] <= P6_MARGIN_TO]
+    spread_margin = _compute_spread(columns, _find_bins(model["M"], np.array(edges)), kept_bins)
+    return {"held": bool(spread_p_mid["mean"] < spread_margin["mean"]), "P_mid": spread_p_mid,
+            "M_0.5_to_2.5": spread_margin}
+
+
+def _compute_spread(columns, bin_indices, kept_bins):
+    """For each kept bin, the spread of hit@1 between the curves with
+    MIN_BIN comparisons in it, and the mean of the spreads."""
+    curves = _select_curves(columns)
+    spreads = [_compute_bin_spread(columns, curves, bin_indices == bin_index)
+               for bin_index in kept_bins]
+    defined = [spread for spread in spreads if spread is not None]
+    return {"spreads": spreads, "mean": float(np.mean(defined)) if defined else None}
+
+
+def _compute_bin_spread(columns, curves, is_in_bin):
+    hits = [float(columns["hit1"][is_curve & is_in_bin].mean()) for _, is_curve in curves
+            if (is_curve & is_in_bin).sum() >= MIN_BIN]
+    return max(hits) - min(hits) if len(hits) >= 2 else None
+
+
+def judge_p7(evidence):
+    """P7: from d = 0 to d = 80 the best true count falls by more than the
+    best wrong count changes, in every setting and extractor."""
+    cells = [_judge_p7_cell(evidence, setting.name, extractor)
+             for setting, extractor in itertools.product(drift.SETTINGS, templates.EXTRACTORS)]
+    return {"held": all(cell["held"] for cell in cells), "cells": cells}
+
+
+def _judge_p7_cell(evidence, setting_name, extractor):
+    means = {}
+    for d_px in (0.0, P7_FAR_D_PX):
+        is_selected = _is_selected(evidence.columns, setting=setting_name, extractor=extractor,
+                                   natural=False, d=d_px)
+        means[("true", d_px)] = _compute_interval_of(evidence.model["mt_obs"], is_selected,
+                                                     evidence)
+        means[("wrong", d_px)] = _compute_interval_of(evidence.model["mw_obs"], is_selected,
+                                                      evidence)
+    fall = means[("true", 0.0)]["mean"] - means[("true", P7_FAR_D_PX)]["mean"]
+    change = means[("wrong", P7_FAR_D_PX)]["mean"] - means[("wrong", 0.0)]["mean"]
+    return {"setting": setting_name, "extractor": extractor, "true_d0": means[("true", 0.0)],
+            "true_d80": means[("true", P7_FAR_D_PX)], "wrong_d0": means[("wrong", 0.0)],
+            "wrong_d80": means[("wrong", P7_FAR_D_PX)], "true_fall": fall,
+            "wrong_change": change, "held": bool(fall > abs(change))}
+
+
+def judge_p8(evidence):
+    """P8: in S4 and S5 the observed best counts of both sides lie above
+    their predicted means."""
+    cells = []
+    for setting_name, extractor in itertools.product(P8_SETTINGS, templates.EXTRACTORS):
+        is_selected = _is_selected(evidence.columns, setting=setting_name, extractor=extractor,
+                                   natural=False)
+        cells.extend(dict(_judge_p8_side(evidence, is_selected, side), setting=setting_name,
+                          extractor=extractor) for side in ("mt", "mw"))
+    return {"held": all(cell["held"] for cell in cells), "cells": cells}
+
+
+def _judge_p8_side(evidence, is_selected, side):
+    model = evidence.model
+    has_both_values = (is_selected & np.isfinite(model[side + "_obs"])
+                       & np.isfinite(model[side + "_mean"]))
+    difference = _compute_interval_of(model[side + "_obs"] - model[side + "_mean"],
+                                      has_both_values, evidence)
+    return {"side": "true" if side == "mt" else "wrong",
+            "observed": float(model[side + "_obs"][has_both_values].mean()),
+            "predicted": float(model[side + "_mean"][has_both_values].mean()),
+            "difference": difference, "held": bool(difference["mean"] > 0.0)}
+
+
+def judge_p11(evidence):
+    """P11: the shortfall of S1 is positive and larger than that of S4."""
+    return _judge_setting_means(evidence, ("short", "shortfall"), _is_p11_held)
+
+
+def _is_p11_held(shortfalls):
+    return (shortfalls["S1"]["mean"] > 0.0
+            and shortfalls["S1"]["mean"] > shortfalls["S4"]["mean"])
+
+
+def judge_p16(evidence):
+    """P16: the mean epsilon percentile of every setting is below
+    P16_PERCENTILE_LIMIT, and lower in S1 than in S5."""
+    return _judge_setting_means(evidence, ("eps_wrong_pct", "eps_percentile"), _is_p16_held)
+
+
+def _is_p16_held(epsilon_percentiles):
+    return (all(epsilon_percentiles[setting]["mean"] < P16_PERCENTILE_LIMIT
+                for setting in epsilon_percentiles)
+            and epsilon_percentiles["S1"]["mean"] < epsilon_percentiles["S5"]["mean"])
+
+
+def judge_p17(evidence):
+    """P17: S5 has the largest mean overdispersion."""
+    return _judge_setting_means(evidence, ("over", "overdispersion"), _is_p17_held)
+
+
+def _is_p17_held(overdispersions):
+    return max(overdispersions, key=lambda setting: overdispersions[setting]["mean"]) == "S5"
+
+
+def _judge_setting_means(evidence, column_and_key, is_held):
+    """For each extractor, the controlled mean of one column in each
+    setting, held when `is_held` of the means; held when every extractor
+    holds."""
+    column, key = column_and_key
+    cells = []
+    for extractor in templates.EXTRACTORS:
+        means = {setting.name: _compute_interval_of(evidence.columns[column], _is_selected(
+            evidence.columns, setting=setting.name, extractor=extractor, natural=False), evidence)
+                 for setting in drift.SETTINGS}
+        cells.append({"extractor": extractor, key: means, "held": bool(is_held(means))})
+    return {"held": all(cell["held"] for cell in cells), "cells": cells}
+
+
+def judge_p12(rows):
+    """P12: on the natural drift, Spearman(drift, m_a) < 0 and every bin at
+    least the formula."""
+    cells = drift_checks.compute_p12(rows)
+    return {"held": all(_is_p12_held(cell) for cell in cells), "cells": cells}
+
+
+def _is_p12_held(cell):
+    return cell["spearman_drift_m_a"] < 0 and all(bin_cell["ratio_at_least_formula"]
+                                                  for bin_cell in cell["bins"])
+
+
+def judge_p13(evidence):
+    """P13: in every controlled curve, hit@1 >= P13_MIN_HIT1 in each bin of
+    M with MIN_BIN comparisons from P13_MARGIN_FROM upward."""
+    bin_indices = _find_bins(evidence.model["M"], np.array(drift_collapse.MARGIN_EDGES))
+    cells = []
+    for (setting, is_natural, extractor), is_curve in _select_curves(evidence.columns):
+        if is_natural:
+            continue
+        bins = _measure_p13_bins(evidence.columns, is_curve, bin_indices)
+        cells.append({"setting": setting, "extractor": extractor, "bins": bins,
+                      "held": all(bin_cell["hit1"] >= P13_MIN_HIT1 for bin_cell in bins)})
+    return {"held": all(cell["held"] for cell in cells), "cells": cells}
+
+
+def _measure_p13_bins(columns, is_curve, bin_indices):
+    edges = drift_collapse.MARGIN_EDGES
+    bins = []
+    for bin_index in range(len(edges) - 1):
+        is_in_bin = is_curve & (bin_indices == bin_index)
+        if edges[bin_index] < P13_MARGIN_FROM or is_in_bin.sum() < MIN_BIN:
+            continue
+        bins.append({"from": float(edges[bin_index]),
+                     "to": None if math.isinf(edges[bin_index + 1])
+                     else float(edges[bin_index + 1]), "comparisons": int(is_in_bin.sum()),
+                     "hit1": float(columns["hit1"][is_in_bin].mean())})
+    return bins
+
+
+def judge_p14(rows):
+    """P14: at d = 60 and 80, S5 has the highest hit@1, and S1 and S2 the two
+    lowest."""
+    cells = drift_checks.compute_p14(rows)
+    return {"held": all(cell["S5_highest"] and cell["S1_S2_lowest"] for cell in cells),
+            "cells": cells}
+
+
+def judge_p15(rows):
+    """P15: at every d, |hit@1(S2) - hit@1(S1)| <= P15_TOLERANCE."""
+    cells = drift_step1.compute_disk_minus_square(rows)
+    return {"held": all(abs(cell["S2_minus_S1"]) <= P15_TOLERANCE for cell in cells),
+            "cells": cells}
+
+
+def judge_p18(true_pair_rows):
+    """P18: Spearman(|delta|, share) of S5 is negative and larger in size
+    than that of S1, for each extractor."""
+    cells = []
+    for extractor in templates.EXTRACTORS:
+        spearman = {setting: _correlate_true_pairs(true_pair_rows, extractor, setting)
+                    for setting in drift.STEP1D_SETTINGS}
+        cells.append({"extractor": extractor, "rho": spearman,
+                      "held": bool(_is_p18_held(spearman))})
+    return {"held": all(cell["held"] for cell in cells), "cells": cells}
+
+
+def _correlate_true_pairs(true_pair_rows, extractor, setting):
+    setting_rows = drift.select_rows(true_pair_rows, extractor=extractor, setting=setting)
+    return {"rows": len(setting_rows), "spearman": stats.compute_spearman(
+        np.array([float(row["abs_delta_deg"]) for row in setting_rows]),
+        np.array([float(row["share"]) for row in setting_rows]))}
+
+
+def _is_p18_held(spearman):
+    spearman_s1, spearman_s5 = spearman["S1"]["spearman"], spearman["S5"]["spearman"]
+    return (spearman_s5 is not None and spearman_s5 < 0.0 and spearman_s1 is not None
+            and abs(spearman_s1) < abs(spearman_s5))
+
+
+# ------------------------------------------------------------ reported; selections and intervals
+def compute_reported(evidence):
+    """What the declaration reports without a prediction: the ranges of P3,
+    the curves, and the variant model with q~."""
+    return {"P3_ranges": drift_step1.compute_direction_range(evidence.rows),
+            "P9_eps_percentile_and_P10_overdispersion": "see P16 and P17",
+            "curves": [_report_curve(evidence, head, is_curve)
+                       for head, is_curve in _select_curves(evidence.columns)],
+            "variant_q_tilde": _report_variant(evidence)}
+
+
+def _select_curves(columns):
+    """[((setting, natural, extractor), mask)] of each curve."""
+    return [((setting.name, is_natural, extractor),
+             _is_selected(columns, setting=setting.name, natural=is_natural, extractor=extractor))
+            for setting, is_natural, extractor
+            in itertools.product(drift.SETTINGS, (False, True), templates.EXTRACTORS)]
+
+
+def _is_selected(columns, **conditions):
+    is_selected = np.ones(len(columns["pair"]), bool)
+    for key, value in conditions.items():
+        is_selected &= (np.isin(columns[key], value) if isinstance(value, (tuple, list))
+                        else (columns[key] == value))
+    return is_selected
+
+
+def _report_curve(evidence, head, is_curve):
+    setting, is_natural, extractor = head
+    columns, model = evidence.columns, evidence.model
+    cell = {"setting": setting, "natural": is_natural, "extractor": extractor,
+            "comparisons": int(is_curve.sum()),
+            "mid_pit_wrong": _compute_interval_of(model["mw_pit"], is_curve, evidence)["mean"],
+            "mid_pit_true": _compute_interval_of(model["mt_pit"], is_curve, evidence)["mean"],
+            "eps_px_median": float(np.nanmedian(columns["eps_wrong_px"][is_curve]))
+            if np.isfinite(columns["eps_wrong_px"][is_curve]).any() else None,
+            "M_half": _find_margin_half_point(evidence, is_curve)}
+    if not is_natural:
+        cell["by_d"] = [_report_d(columns, is_curve & (columns["d"] == d_px), d_px)
+                        for d_px in drift.D_PX]
+    return cell
+
+
+def _compute_interval_of(values, is_selected, evidence):
+    """`compute_mean_interval` of the selected values."""
+    return compute_mean_interval(values[is_selected], evidence.columns["f"][is_selected],
+                                 evidence.bootstrap)
+
+
+def compute_mean_interval(values, finger_indices, bootstrap):
+    """The mean of the finite values and its cluster interval by finger."""
+    is_finite = np.isfinite(values)
+    if not is_finite.any():
+        return {"mean": None, "lo": None, "hi": None, "n": 0}
+    out = stats.compute_interval(float(values[is_finite].mean()), stats.compute_bootstrap_means(
+        values[is_finite], finger_indices[is_finite], bootstrap))
+    out["n"] = int(is_finite.sum())
+    return out
+
+
+def _find_margin_half_point(evidence, is_curve):
+    margin_rows = [
+        {"M": None if not np.isfinite(margin_value) else margin_value, "hit1": bool(hit)}
+        for margin_value, hit in zip(evidence.model["M"][is_curve],
+                                     evidence.columns["hit1"][is_curve])]
+    return drift_collapse.find_half_point(
+        drift_collapse.compute_bins(margin_rows, "M", drift_collapse.MARGIN_EDGES))
+
+
+def _report_d(columns, is_at_d, d_px):
+    return {"d": d_px, "hit1": float(columns["hit1"][is_at_d].mean()),
+            "hit20": float(columns["hit20"][is_at_d].mean()),
+            "n_b_mean": float(columns["n_b"][is_at_d].mean())}
+
+
+def _report_variant(evidence):
+    """hit@1 and the mean P_mid of the variant model in the bins of P_mid."""
+    variant_p_mid = drift_decompose.compute_p_mid(evidence.model["Pv_lo"], evidence.model["Pv_hi"])
+    edges = np.array(drift_decompose.P_MID_EDGES)
+    bin_indices = _find_bins(variant_p_mid, edges)
+    out = []
+    for bin_index in range(len(edges) - 1):
+        is_in_bin = bin_indices == bin_index
+        out.append({"from": float(edges[bin_index]), "to": float(edges[bin_index + 1]),
+                    "comparisons": int(is_in_bin.sum()),
+                    "hit1": float(evidence.columns["hit1"][is_in_bin].mean())
+                    if is_in_bin.any() else None,
+                    "P_mid": float(variant_p_mid[is_in_bin].mean()) if is_in_bin.any() else None})
+    return out
+
+
+def _find_bins(values, edges):
+    """The bin of each value: edges are increasing; the last bin is closed."""
+    bin_indices = np.searchsorted(edges, values, side="right") - 1
+    bin_indices = np.where(values == edges[-1], len(edges) - 2, bin_indices)
+    return np.where(~np.isnan(values) & (bin_indices >= 0) & (bin_indices <= len(edges) - 2),
+                    bin_indices, -1)
+
+
+# ------------------------------------------------------------ records
+def _publish(repo_root, report):
+    code, is_provisional = drift.read_code(repo_root, MODULE)
     record = {"record": {"kind": "drift verdicts", "created": datetime.date.today().isoformat(),
-                         "provisional": bool(provisional)},
-              "declaration": decl_ref, "code": code, "sources": sources,
-              "manifests_verified_before_run": verified, "result": result,
-              "wall_seconds": time.time() - started}
-    runfiles.write_json(os.path.join(partial, "record.json"), record)
-    outcome = runfiles.settle(out, partial)
-    rid = "%s-%s-drift-verdicts-%s" % (datetime.date.today().strftime("%Y%m%d"), tag,
-                                       code["revision"][:7])
-    d = os.path.join(repo_root, "runs", rid)
-    tracked_path = os.path.join(d, "results.json")
-    tracked = {"run_id": rid, "dataset_id": subset_id, "set": rec["set"],
-               "protocol_id": "RECS7-part2-DB1A: the verdicts", "declaration": decl_ref,
-               "metric_id": None, "statistics": "means, shares and Spearman with cluster "
-                                                "intervals by finger; not a registered metric",
-               "code_revision": code["revision"], "dirty": code["dirty"],
-               "provisional": bool(provisional), "seed": stat["seed"],
-               "n_genuine": rec["n_genuine"], "n_impostor": 0, "tools": rec["tools"],
-               "manifests_verified_before_run": verified, "sources": sources,
-               "result": result, "wall_seconds": record["wall_seconds"]}
-    if os.path.exists(tracked_path):
-        tracked_path += " (kept; not replaced)"
-    else:
-        os.makedirs(d, exist_ok=True)
-        runfiles.write_json(tracked_path, tracked)
-    logger.info("%s: %s", outcome, out)
-    return outcome, out, record, tracked_path
+                         "provisional": bool(is_provisional)},
+              "declaration": report.inputs.declaration_file, "code": code,
+              "sources": report.inputs.sources,
+              "manifests_verified_before_run": report.inputs.verified, "result": report.result,
+              "wall_seconds": time.time() - report.started}
+    return runfiles.publish(repo_root, report.output,
+                            runfiles.RunRecords(record, _make_tracked(report, record)))
+
+
+def _make_tracked(report, record):
+    part2_record = report.inputs.source_record
+    return {"dataset_id": report.output.subset_id, "set": part2_record["set"],
+            "protocol_id": "RECS7-part2-DB1A: the verdicts",
+            "declaration": report.inputs.declaration_file, "metric_id": None,
+            "statistics": "means, shares and Spearman with cluster intervals by finger; not a "
+                          "registered metric",
+            "code_revision": record["code"]["revision"], "dirty": record["code"]["dirty"],
+            "provisional": record["record"]["provisional"], "seed": report.inputs.seed,
+            "n_genuine": part2_record["n_genuine"], "n_impostor": 0,
+            "tools": part2_record["tools"],
+            "manifests_verified_before_run": report.inputs.verified,
+            "sources": report.inputs.sources, "result": report.result,
+            "wall_seconds": record["wall_seconds"]}

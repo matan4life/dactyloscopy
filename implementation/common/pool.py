@@ -21,62 +21,18 @@ bytes, which is the check each caller's record performs.
 import multiprocessing
 import os
 
-
-def scratch(work):
-    """A directory under `work` that this process owns, named by its pid.
-
-    Tools that write their outputs by fixed names - `mindtct` writes
-    `<root>.xyt`, `<root>.min` and six more beside it - cannot share one
-    directory between two processes: the second write lands between the
-    first's write and read. One directory per process keeps fixed names
-    safe, and the caller deletes what it wrote when it is done."""
-    d = os.path.join(work, str(os.getpid()))
-    os.makedirs(d, exist_ok=True)
-    return d
+CHUNKS_PER_WORKER = 4    # a chunk is a quarter of the even share of a worker
+MAX_CHUNK_SIZE = 32
+CGROUP_V2_QUOTA = "/sys/fs/cgroup/cpu.max"
+CGROUP_V1_QUOTA = "/sys/fs/cgroup/cpu/cpu.cfs_quota_us"
+CGROUP_V1_PERIOD = "/sys/fs/cgroup/cpu/cpu.cfs_period_us"
 
 
-def cpus():
-    """How many workers this process may actually run at once.
-
-    `os.cpu_count()` reports the machine, not the share of it a container was
-    given, and a pool sized to the machine inside a quota of four cores
-    thrashes. The affinity mask catches cpuset and taskset; the cgroup v2 and
-    v1 quota files catch `--cpus`. None of this reaches a number - the output
-    does not depend on the worker count - so a bad reading costs speed and
-    nothing else."""
-    try:
-        n = len(os.sched_getaffinity(0))
-    except AttributeError:
-        n = os.cpu_count() or 1
-    for path, sep in (("/sys/fs/cgroup/cpu.max", " "),
-                      ("/sys/fs/cgroup/cpu/cpu.cfs_quota_us", None)):
-        try:
-            with open(path) as fp:
-                text = fp.read().split()
-        except OSError:
-            continue
-        try:
-            if sep is None:
-                quota = int(text[0])
-                with open("/sys/fs/cgroup/cpu/cpu.cfs_period_us") as fp:
-                    period = int(fp.read())
-            else:
-                if text[0] == "max":
-                    continue
-                quota, period = int(text[0]), int(text[1])
-        except (OSError, ValueError, IndexError):
-            continue
-        if quota > 0 and period > 0:
-            n = min(n, max(1, quota // period))
-        break
-    return max(1, n)
-
-
-def run(tasks, fn, serial_var):
-    """Yield `fn(task)` for each task, in order, from a fork pool when one is
+def run(tasks, function, serial_variable):
+    """Yield `function(task)` for each task, in order, from a fork pool when one is
     worth starting and in this process otherwise.
 
-    `serial_var` names the environment variable that forces the sequential
+    `serial_variable` names the environment variable that forces the sequential
     path; each instrument has its own, named in its record, so that a reader
     reproducing that record can force it without touching another's.
 
@@ -86,13 +42,88 @@ def run(tasks, fn, serial_var):
     at thirty-two: the cap binds only once there are more than 128 tasks per
     worker, and above it the tail of a long run is a chunk and not hundreds
     of tasks one worker finishes alone."""
-    n = cpus()
-    if n < 2 or len(tasks) < 2 or os.environ.get(serial_var):
-        for t in tasks:
-            yield fn(t)
+    n_workers = count_workers()
+    if n_workers < 2 or len(tasks) < 2 or os.environ.get(serial_variable):
+        for task in tasks:
+            yield function(task)
         return
-    ctx = multiprocessing.get_context("fork")
-    chunk = max(1, min(len(tasks) // (n * 4), 32))
-    with ctx.Pool(n) as workers:
-        for out in workers.imap(fn, tasks, chunksize=chunk):
+    context = multiprocessing.get_context("fork")
+    chunk_size = max(1, min(len(tasks) // (n_workers * CHUNKS_PER_WORKER), MAX_CHUNK_SIZE))
+    with context.Pool(n_workers) as workers:
+        for out in workers.imap(function, tasks, chunksize=chunk_size):
             yield out
+
+
+def count_workers():
+    """How many workers this process may actually run at once.
+
+    `os.cpu_count()` reports the machine, not the share of it a container was
+    given, and a pool sized to the machine inside a quota of four cores
+    thrashes. The affinity mask catches cpuset and taskset; the cgroup v2 and
+    v1 quota files catch `--cpus`. None of this reaches a number - the output
+    does not depend on the worker count - so a bad reading costs speed and
+    nothing else."""
+    n_cpus = _count_affinity_cpus()
+    quota_and_period = _read_cgroup_quota()
+    if quota_and_period is not None:
+        quota, period = quota_and_period
+        if quota > 0 and period > 0:
+            n_cpus = min(n_cpus, max(1, quota // period))
+    return max(1, n_cpus)
+
+
+def _count_affinity_cpus():
+    try:
+        return len(os.sched_getaffinity(0))
+    except AttributeError:
+        return os.cpu_count() or 1
+
+
+def _read_cgroup_quota():
+    """(quota, period) from the first cgroup file, v2 then v1, that gives
+    them; None when no file does."""
+    for path, parse in ((CGROUP_V2_QUOTA, _parse_v2_quota), (CGROUP_V1_QUOTA, _parse_v1_quota)):
+        quota_and_period = _read_quota_file(path, parse)
+        if quota_and_period is not None:
+            return quota_and_period
+    return None
+
+
+def _read_quota_file(path, parse):
+    """`parse` applied to the fields of the file at `path`; None when the
+    file or its fields cannot be read."""
+    try:
+        with open(path) as file:
+            fields = file.read().split()
+    except OSError:
+        return None
+    try:
+        return parse(fields)
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def _parse_v2_quota(fields):
+    """None for the quota "max", which sets no limit."""
+    if fields[0] == "max":
+        return None
+    return int(fields[0]), int(fields[1])
+
+
+def _parse_v1_quota(fields):
+    quota = int(fields[0])
+    with open(CGROUP_V1_PERIOD) as file:
+        return quota, int(file.read())
+
+
+def make_scratch_directory(work_directory):
+    """A directory under `work_directory` that this process owns, named by its pid.
+
+    Tools that write their outputs by fixed names - `mindtct` writes
+    `<root>.xyt`, `<root>.min` and six more beside it - cannot share one
+    directory between two processes: the second write lands between the
+    first's write and read. One directory per process keeps fixed names
+    safe, and the caller deletes what it wrote when it is done."""
+    directory = os.path.join(work_directory, str(os.getpid()))
+    os.makedirs(directory, exist_ok=True)
+    return directory

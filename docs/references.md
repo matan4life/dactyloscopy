@@ -22,7 +22,7 @@ read; "[JY]" in a line below means [JY] as Brief RECS-6 gives it.
 ## Jiang-Yau local structures, the geometric part
 
 Inputs: the full minutia list of each impression, as for the descriptor. Angles are in degrees.
-`wrap` is `rigid.wrap`, to [-180, 180).
+`wrap` is `rigid.wrap_angle`, to [-180, 180).
 
 | item | definition | source |
 |---|---|---|

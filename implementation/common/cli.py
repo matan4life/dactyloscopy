@@ -1,7 +1,7 @@
 """The command line of a slice.
 
 A slice runs as `python3 -m implementation.<slice> <command> [arguments]`.
-Its `__main__.py` lists its commands and calls `main`. This module parses
+Its `__main__.py` lists its commands and calls `run_command_line`. This module parses
 the command line, reads $LABDATA, starts the progress log and prints the end
 of a run.
 
@@ -18,22 +18,74 @@ import logging
 import os
 import sys
 import time
+from typing import Callable, NamedTuple
 
 
-class Command:
+class Command(NamedTuple):
     """A command: its name, the function that runs it and the names of its
-    positional arguments. `choices` gives the allowed values of an argument.
+    positional arguments. `choices` gives the allowed values of an argument,
+    by its name.
 
     The function takes the repository root, the derived-data root and the
     arguments by name. It returns the exit code. Its docstring is the help
     of the command.
     """
+    name: str
+    run: Callable
+    arguments: tuple = ()
+    choices: dict = None
 
-    def __init__(self, name, run, arguments=(), choices=None):
-        self.name = name
-        self.run = run
-        self.arguments = tuple(arguments)
-        self.choices = dict(choices or {})
+
+class Program(NamedTuple):
+    """The command line of a slice: its package, its description and its
+    Commands."""
+    package: str
+    description: str
+    commands: list
+
+
+def run_command_line(program, argv=None):
+    """Run the command of the Program `program` that the command line names,
+    and exit with its code."""
+    started = time.time()
+    argument_parser = build_parser(program)
+    arguments = vars(argument_parser.parse_args(argv))
+    command = arguments.pop("command")
+    labdata = os.environ.get("LABDATA")
+    if not labdata:
+        argument_parser.error("LABDATA is not set")
+    _start_log(started)
+    sys.exit(command.run(os.getcwd(), os.path.join(labdata, "derived"), **arguments))
+
+
+def build_parser(program):
+    """The parser of the command line of a slice, its Program `program`."""
+    formatter = argparse.RawDescriptionHelpFormatter
+    argument_parser = argparse.ArgumentParser(prog="python3 -m " + program.package,
+                                              description=program.description,
+                                              formatter_class=formatter)
+    subparsers = argument_parser.add_subparsers(metavar="<command>", required=True)
+    for command in program.commands:
+        _add_command(subparsers, command, formatter)
+    return argument_parser
+
+
+def _add_command(subparsers, command, formatter):
+    """A subparser for `command`, with the docstring of its function as help."""
+    text = inspect.cleandoc(command.run.__doc__ or "")
+    summary = " ".join(text.split("\n\n")[0].split())
+    subparser = subparsers.add_parser(command.name, help=summary, description=text,
+                                      formatter_class=formatter)
+    for argument in command.arguments:
+        subparser.add_argument(argument, choices=(command.choices or {}).get(argument))
+    subparser.set_defaults(command=command)
+
+
+def _start_log(started):
+    """Send the progress log to stderr, each line after the seconds since `started`."""
+    handler = logging.StreamHandler()
+    handler.setFormatter(_Elapsed(started))
+    logging.basicConfig(level=logging.INFO, handlers=[handler])
 
 
 class _Elapsed(logging.Formatter):
@@ -43,49 +95,20 @@ class _Elapsed(logging.Formatter):
         super().__init__()
         self.started = started
 
-    def format(self, record):
-        return "[%6.0f s] %s" % (record.created - self.started, record.getMessage())
+    def format(self, log_record):
+        return "[%6.0f s] %s" % (log_record.created - self.started, log_record.getMessage())
 
 
-def parser(package, doc, commands):
-    """The parser of the command line of a slice."""
-    raw = argparse.RawDescriptionHelpFormatter
-    out = argparse.ArgumentParser(prog="python3 -m " + package, description=doc,
-                                  formatter_class=raw)
-    sub = out.add_subparsers(metavar="<command>", required=True)
-    for c in commands:
-        text = inspect.cleandoc(c.run.__doc__ or "")
-        summary = " ".join(text.split("\n\n")[0].split())
-        p = sub.add_parser(c.name, help=summary, description=text, formatter_class=raw)
-        for name in c.arguments:
-            p.add_argument(name, choices=c.choices.get(name))
-        p.set_defaults(command=c)
-    return out
-
-
-def main(package, doc, commands, argv=None):
-    """Run the command that the command line names, and exit with its code."""
-    started = time.time()
-    p = parser(package, doc, commands)
-    args = vars(p.parse_args(argv))
-    command = args.pop("command")
-    labdata = os.environ.get("LABDATA")
-    if not labdata:
-        p.error("LABDATA is not set")
-    handler = logging.StreamHandler()
-    handler.setFormatter(_Elapsed(started))
-    logging.basicConfig(level=logging.INFO, handlers=[handler])
-    sys.exit(command.run(os.getcwd(), os.path.join(labdata, "derived"), **args))
-
-
-def finish(outcome, out, rec, tracked, stops=()):
+def finish(run_output, stops=()):
     """Print the stop conditions, whether the record is provisional, the
-    tracked results file and the outcome. The first four arguments are what
-    the `run` of a study returns. Return 1 on a stop condition or when the
-    result differs from the kept one, else 0."""
-    for s in stops:
-        print("STOP: %s" % s)
-    print("provisional: %s" % rec["record"]["provisional"])
-    print("tracked: %s" % tracked)
-    print("%s: %s" % (outcome, out))
+    tracked results file and the outcome. `run_output` is what the `run` of
+    a study returns: (outcome, output_dir, record, tracked path). Return 1
+    on a stop condition or when the result differs from the kept one, else
+    0."""
+    outcome, output_dir, record, tracked_path = run_output
+    for stop in stops:
+        print("STOP: %s" % stop)
+    print("provisional: %s" % record["record"]["provisional"])
+    print("tracked: %s" % tracked_path)
+    print("%s: %s" % (outcome, output_dir))
     return 1 if stops or outcome == "differs" else 0

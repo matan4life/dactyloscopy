@@ -10,6 +10,7 @@ crate-type = ["cdylib"]
 path = "src/lib.rs"
 
 [dependencies]
+rigid = { path = "../../common/kernel" }
 
 [profile.release]
 opt-level = 3

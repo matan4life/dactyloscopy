@@ -8,102 +8,171 @@ from implementation.common import declarations, rigid
 from implementation.descriptor import perturb
 from implementation.studies.e1 import e1
 
-
-def _decl():
-    decl, _ = declarations.read(".", e1.DECLARATION, approved=False)
-    decl["levels"] = dict(decl["levels"], joint_rows=[{"rotation_deg": 10.0,
-                                                       "overlap_share": 0.8}])
-    return decl
-
-
-def _set(n=40, seed=5):
-    rng = np.random.default_rng(seed)
-    return rigid.Minutiae(np.round(rng.uniform(0, 200, (n, 2))), np.round(rng.uniform(0, 360, n)))
+N_IMPRESSIONS = 80          # fvc2002/DB1_B: 10 fingers, 8 impressions
+N_EXTRACTORS = 2
+N_ROTATION_FACTORS = 7
+ANGLE_TOLERANCE_DEG = 48.0
+JOINT_ROTATION_DEG = 10.0   # the one joint row of the tests
+JOINT_OVERLAP_SHARE = 0.8
+N_MINUTIAE = 40             # the made-up impression
+CENTRE = (100.0, 90.0)      # its centre, px
 
 
 def test_the_count_rounds_half_up():
-    assert perturb.count(0.5, 3) == 2
-    assert perturb.count(0.25, 2) == 1
-    assert perturb.count(0.2, 2) == 0
+    assert perturb.compute_count(0.5, 3) == 2
+    assert perturb.compute_count(0.25, 2) == 1
+    assert perturb.compute_count(0.2, 2) == 0
 
 
 def test_the_conditions_give_the_load_of_the_declaration():
-    decl = _decl()
-    conds = perturb.conditions(decl)
-    reps = decl["repeats"]["random"]
-    per = sum(reps if c in perturb.RANDOM else 1 for c, _, _ in conds)
-    per += sum(reps for c, _, _ in conds if c in perturb.ORACLE)
-    assert per == decl["repeats"]["per_impression_extractor_variant"]
-    assert 80 * 2 * len(decl["scope"]["variants"]) * per == decl["repeats"]["trials"]
-    rot = [v for c, _, v in conds if c == "rotation"]
-    assert rot[:7] == [f * 48.0 for f in decl["conditions"]["rotation_factors"]]
-    assert rot[7:] == [90.0, 180.0]
+    declaration = _read_declaration()
+    conditions = perturb.list_conditions(declaration)
+    repeats = declaration["repeats"]["random"]
+    trials_per_impression = sum(repeats if condition in perturb.RANDOM else 1
+                                for condition, _, _ in conditions)
+    trials_per_impression += sum(repeats for condition, _, _ in conditions
+                                 if condition in perturb.ORACLE)
+    assert trials_per_impression == declaration["repeats"]["per_impression_extractor_variant"]
+    assert (N_IMPRESSIONS * N_EXTRACTORS * len(declaration["scope"]["variants"])
+            * trials_per_impression == declaration["repeats"]["trials"])
+    rotations_deg = [value for condition, _, value in conditions if condition == "rotation"]
+    assert (rotations_deg[:N_ROTATION_FACTORS] == [
+        factor * ANGLE_TOLERANCE_DEG for factor in declaration["conditions"]["rotation_factors"]])
+    assert rotations_deg[N_ROTATION_FACTORS:] == [90.0, 180.0]
+
+
+def _read_declaration():
+    declaration, _ = declarations.read_without_approval(".", e1.DECLARATION)
+    declaration["levels"] = dict(declaration["levels"],
+                                 joint_rows=[{"rotation_deg": JOINT_ROTATION_DEG,
+                                              "overlap_share": JOINT_OVERLAP_SHARE}])
+    return declaration
 
 
 def test_a_rotation_about_a_centre():
-    q = perturb.rotate([[2.0, 1.0]], [1.0, 1.0], 90.0)
-    assert q[0] == pytest.approx([1.0, 2.0])
+    rotated = perturb.rotate([[2.0, 1.0]], [1.0, 1.0], 90.0)
+    assert rotated[0] == pytest.approx([1.0, 2.0])
 
 
 def test_the_hull_and_the_points_inside():
-    p = np.array([[0, 0], [4, 0], [4, 4], [0, 4], [2, 2], [2, 0]], float)
-    h = perturb.hull(p)
-    assert sorted(map(tuple, h.tolist())) == [(0, 0), (0, 4), (4, 0), (4, 4)]
-    assert list(perturb.inside(h, [[1, 1], [4, 2], [5, 1]])) == [True, True, False]
-    rng = np.random.default_rng(1)
-    q = perturb.uniform_in_hull(p, 50, rng)
-    assert len(q) == 50 and perturb.inside(h, q).all()
-    again = perturb.uniform_in_hull(p, 50, np.random.default_rng(1))
-    assert np.array_equal(q, again)
+    points = np.array([[0, 0], [4, 0], [4, 4], [0, 4], [2, 2], [2, 0]], float)
+    hull = perturb.compute_convex_hull(points)
+    assert sorted(map(tuple, hull.tolist())) == [(0, 0), (0, 4), (4, 0), (4, 4)]
+    assert list(perturb.is_inside_polygon(hull, [[1, 1], [4, 2], [5, 1]])) == [True, True, False]
+    random_generator = np.random.default_rng(1)
+    draws = perturb.draw_uniform_in_hull(points, 50, random_generator)
+    assert len(draws) == 50 and perturb.is_inside_polygon(hull, draws).all()
+    again = perturb.draw_uniform_in_hull(points, 50, np.random.default_rng(1))
+    assert np.array_equal(draws, again)
     with pytest.raises(ValueError):
-        perturb.uniform_in_hull([[0, 0], [1, 1], [2, 2]], 1, rng)
+        perturb.draw_uniform_in_hull([[0, 0], [1, 1], [2, 2]], 1, random_generator)
 
 
-def test_the_deterministic_copies():
-    decl, a = _decl(), _set()
-    c = np.array([100.0, 90.0])
-    perm = np.random.default_rng(2).permutation(len(a.t))
-    rng = np.random.default_rng(3)
-    b, src, oracle = perturb.make(a, c, "translation", (17.0, -11.0), decl, "mindtct", rng,
-                                  permutation=perm)
-    assert np.array_equal(src, perm)
-    assert np.array_equal(b.p, a.p[perm] + [17.0, -11.0]) and np.array_equal(b.t, a.t[perm])
-    assert np.array_equal(oracle, c + [17.0, -11.0])
-    b, src, oracle = perturb.make(a, c, "rotation", 30.0, decl, "mindtct", rng, permutation=perm)
-    assert np.allclose(b.p, perturb.rotate(a.p, c, 30.0)[perm])
-    assert np.allclose(b.t, (a.t[perm] + 30.0) % 360.0)
-    assert np.array_equal(oracle, c)
-    b, src, _ = perturb.make(a, c, "scale", 1.1, decl, "mindtct", rng, permutation=perm)
-    assert np.allclose(b.p, (1.1 * (a.p - c) + c)[perm])
+def test_a_translated_copy():
+    minutiae_a, centre, permutation = (_make_random_minutiae(), np.array(CENTRE),
+                                       _make_permutation())
+    minutiae_b, source, oracle_centre = _make_deterministic_copy("translation", (17.0, -11.0))
+    assert np.array_equal(source, permutation)
+    assert (np.array_equal(minutiae_b.positions, minutiae_a.positions[permutation] + [17.0, -11.0])
+            and np.array_equal(minutiae_b.directions, minutiae_a.directions[permutation]))
+    assert np.array_equal(oracle_centre, centre + [17.0, -11.0])
+
+
+def _make_random_minutiae(n_minutiae=N_MINUTIAE, seed=5):
+    random_generator = np.random.default_rng(seed)
+    return rigid.Minutiae(np.round(random_generator.uniform(0, 200, (n_minutiae, 2))),
+                          np.round(random_generator.uniform(0, 360, n_minutiae)))
+
+
+def _make_permutation():
+    return np.random.default_rng(2).permutation(N_MINUTIAE)
+
+
+def _make_deterministic_copy(condition, value):
+    """The copy of the impression about CENTRE, with the permutation."""
+    return perturb.make(_make_plan(), _make_impression(_make_permutation()),
+                        perturb.CopyCondition(condition, 0, value, 0))
+
+
+def _make_plan():
+    return perturb.CopyPlan(3, 0, 1, [], _read_declaration())
+
+
+def _make_impression(permutation=None):
+    """The impression about CENTRE, with mindtct."""
+    return perturb.Impression(0, 0, "mindtct", _make_random_minutiae(), np.array(CENTRE),
+                              permutation)
+
+
+def test_a_rotated_copy():
+    minutiae_a, centre, permutation = (_make_random_minutiae(), np.array(CENTRE),
+                                       _make_permutation())
+    minutiae_b, _, oracle_centre = _make_deterministic_copy("rotation", 30.0)
+    assert np.allclose(minutiae_b.positions,
+                       perturb.rotate(minutiae_a.positions, centre, 30.0)[permutation])
+    assert np.allclose(minutiae_b.directions, (minutiae_a.directions[permutation] + 30.0) % 360.0)
+    assert np.array_equal(oracle_centre, centre)
+
+
+def test_a_scaled_copy():
+    minutiae_a, centre, permutation = (_make_random_minutiae(), np.array(CENTRE),
+                                       _make_permutation())
+    minutiae_b, _, _ = _make_deterministic_copy("scale", 1.1)
+    assert np.allclose(minutiae_b.positions,
+                       (1.1 * (minutiae_a.positions - centre) + centre)[permutation])
+
+
+def test_a_deterministic_copy_needs_the_permutation():
     with pytest.raises(ValueError, match="permutation"):
-        perturb.make(a, c, "identity", None, decl, "mindtct", rng)
+        perturb.make(_make_plan(), _make_impression(),
+                     perturb.CopyCondition("identity", 0, None, 0))
 
 
-def test_the_random_copies():
-    decl, a = _decl(), _set()
-    c = np.array([100.0, 90.0])
-    n, u = len(a.t), decl["levels"]["u"]["mindtct"]
-    b, src, _ = perturb.make(a, c, "missing", 1.0, decl, "mindtct", np.random.default_rng(4))
-    assert len(src) == n - perturb.count(u, n) and len(set(src)) == len(src) and src.min() >= 0
-    b, src, _ = perturb.make(a, c, "spurious", 0.5, decl, "mindtct", np.random.default_rng(4))
-    assert len(src) == n + perturb.count(0.5 * u, n)
-    assert (src == -1).sum() == perturb.count(0.5 * u, n)
-    kept = src >= 0
-    assert np.array_equal(b.p[kept], a.p[src[kept]])
-    b, src, _ = perturb.make(a, c, "crop", 0.5, decl, "mindtct", np.random.default_rng(4))
-    assert len(src) == perturb.count(0.5, n)
-    b, src, _ = perturb.make(a, c, "joint", None, decl, "mindtct", np.random.default_rng(4))
-    m = perturb.count(0.8, n)
-    assert len(src) == m
-    assert (src == -1).sum() == perturb.count(u, m)
-    b2, src2, _ = perturb.make(a, c, "joint", None, decl, "mindtct", np.random.default_rng(4))
-    assert np.array_equal(b.p, b2.p) and np.array_equal(src, src2)
+def test_a_copy_without_some_minutiae():
+    unpaired_share = _read_declaration()["levels"]["u"]["mindtct"]
+    _, source, _ = _make_random_copy("missing", 1.0)
+    assert (len(source) == N_MINUTIAE - perturb.compute_count(unpaired_share, N_MINUTIAE)
+            and len(set(source)) == len(source) and source.min() >= 0)
+
+
+def _make_random_copy(condition, value):
+    """The copy of the impression about CENTRE; the condition draws its own
+    permutation."""
+    return perturb.make(_make_plan(), _make_impression(),
+                        perturb.CopyCondition(condition, 0, value, 0))
+
+
+def test_a_copy_with_spurious_minutiae():
+    minutiae_a, unpaired_share = (_make_random_minutiae(),
+                                  _read_declaration()["levels"]["u"]["mindtct"])
+    minutiae_b, source, _ = _make_random_copy("spurious", 0.5)
+    assert len(source) == N_MINUTIAE + perturb.compute_count(0.5 * unpaired_share, N_MINUTIAE)
+    assert (source == -1).sum() == perturb.compute_count(0.5 * unpaired_share, N_MINUTIAE)
+    is_kept = source >= 0
+    assert np.array_equal(minutiae_b.positions[is_kept], minutiae_a.positions[source[is_kept]])
+
+
+def test_a_cropped_copy():
+    _, source, _ = _make_random_copy("crop", 0.5)
+    assert len(source) == perturb.compute_count(0.5, N_MINUTIAE)
+
+
+def test_a_joint_copy():
+    unpaired_share = _read_declaration()["levels"]["u"]["mindtct"]
+    minutiae_b, source, _ = _make_random_copy("joint", None)
+    n_left = perturb.compute_count(JOINT_OVERLAP_SHARE, N_MINUTIAE)
+    assert len(source) == n_left
+    assert (source == -1).sum() == perturb.compute_count(unpaired_share, n_left)
+    minutiae_b_again, source_again, _ = _make_random_copy("joint", None)
+    assert np.array_equal(minutiae_b.positions,
+                          minutiae_b_again.positions) and np.array_equal(source, source_again)
 
 
 def test_the_crop_keeps_one_side():
-    a = rigid.Minutiae(np.array([[float(k), 0.0] for k in range(10)]), np.zeros(10))
-    rng = np.random.default_rng(0)
-    psi = math.radians(np.random.default_rng(0).uniform(0.0, 360.0))
-    _, src = perturb.crop(a, np.arange(10), 0.3, rng)
-    proj = a.p @ np.array([math.cos(psi), math.sin(psi)])
-    assert sorted(src.tolist()) == sorted(np.argsort(proj, kind="stable")[:3].tolist())
+    minutiae = rigid.Minutiae(np.array([[float(x), 0.0] for x in range(10)]), np.zeros(10))
+    random_generator = np.random.default_rng(0)
+    cut_direction_rad = math.radians(np.random.default_rng(0).uniform(0.0, 360.0))
+    _, source = perturb.crop(perturb.Copy(minutiae, np.arange(10)), 0.3, random_generator)
+    projections = (minutiae.positions
+                   @ np.array([math.cos(cut_direction_rad), math.sin(cut_direction_rad)]))
+    assert sorted(source.tolist()) == sorted(np.argsort(projections, kind="stable")[:3].tolist())

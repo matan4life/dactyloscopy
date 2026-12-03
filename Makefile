@@ -117,8 +117,8 @@ GT_BACKEND ?= rust
 
 # The Rust kernels are built in the official Rust image, pinned by digest,
 # into build/, and the Python code loads them with ctypes. The image that
-# runs the experiments does not change. The crate has no dependency, so the
-# build needs no network.
+# runs the experiments does not change. A kernel takes only the crates of the
+# tree, by path, so the build needs no network.
 RUST_IMAGE := rust:slim-bookworm@sha256:bb875b0f8ce726053e259034848c471840e96bfe591fd52556178ae9a05e6126
 
 rust: ## Build the Rust kernels into build/
@@ -128,8 +128,7 @@ rust: ## Build the Rust kernels into build/
 	  && cp /work/build/target/release/libgt_kernels.so /work/build/libgt_kernels.so \
 	  && { echo "image $(RUST_IMAGE)"; rustc -V; cargo -V; } > /work/build/TOOLCHAIN'
 
-# The descriptor kernel is a crate of its own, so that its changes leave the
-# E0 kernel and the hashes in the E0 records as they are.
+# Each kernel is a library of its own, for the module that loads it.
 rust-descriptor: ## Build the descriptor kernel into build/
 	$(DOCKER) run --rm $(REPO_MOUNT) -w /work/implementation/descriptor/kernel -e CARGO_TARGET_DIR=/work/build/target \
 	  "$(RUST_IMAGE)" sh -c 'cargo build --release --locked --offline \
@@ -137,7 +136,6 @@ rust-descriptor: ## Build the descriptor kernel into build/
 	  && cp /work/build/target/release/libdescriptor.so /work/build/libdescriptor.so \
 	  && { echo "image $(RUST_IMAGE)"; rustc -V; cargo -V; } > /work/build/descriptor-TOOLCHAIN'
 
-# The E4 search kernel is a crate of its own, for the same reason.
 rust-prefilter: ## Build the E4 search kernel into build/
 	$(DOCKER) run --rm $(REPO_MOUNT) -w /work/implementation/alignment/kernel_prefilter -e CARGO_TARGET_DIR=/work/build/target \
 	  "$(RUST_IMAGE)" sh -c 'cargo build --release --locked --offline \
@@ -145,7 +143,6 @@ rust-prefilter: ## Build the E4 search kernel into build/
 	  && cp /work/build/target/release/libprefilter.so /work/build/libprefilter.so \
 	  && { echo "image $(RUST_IMAGE)"; rustc -V; cargo -V; } > /work/build/prefilter-TOOLCHAIN'
 
-# The kernels of the two reference methods are a crate of their own, too.
 rust-references: ## Build the Jiang-Yau and Hough kernels into build/
 	$(DOCKER) run --rm $(REPO_MOUNT) -w /work/implementation/references/kernel -e CARGO_TARGET_DIR=/work/build/target \
 	  "$(RUST_IMAGE)" sh -c 'cargo build --release --locked --offline \

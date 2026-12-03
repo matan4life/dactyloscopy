@@ -3,41 +3,65 @@ under a transform, how far apart two transforms put that zone, and whether a
 kept transform succeeds against the ground truth. Also the tolerance of each
 extractor.
 """
+from typing import NamedTuple
+
 import numpy as np
 
 from implementation.common import rigid
 from implementation.extraction import templates
 
 
-def tolerances(tol):
+def build_tolerances(tolerance):
     """A tolerance for each extractor, {e: (position, direction)}, from such
     a dict or from one (position, direction) pair for both."""
-    if isinstance(tol, dict):
-        return {e: (float(tol[e][0]), float(tol[e][1])) for e in templates.EXTRACTORS}
-    return {e: (float(tol[0]), float(tol[1])) for e in templates.EXTRACTORS}
+    if isinstance(tolerance, dict):
+        return {extractor: _convert_tolerance(tolerance[extractor])
+                for extractor in templates.EXTRACTORS}
+    return {extractor: _convert_tolerance(tolerance) for extractor in templates.EXTRACTORS}
 
 
-def zone(images, a, b, T):
-    """The minutiae of a, both extractors, whose image under T lies in the
-    foreground of b."""
-    P = np.vstack([images[a][e]["all"].p for e in templates.EXTRACTORS])
-    return P[templates.in_foreground(images[b], rigid.apply(T, P))]
+def _convert_tolerance(tolerance):
+    """(position, direction) as floats."""
+    return float(tolerance[0]), float(tolerance[1])
 
 
-def apart(images, a, b, T1, T2):
-    """The larger, over the zones of T1 and T2, median displacement of the
-    zone minutiae between T1 and T2; 0 when both zones are empty."""
+class ImagePair(NamedTuple):
+    """The images of a subset, as `templates.load_images` gives them, and
+    the names of the two impressions of a pair."""
+    images: dict
+    name_a: str
+    name_b: str
+
+
+def check_success(image_pair, transforms, limit_px):
+    """(succeeded, apart in px) of a kept transform against the true one,
+    `transforms` (kept, true), on the ImagePair; no transform fails."""
+    transform, true_transform = transforms
+    if transform is None:
+        return False, None
+    apart_px = measure_apart(image_pair, (tuple(transform), tuple(true_transform)))
+    return bool(apart_px <= limit_px), float(apart_px)
+
+
+def measure_apart(image_pair, transforms):
+    """The larger, over the zones of the two `transforms` of the ImagePair,
+    median displacement of the zone minutiae between the two; 0 when both
+    zones are empty."""
+    transform_1, transform_2 = transforms
     out = 0.0
-    for T in (T1, T2):
-        pts = zone(images, a, b, T)
-        if len(pts):
-            out = max(out, float(np.median(rigid.displacement(T1, T2, pts))))
+    for transform in (transform_1, transform_2):
+        positions = find_zone_positions(image_pair, transform)
+        if len(positions):
+            out = max(out, float(
+                np.median(rigid.measure_displacement(transform_1, transform_2, positions))))
     return out
 
 
-def success(images, a, b, T, T_gt, limit):
-    """(succeeded, apart in px); no transform fails."""
-    if T is None:
-        return False, None
-    d = apart(images, a, b, tuple(T), tuple(T_gt))
-    return bool(d <= limit), float(d)
+def find_zone_positions(image_pair, transform):
+    """The minutiae of a of the ImagePair, both extractors, whose image
+    under T lies in the foreground of b."""
+    images, name_a, name_b = image_pair
+    positions = np.vstack(
+        [images[name_a][extractor]["all"].positions for extractor in templates.EXTRACTORS])
+    return positions[templates.is_in_foreground(images[name_b],
+                                                rigid.apply_transform(transform, positions))]

@@ -8,95 +8,114 @@ import numpy as np
 import pytest
 
 from implementation.common import declarations, rigid, stats
-from implementation.descriptor import descriptor, perturb, trial, truth
+from implementation.descriptor import perturb, trial, truth
 from implementation.studies.e1 import e1, e1_real
 
-PRM = (160.0, 9.0, 48.0)
+PARAMETERS = (160.0, 9.0, 48.0)
 VARIANTS = [("square", "from_x_axis"), ("square", "around_centre"),
             ("square", "from_minutia_direction"), ("disk", "from_x_axis"),
             ("disk", "around_centre"), ("disk", "from_minutia_direction")]
+N_MINUTIAE = 45
+MINUTIAE_SEED = 11
+FIELD_SIDE_PX = 220
+MATCH_RATIO_THRESHOLD = 0.3
+N_DRAWS = 50
+N_DRAWS_FOR_P7 = 200
+SHA256_HEX_LENGTH = 64
+LEVEL_CHANGE = 1e-12          # any change of a level, however small, is refused
 
 
-def _set(n=45, seed=11):
-    rng = np.random.default_rng(seed)
-    return rigid.Minutiae(np.round(rng.uniform(0, 220, (n, 2))), np.round(rng.uniform(0, 360, n)))
+def _make_random_minutiae(n_minutiae=N_MINUTIAE, seed=MINUTIAE_SEED):
+    random_generator = np.random.default_rng(seed)
+    return rigid.Minutiae(np.round(random_generator.uniform(0, FIELD_SIDE_PX, (n_minutiae, 2))),
+                          np.round(random_generator.uniform(0, 360, n_minutiae)))
 
 
-def _decl():
-    decl, _ = declarations.read(".", e1.DECLARATION, approved=False)
-    decl["levels"] = dict(decl["levels"], joint_rows=[{"rotation_deg": 10.0,
-                                                       "overlap_share": 0.8}])
-    return decl
+def _read_declaration():
+    declaration, _ = declarations.read_without_approval(".", e1.DECLARATION)
+    declaration["levels"] = dict(declaration["levels"],
+                                 joint_rows=[{"rotation_deg": 10.0, "overlap_share": 0.8}])
+    return declaration
 
 
 def test_kappa():
-    assert e1.kappa(0.0) == pytest.approx(1.0)
-    assert e1.kappa(45.0) == pytest.approx(2 / (1 + math.sqrt(2)))
-    assert e1.kappa(90.0) == pytest.approx(1.0)
-    assert e1.kappa(135.0) == pytest.approx(e1.kappa(45.0))
+    assert e1.compute_kappa(0.0) == pytest.approx(1.0)
+    assert e1.compute_kappa(45.0) == pytest.approx(2 / (1 + math.sqrt(2)))
+    assert e1.compute_kappa(90.0) == pytest.approx(1.0)
+    assert e1.compute_kappa(135.0) == pytest.approx(e1.compute_kappa(45.0))
 
 
 def test_the_declaration_needs_the_approval_of_the_owner():
-    decl, ref = declarations.read(".", e1.DECLARATION, approved=False)
-    assert decl["declaration"]["id"] == "E1-known-transforms" and len(ref["sha256"]) == 64
-    if decl["declaration"]["status"] != "approved":
+    declaration, declaration_file = declarations.read_without_approval(
+        ".", e1.DECLARATION)
+    assert (declaration["declaration"]["id"] == "E1-known-transforms"
+            and len(declaration_file["sha256"]) == SHA256_HEX_LENGTH)
+    if declaration["declaration"]["status"] != "approved":
         with pytest.raises(ValueError, match="not 'approved'"):
             declarations.read(".", e1.DECLARATION)
 
 
 def test_the_levels_must_be_those_of_the_record():
-    decl, _ = declarations.read(".", e1.DECLARATION, approved=False)
-    lev = decl["levels"]
-    record = {"levels": {"sigma_pos_px": lev["sigma_pos_px"], "sigma_dir_deg": lev["sigma_dir_deg"],
-                         "u": {e: {"median": v} for e, v in lev["u"].items()},
-                         "overlap_share": {"q50": lev["overlap_share_q50"],
-                                           "q10": lev["overlap_share_q10"]},
-                         "rotation_abs_deg": dict(lev["rotation_abs_deg"])}}
-    trial.check_levels(decl, record, lev["record_sha256"])
+    declaration, _ = declarations.read_without_approval(".", e1.DECLARATION)
+    declared_levels = declaration["levels"]
+    record = {"levels": {
+        "sigma_pos_px": declared_levels["sigma_pos_px"],
+        "sigma_dir_deg": declared_levels["sigma_dir_deg"],
+        "u": {extractor: {"median": value} for extractor, value in declared_levels["u"].items()},
+        "overlap_share": {"q50": declared_levels["overlap_share_q50"],
+                          "q10": declared_levels["overlap_share_q10"]},
+        "rotation_abs_deg": dict(declared_levels["rotation_abs_deg"])}}
+    trial.check_levels(declaration, record, declared_levels["record_sha256"])
     with pytest.raises(ValueError, match="digests"):
-        trial.check_levels(decl, record, "0" * 64)
+        trial.check_levels(declaration, record, "0" * SHA256_HEX_LENGTH)
     bad = copy.deepcopy(record)
-    bad["levels"]["sigma_pos_px"] += 1e-12
+    bad["levels"]["sigma_pos_px"] += LEVEL_CHANGE
     with pytest.raises(ValueError, match="sigma_pos_px"):
-        trial.check_levels(decl, bad, lev["record_sha256"])
+        trial.check_levels(declaration, bad, declared_levels["record_sha256"])
 
 
 def test_one_impression_through_every_condition():
     """The task of one made-up impression under the declared conditions:
     the exact predictions hold, and no count of correct matches exceeds its
     bound."""
-    decl = _decl()
-    a = _set()
-    images = {"1_1": {"mindtct": {"all": a}, "iso-extract": {"all": a}}}
-    describe_a, centres = {}, {}
-    for e in ("mindtct", "iso-extract"):
-        for k, (region, angle) in enumerate(VARIANTS):
-            describe_a[("1_1", e, k)] = descriptor.describe(a, region, angle, PRM[0])
-        centres[("1_1", e)] = describe_a[("1_1", e, 0)]["centre"]
-    copies = e1.draw_copies(images, ["1_1"], decl, centres)
-    trial.JOB.update(images=images, copies=copies, params=PRM, variants=VARIANTS, threshold=0.3,
-                     describe_a=describe_a)
+    declaration = _read_declaration()
+    rows = _run_one_impression(declaration)
+    assert len(rows) == declaration["repeats"]["per_impression_extractor_variant"] * len(VARIANTS)
+    both = rows + [dict(row, extractor="iso-extract") for row in rows]
+    bootstrap = stats.FingerBootstrap(
+        ["1"], stats.draw_fingers(stats.RandomStream(1, 1), ["1"], n_draws=N_DRAWS))
+    _assert_the_exact_predictions(e1.check_predictions(both, declaration, bootstrap))
+    assert sum(row["over_bound"] for row in rows) == 0
+    identity_rows = [row for row in rows if row["condition"] == "identity"]
+    assert all(row["rank"] == 1 and row["true_exact"] == row["G"] for row in identity_rows)
+    cells = e1.build_tables(both, bootstrap, [1, e1.HIT_RANK_CUTOFF])
+    assert {cell["condition"] for cell in cells} == set(perturb.CONDITIONS)
+    assert json.dumps(e1.compact_cells(cells))
+
+
+def _run_one_impression(declaration):
+    """The trials of one made-up impression with mindtct."""
+    minutiae = _make_random_minutiae()
+    images = {"1_1": {"mindtct": {"all": minutiae}, "iso-extract": {"all": minutiae}}}
+    descriptions_a, centres = trial.describe_impressions(images, VARIANTS, PARAMETERS[0])
+    trial.JOB.update(images=images, copies=e1.draw_copies(images, declaration, centres),
+                     params=PARAMETERS, variants=VARIANTS, threshold=MATCH_RATIO_THRESHOLD,
+                     describe_a=descriptions_a)
     try:
-        rows, _ = trial.task(("1_1", "mindtct"))
+        rows, _ = trial.run_trials(("1_1", "mindtct"))
     finally:
         trial.JOB.clear()
-    assert len(rows) == decl["repeats"]["per_impression_extractor_variant"] * len(VARIANTS)
-    for r in rows:
-        r["extractor"] = "mindtct"
-    both = rows + [dict(r, extractor="iso-extract") for r in rows]
-    idx = stats.draws(1, 1, ["1"], B=50)
-    p = e1.predictions(both, decl, ["1"], idx, VARIANTS)
-    assert p["P1"]["holds"], p["P1"]
-    assert p["P2"]["holds"], p["P2"]
-    assert p["P3"]["symmetric"]["holds"] and p["P3"]["disk_not_whole"] == 0
-    assert p["P4"]["above_correct_max"] == 0 and p["P4"]["below_bound_ne_present"] == 0
-    assert p["P5"]["holds"], p["P5"]
-    assert sum(r["over_bound"] for r in rows) == 0
-    ident = [r for r in rows if r["condition"] == "identity"]
-    assert all(r["rank"] == 1 and r["true_exact"] == r["G"] for r in ident)
-    cells = e1.tables(both, ["1"], idx, [1, 20])
-    assert {c["condition"] for c in cells} == set(perturb.CONDITIONS)
-    assert json.dumps(e1.compact(cells))
+    return rows
+
+
+def _assert_the_exact_predictions(checked_predictions):
+    assert checked_predictions["P1"]["holds"], checked_predictions["P1"]
+    assert checked_predictions["P2"]["holds"], checked_predictions["P2"]
+    assert (checked_predictions["P3"]["symmetric"]["holds"]
+            and checked_predictions["P3"]["disk_not_whole"] == 0)
+    assert (checked_predictions["P4"]["above_correct_max"] == 0
+            and checked_predictions["P4"]["below_bound_ne_present"] == 0)
+    assert checked_predictions["P5"]["holds"], checked_predictions["P5"]
 
 
 def test_the_disputed_pairs_of_the_image_test():
@@ -105,22 +124,23 @@ def test_the_disputed_pairs_of_the_image_test():
             {"a": "1_3", "b": "1_6", "main_set": False, "near": "neither"},
             {"a": "1_4", "b": "1_6", "main_set": True, "near": "the image's choice"},
             {"a": "1_5", "b": "1_6", "main_set": True, "near": "no ground truth"}]
-    got = e1_real.disputed_pairs({"versus_attempt_3": {"rows": rows}})
+    got = e1_real.find_disputed_pairs({"versus_attempt_3": {"rows": rows}})
     assert got == [("1_1", "1_6"), ("1_5", "1_6")]
 
 
 def test_true_anchors_and_their_rank():
-    true = truth.true_anchors([[0, 1], [2, 3], [4, 5]], [0, 2], [1, 5])
-    assert true == [(0, 1)]
-    out = {"anchor_a": np.array([2, 0, 0]), "anchor_b": np.array([1, 5, 1])}
-    assert e1_real.rank_of(out, true) == 3
-    assert e1_real.rank_of(out, []) is None
+    true_anchor_pairs = truth.find_true_anchor_pairs([[0, 1], [2, 3], [4, 5]], [0, 2], [1, 5])
+    assert true_anchor_pairs == [(0, 1)]
+    comparison = {"anchor_a": np.array([2, 0, 0]), "anchor_b": np.array([1, 5, 1])}
+    assert e1_real.find_true_anchor_rank(comparison, true_anchor_pairs) == 3
+    assert e1_real.find_true_anchor_rank(comparison, []) is None
 
 
 def test_p7_compares_by_finger():
-    idx = stats.draws(1, 1, ["1", "2"], B=200)
-    real = [{"finger": f, "rank": r} for f, r in (("1", 1), ("1", 50), ("2", 30), ("2", 40))]
-    joint = [{"finger": f, "rank": 1} for f in ("1", "1", "2", "2")]
-    out = e1_real.p7(real, joint, ["1", "2"], idx)
-    assert out["real_hit20"] == 0.25 and out["joint_hit20"] == 1.0
-    assert out["difference"] == -0.75 and out["holds"]
+    draws = stats.draw_fingers(stats.RandomStream(1, 1), ["1", "2"], n_draws=N_DRAWS_FOR_P7)
+    real_rows = [{"finger": finger, "rank": rank}
+                 for finger, rank in (("1", 1), ("1", 50), ("2", 30), ("2", 40))]
+    joint_rows = [{"finger": finger, "rank": 1} for finger in ("1", "1", "2", "2")]
+    p7_cell = e1_real.compute_p7(real_rows, joint_rows, stats.FingerBootstrap(["1", "2"], draws))
+    assert p7_cell["real_hit20"] == 0.25 and p7_cell["joint_hit20"] == 1.0
+    assert p7_cell["difference"] == -0.75 and p7_cell["holds"]

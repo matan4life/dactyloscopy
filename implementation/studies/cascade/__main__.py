@@ -10,10 +10,10 @@ def run(repo_root, derived_root, subset):
     (fvc2002/DB1_B). See `implementation/studies/cascade/cascade.py`. Exit 0;
     1 when the result differs from the kept one; 2 on usage.
     """
-    return cli.finish(*cascade.run(repo_root, derived_root, subset))
+    return cli.finish(cascade.run(repo_root, derived_root, subset))
 
 
 COMMANDS = [cli.Command("run", run, ["subset"])]
 
 if __name__ == "__main__":
-    cli.main(__package__, __doc__, COMMANDS)
+    cli.run_command_line(cli.Program(__package__, __doc__, COMMANDS))

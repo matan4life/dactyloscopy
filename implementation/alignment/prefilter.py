@@ -8,8 +8,8 @@ smaller RMS, then the lower i, then the lower j) is refined until its match
 set is stable, at most 3 passes. With every pair of the two sets as the list,
 the result is that of `alignment.search`.
 
-`align_map`, `candidates` and `lists_of` make the lists from a ranking of
-anchor pairs, one list for each K.
+`map_alignment_indices`, `select_candidates` and `build_candidate_lists` make
+the lists from a ranking of anchor pairs, one list for each K.
 
 Two backends: "rust" runs `implementation/alignment/kernel_prefilter/src/lib.rs`, built by
 `make rust-prefilter` into `build/libprefilter.so`; "numpy" runs the numpy
@@ -18,201 +18,194 @@ both give the same results, bit for bit. A run that needs the kernel and
 does not find the library stops.
 """
 import ctypes
-import hashlib
 import os
+from typing import NamedTuple
 
 import numpy as np
 
-from implementation.alignment import alignment
-from implementation.common import rigid
+from implementation.alignment import alignment, kernels
+from implementation.common import runfiles
 from implementation.extraction import templates
 
-REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+REPO_ROOT = kernels.REPO_ROOT
 LIBRARY = os.path.join("build", "libprefilter.so")
 TOOLCHAIN = os.path.join("build", "prefilter-TOOLCHAIN")
-SOURCES = (
-    "implementation/alignment/kernel_prefilter/Cargo.toml",
-    "implementation/alignment/kernel_prefilter/Cargo.lock",
-    "implementation/alignment/kernel_prefilter/src/lib.rs",
-)
+SOURCES = runfiles.list_crate_sources("implementation/alignment/kernel_prefilter")
 
 _lib = None
-_ptr = ctypes.c_void_p
+_pointer = ctypes.c_void_p
+BEST_LENGTH = 4             # the best transform (rotation, tx, ty), then its RMS
+RMS_INDEX = 3
+
+
+class E4Lists(NamedTuple):
+    """The candidate lists of E4: the values of K, and the match_ratio
+    threshold of the threshold list, or None."""
+    list_lengths: list
+    match_ratio_threshold: object
+
+
+def search(problem, candidates, backend="rust"):
+    """The search of minutiae a onto minutiae b of the alignment.Problem
+    `problem` over the candidates (candidate_i[k], candidate_j[k]),
+    `candidates`, indices into the two sets. Returns the best transform `T`,
+    its match count `n`, residual RMS `rms` and `matches`, the position
+    `candidate` of the candidate it came from, and the number of
+    hypotheses."""
+    candidate_i = np.ascontiguousarray(candidates[0], np.int64)
+    candidate_j = np.ascontiguousarray(candidates[1], np.int64)
+    n_hypotheses = len(candidate_i)
+    if len(candidate_j) != n_hypotheses:
+        raise ValueError("ci and cj differ in length")
+    if (not n_hypotheses or not len(problem.minutiae_a.positions)
+            or not len(problem.minutiae_b.positions)):
+        return build_empty_result(n_hypotheses)
+    if backend == "numpy":
+        return search_with_numpy(problem, candidate_i, candidate_j)
+    if backend != "rust":
+        raise ValueError("backend must be 'rust' or 'numpy', not %r" % backend)
+    return _search_in_kernel(problem, candidate_i, candidate_j)
+
+
+def build_empty_result(n_hypotheses):
+    """The result of a search without a transform."""
+    return {"T": None, "n": 0, "rms": None, "matches": [], "candidate": None,
+            "hypotheses": n_hypotheses}
+
+
+def search_with_numpy(problem, candidate_i, candidate_j):
+    """The numpy code of `alignment.search` on the list, for an
+    `alignment.Problem`; its `find_match_sets` is the backend that
+    GT_BACKEND selects."""
+    hypothesis_i, hypothesis_j = (np.asarray(candidate_i, np.int64),
+                                  np.asarray(candidate_j, np.int64))
+    searched = alignment.search_hypotheses(problem, hypothesis_i, hypothesis_j)
+    return dict(alignment.describe_best(searched.best), candidate=int(searched.order[0]),
+                hypotheses=len(hypothesis_i))
+
+
+def _search_in_kernel(problem, candidate_i, candidate_j):
+    minutiae_a, minutiae_b, tolerance_px, tolerance_deg = problem
+    library = _load()
+    positions_a, directions_a = kernels.make_contiguous(minutiae_a)
+    positions_b, directions_b = kernels.make_contiguous(minutiae_b)
+    n_minutiae_a, n_minutiae_b = len(directions_a), len(directions_b)
+    n_hypotheses = len(candidate_i)
+    best = np.empty(BEST_LENGTH, np.float64)
+    counts = np.empty(2, np.int64)
+    matched_j = np.empty(n_minutiae_a, np.int64)
+    return_code = library.pf_search(
+        n_minutiae_a, n_minutiae_b, positions_a.ctypes.data, directions_a.ctypes.data,
+        positions_b.ctypes.data, directions_b.ctypes.data, float(tolerance_px),
+        float(tolerance_deg), n_hypotheses, candidate_i.ctypes.data, candidate_j.ctypes.data,
+        best.ctypes.data, counts.ctypes.data, matched_j.ctypes.data)
+    if return_code:
+        raise RuntimeError("pf_search returned %d" % return_code)
+    return dict(describe_kernel_best(best, counts, matched_j), hypotheses=n_hypotheses)
 
 
 def _load():
     global _lib
     if _lib is None:
-        path = os.path.join(REPO, LIBRARY)
+        path = os.path.join(REPO_ROOT, LIBRARY)
         if not os.path.isfile(path):
             raise RuntimeError("%s is missing: run `make rust-prefilter` first" % LIBRARY)
-        lib = ctypes.CDLL(path)
-        lib.pf_search.argtypes = ([ctypes.c_size_t] * 2 + [_ptr] * 4 + [ctypes.c_double] * 2
-                                  + [ctypes.c_size_t] + [_ptr] * 5)
-        lib.pf_search.restype = ctypes.c_int
-        _lib = lib
+        library = ctypes.CDLL(path)
+        library.pf_search.argtypes = ([ctypes.c_size_t] * 2 + [_pointer] * 4
+                                      + [ctypes.c_double] * 2 + [ctypes.c_size_t] + [_pointer] * 5)
+        library.pf_search.restype = ctypes.c_int
+        _lib = library
     return _lib
 
 
-def _empty(n):
-    return {"T": None, "n": 0, "rms": None, "matches": [], "candidate": None, "hypotheses": n}
+def describe_kernel_best(best, counts, matched_j):
+    """The transform `T`, `n`, `rms`, `matches` and `candidate` from the
+    arrays that the kernel fills."""
+    n_matches = int(counts[0])
+    return {"T": (float(best[0]), float(best[1]), float(best[2])), "n": n_matches,
+            "rms": float(best[RMS_INDEX]) if n_matches else None,
+            "matches": alignment.build_matches(matched_j).tolist(),
+            "candidate": int(counts[1])}
 
 
-def search(A, B, tol_p, tol_d, ci, cj, backend="rust"):
-    """The search of `A` onto `B` over the candidates (ci[k], cj[k]),
-    indices into the two sets. Returns the best transform `T`, its match
-    count `n`, residual RMS `rms` and `matches`, the position `candidate` of
-    the candidate it came from, and the number of hypotheses."""
-    ci = np.ascontiguousarray(ci, np.int64)
-    cj = np.ascontiguousarray(cj, np.int64)
-    m = len(ci)
-    if len(cj) != m:
-        raise ValueError("ci and cj differ in length")
-    if not m or not len(A.p) or not len(B.p):
-        return _empty(m)
-    if backend == "numpy":
-        return reference(A, B, tol_p, tol_d, ci, cj)
-    if backend != "rust":
-        raise ValueError("backend must be 'rust' or 'numpy', not %r" % backend)
-    lib = _load()
-    ap = np.ascontiguousarray(A.p, np.float64)
-    at = np.ascontiguousarray(A.t, np.float64)
-    bp = np.ascontiguousarray(B.p, np.float64)
-    bt = np.ascontiguousarray(B.t, np.float64)
-    n1, n2 = len(at), len(bt)
-    best = np.empty(4, np.float64)
-    counts = np.empty(2, np.int64)
-    ja = np.empty(n1, np.int64)
-    rc = lib.pf_search(n1, n2, ap.ctypes.data, at.ctypes.data, bp.ctypes.data, bt.ctypes.data,
-                       float(tol_p), float(tol_d), m, ci.ctypes.data, cj.ctypes.data,
-                       best.ctypes.data, counts.ctypes.data, ja.ctypes.data)
-    if rc:
-        raise RuntimeError("pf_search returned %d" % rc)
-    n = int(counts[0])
-    return {"T": (float(best[0]), float(best[1]), float(best[2])), "n": n,
-            "rms": float(best[3]) if n else None, "matches": alignment._pairs(ja).tolist(),
-            "candidate": int(counts[1]), "hypotheses": m}
-
-
-def reference(A, B, tol_p, tol_d, ci, cj):
-    """The numpy code of `alignment.search` on the list; its `_count` is the
-    backend that GT_BACKEND selects."""
-    ii, jj = np.asarray(ci, np.int64), np.asarray(cj, np.int64)
-    n1 = len(A.p)
-    phi0 = rigid.wrap(B.t[jj] - A.t[ii])
-    t0 = B.p[jj] - np.einsum("hab,hb->ha", rigid.rots(phi0), A.p[ii])
-    H = len(ii)
-    jas = np.zeros((H, n1), np.int32)
-    ds = np.zeros((H, n1))
-    for idx in alignment._chunks(phi0):
-        jas[idx], ds[idx] = alignment._count(phi0[idx], t0[idx], A, B, tol_p, tol_d)
-    phis, ts = phi0.copy(), t0.copy()
-    redo = np.nonzero((jas >= 0).sum(1) >= 2)[0]
-    for s in range(0, len(redo), 512):
-        r = redo[s:s + 512]
-        phis[r], ts[r] = alignment._refine(jas[r], A, B, phi0[r], t0[r])
-    for idx in alignment._chunks(phis[redo]):
-        r = redo[idx]
-        jas[r], ds[r] = alignment._count(phis[r], ts[r], A, B, tol_p, tol_d)
-    ns, rmss = alignment._stats(jas, ds)
-    order = np.lexsort((jj, ii, rmss, -ns))
-    b = int(order[0])
-    phi, t, ja = phis[b:b + 1], ts[b:b + 1], jas[b:b + 1]
-    _, d = alignment._count(phi, t, A, B, tol_p, tol_d)
-    for _ in range(3):
-        phi2, t2 = alignment._refine(ja, A, B, phi, t)
-        ja2, d2 = alignment._count(phi2, t2, A, B, tol_p, tol_d)
-        stable = np.array_equal(ja2, ja)
-        phi, t, ja, d = phi2, t2, ja2, d2
-        if stable:
-            break
-    n, rms = alignment._stats(ja, d)
-    return {"T": (float(rigid.wrap(phi[0])), float(t[0, 0]), float(t[0, 1])), "n": int(n[0]),
-            "rms": float(rms[0]) if n[0] else None, "matches": alignment._pairs(ja[0]).tolist(),
-            "candidate": b, "hypotheses": H}
-
-
-def every_pair(n1, n2):
+def list_every_minutia_pair(n_minutiae_a, n_minutiae_b):
     """The exhaustive list: every pair of the two sets, in the E0 order of h."""
-    ii, jj = np.meshgrid(np.arange(n1), np.arange(n2), indexing="ij")
-    return ii.ravel(), jj.ravel()
+    return alignment.list_every_minutia_pair(n_minutiae_a, n_minutiae_b)
 
 
-def _sha(path):
-    with open(path, "rb") as fp:
-        return hashlib.sha256(fp.read()).hexdigest()
-
-
-def info():
+def collect_kernel_provenance():
     """What a run record keeps about the kernel."""
     _load()
-    with open(os.path.join(REPO, TOOLCHAIN), encoding="utf-8") as fp:
-        toolchain = fp.read().splitlines()
-    return {"library": LIBRARY, "library_sha256": _sha(os.path.join(REPO, LIBRARY)),
-            "toolchain": toolchain,
-            "sources": {s: _sha(os.path.join(REPO, s)) for s in SOURCES}}
+    return runfiles.describe_kernel_build(LIBRARY, TOOLCHAIN, SOURCES)
 
 
 # ------------------------------------------------------------ the candidate lists
-def align_map(images, name, e):
+def map_alignment_indices(images, name, extractor):
     """For each minutia of the full list, its index in the alignment set,
     or -1."""
-    kinds = images[name][e]["kind"]
-    if e == "iso-extract":
-        keep = np.array([k in templates.TYPED for k in kinds], bool)
+    kinds = images[name][extractor]["kind"]
+    if extractor == "iso-extract":
+        is_in_alignment_set = np.array([kind in templates.TYPED for kind in kinds], bool)
     else:
-        keep = np.ones(len(kinds), bool)
+        is_in_alignment_set = np.ones(len(kinds), bool)
     out = np.full(len(kinds), -1, np.int64)
-    out[keep] = np.arange(int(keep.sum()))
-    if int(keep.sum()) != len(images[name][e]["align"].t):
-        raise ValueError("%s %s: the alignment set is not the typed minutiae" % (name, e))
+    out[is_in_alignment_set] = np.arange(int(is_in_alignment_set.sum()))
+    if int(is_in_alignment_set.sum()) != len(images[name][extractor]["align"].directions):
+        raise ValueError("%s %s: the alignment set is not the typed minutiae" % (name, extractor))
     return out
 
 
-def candidates(anchor_a, anchor_b, K, map_a, map_b):
-    """The first K anchor pairs as alignment indices: (ci, cj, skipped).
-    K None takes every anchor pair."""
-    aa = np.asarray(anchor_a, np.int64)
-    ab = np.asarray(anchor_b, np.int64)
-    if K is not None:
-        aa, ab = aa[:K], ab[:K]
-    ci, cj = map_a[aa], map_b[ab]
-    ok = (ci >= 0) & (cj >= 0)
-    return ci[ok], cj[ok], int((~ok).sum())
-
-
-def k_label(K):
-    return "all" if K is None else str(K)
-
-
-def k_values(e4):
-    return [None if k == "all" else int(k) for k in e4["K"]]
-
-
-def lists_of(rk, K_list, thr, map_a, map_b):
-    """The candidate lists of one ranking: one for each K and, when the
-    filter has match_ratio, the threshold mode. [(label, ci, cj, skipped)]."""
+def build_candidate_lists(ranking, e4_lists, alignment_maps):
+    """The candidate lists of one ranking, E4Lists `e4_lists`: one for each
+    K and, when the filter has match_ratio, the threshold mode.
+    `alignment_maps` are the maps of a and b of `map_alignment_indices`.
+    [(label, candidate_i, candidate_j, skipped)]."""
     out = []
-    for K in K_list:
-        ci, cj, skipped = candidates(rk["anchor_a"], rk["anchor_b"], K, map_a, map_b)
-        out.append((k_label(K), ci, cj, skipped))
-    if rk["match_ratio"] is not None:
-        keep = np.asarray(rk["match_ratio"]) >= thr
-        ci, cj, skipped = candidates(np.asarray(rk["anchor_a"])[keep],
-                                     np.asarray(rk["anchor_b"])[keep], None, map_a, map_b)
-        out.append(("threshold", ci, cj, skipped))
+    for list_length in e4_lists.list_lengths:
+        candidate_i, candidate_j, skipped = select_candidates(
+            (ranking["anchor_a"], ranking["anchor_b"]), list_length, alignment_maps)
+        out.append((make_k_label(list_length), candidate_i, candidate_j, skipped))
+    if ranking["match_ratio"] is not None:
+        is_above_threshold = (np.asarray(ranking["match_ratio"])
+                              >= e4_lists.match_ratio_threshold)
+        candidate_i, candidate_j, skipped = select_candidates(
+            (np.asarray(ranking["anchor_a"])[is_above_threshold],
+             np.asarray(ranking["anchor_b"])[is_above_threshold]), None, alignment_maps)
+        out.append(("threshold", candidate_i, candidate_j, skipped))
     return out
 
 
-def gate_tolerances(decl, e0_record, key):
+def select_candidates(anchor_pairs, list_length, alignment_maps):
+    """The first K = `list_length` anchor pairs, (anchor_a, anchor_b), as
+    alignment indices of the maps (a, b): (candidate_i, candidate_j,
+    skipped). A `list_length` of None takes every anchor pair."""
+    anchors_a = np.asarray(anchor_pairs[0], np.int64)
+    anchors_b = np.asarray(anchor_pairs[1], np.int64)
+    if list_length is not None:
+        anchors_a, anchors_b = anchors_a[:list_length], anchors_b[:list_length]
+    candidate_i, candidate_j = alignment_maps[0][anchors_a], alignment_maps[1][anchors_b]
+    is_aligned = (candidate_i >= 0) & (candidate_j >= 0)
+    return candidate_i[is_aligned], candidate_j[is_aligned], int((~is_aligned).sum())
+
+
+def make_k_label(list_length):
+    return "all" if list_length is None else str(list_length)
+
+
+def parse_k_values(e4):
+    return [None if value == "all" else int(value) for value in e4["K"]]
+
+
+def check_gate_tolerances(declaration, e0_record, key):
     """The E0 tolerances of the record, checked against the declaration."""
-    want = decl["e4"][key]
-    got = e0_record["result"]["tolerance"]
+    declared = declaration["e4"][key]
+    recorded = e0_record["result"]["tolerance"]
     out = {}
-    for e in templates.EXTRACTORS:
-        t = (float(got[e]["position_px"]), float(got[e]["direction_deg"]))
-        if list(t) != [float(v) for v in want[e]]:
+    for extractor in templates.EXTRACTORS:
+        tolerance = (float(recorded[extractor]["position_px"]),
+                     float(recorded[extractor]["direction_deg"]))
+        if list(tolerance) != [float(value) for value in declared[extractor]]:
             raise ValueError("%s: the E0 tolerances %s are not those of [e4] %s"
-                             % (e, t, want[e]))
-        out[e] = t
+                             % (extractor, tolerance, declared[extractor]))
+        out[extractor] = tolerance
     return out

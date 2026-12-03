@@ -1,16 +1,20 @@
 """The copies of E1 (declaration `experiments/E1-known-transforms.toml`,
 steps 2 and 3): impression a, one perturbation P, the copy b = P(a).
 
-A copy is (b, source): `b` a `rigid.Minutiae`, `source[q]` the index in a
-of the minutia that b[q] comes from, or -1 for a spurious one. Each function
-takes its random generator from the caller, which draws in the parent
-process. Positions stay real numbers.
+A copy is a `Copy` (b, source): `b` a `rigid.Minutiae`, `source[q]` the
+index in a of the minutia that b[q] comes from, or -1 for a spurious one.
+`make` draws a copy from the generator that the seed, the stream, the
+impression, the extractor, the condition, the level and the repeat key;
+each condition takes that generator from it. The copies are drawn in the
+parent process. Positions stay real numbers.
 """
 import math
+from typing import NamedTuple
 
 import numpy as np
 
 from implementation.common import rigid
+from implementation.extraction import templates
 
 # the integer codes of the generator key, [seed, stream, impression,
 # extractor, condition, level, repeat]
@@ -19,165 +23,397 @@ CONDITIONS = ("identity", "translation", "rotation", "scale", "noise", "missing"
 RANDOM = ("noise", "missing", "spurious", "crop", "joint")
 ORACLE = ("missing", "spurious", "crop", "joint")
 
+ROUND_HALF_UP_OFFSET = 0.5   # floor(x + 0.5) rounds half up
+MIN_POLYGON_VERTICES = 3     # fewer points span no area
+DRAWS_PER_MISSING_POINT = 4  # a batch of rejection draws: so many per point still missing,
+MIN_DRAWS = 8                # and at least so many
 
-def count(f, n):
-    """The count f x n, rounded as the declaration says: floor(f x n + 0.5)."""
-    return int(math.floor(f * n + 0.5))
+
+class Copy(NamedTuple):
+    """A copy: `minutiae`, b, and `source`, for each minutia of b the index
+    in a of the minutia it comes from, or -1 for a spurious one."""
+    minutiae: rigid.Minutiae
+    source: np.ndarray
 
 
-def conditions(decl):
+class CopyPlan(NamedTuple):
+    """How the copies of E1 are drawn: the seed and the stream of the copies,
+    the number of repeats of a random condition, the conditions (condition,
+    level index, value) and the declaration."""
+    seed: int
+    stream: int
+    repeats: int
+    conditions: list
+    declaration: dict
+
+
+class Impression(NamedTuple):
+    """One impression and extractor that copies are drawn from: the indices
+    that seed its draws, the extractor, its minutiae, its centre, and the
+    permutation of its identity copy, drawn by `draw_impression_copies`."""
+    impression_index: int
+    extractor_index: int
+    extractor: str
+    minutiae: object
+    centre: object
+    permutation: np.ndarray = None
+
+
+class Impressions(NamedTuple):
+    """The impressions that copies are drawn from: the images, their names
+    in order, and the centre of each impression and extractor."""
+    images: dict
+    names: list
+    centres: dict
+
+
+class CopyCondition(NamedTuple):
+    """The condition of one copy, its level index, its value and its repeat."""
+    condition: str
+    level: object
+    value: object
+    repeat: int
+
+
+IDENTITY_COPY = CopyCondition("identity", 0, None, 0)   # the key of the identity permutation
+
+
+class Noise(NamedTuple):
+    sigma_px: float
+    sigma_deg: float
+
+
+class _Perturbation(NamedTuple):
+    """One perturbation P of impression a: its value, the centre of a, the
+    levels of the declaration, the extractor, its unpaired share u, and the
+    generator that P draws from."""
+    minutiae_a: rigid.Minutiae
+    centre: object
+    value: object
+    levels: dict
+    extractor: str
+    unpaired_share: float
+    random_generator: np.random.Generator
+
+
+def plan_copies(declaration, conditions):
+    """The CopyPlan of `conditions` under the seed, the stream and the
+    repeats of the declaration."""
+    return CopyPlan(declaration["random"]["seed"], declaration["random"]["streams"]["copies"],
+                    int(declaration["repeats"]["random"]), conditions, declaration)
+
+
+def draw_copies(plan, impressions):
+    """The copies of each of the Impressions, in the order of their names,
+    and each extractor: {(name, extractor): copies}."""
+    return {
+        (name, extractor): draw_impression_copies(plan, Impression(
+            impression_index, extractor_index, extractor,
+            impressions.images[name][extractor]["all"], impressions.centres[(name, extractor)]))
+        for impression_index, name in enumerate(impressions.names)
+        for extractor_index, extractor in enumerate(templates.EXTRACTORS)}
+
+
+def draw_impression_copies(plan, impression):
+    """The copies of one Impression under the conditions of `plan`, in their
+    order: `plan.repeats` repeats of a random condition, one copy of any
+    other. Each copy is a dict of its condition, level, value, repeat, `b`,
+    `source` and `oracle` centre."""
+    permuted = impression._replace(permutation=draw_identity_permutation(plan, impression))
+    copies = []
+    for condition, level, value in plan.conditions:
+        for repeat in range(plan.repeats if condition in RANDOM else 1):
+            copies.append(_draw_copy(plan, permuted, CopyCondition(condition, level, value,
+                                                                   repeat)))
+    return copies
+
+
+def draw_identity_permutation(plan, impression):
+    """The permutation of the identity copy of an impression, which every
+    deterministic condition takes."""
+    return make_random_generator(plan, impression, IDENTITY_COPY).permutation(
+        len(impression.minutiae.directions))
+
+
+def _draw_copy(plan, impression, copy_condition):
+    minutiae_b, source, oracle = make(plan, impression, copy_condition)
+    return {"condition": copy_condition.condition, "level": copy_condition.level,
+            "value": copy_condition.value, "repeat": copy_condition.repeat, "b": minutiae_b,
+            "source": source, "oracle": oracle}
+
+
+def list_conditions(declaration):
     """Each condition of the declaration: (condition, level index, value), in
     the order of [conditions]."""
-    c, lev = decl["conditions"], decl["levels"]
-    tol = float(decl["descriptor"]["angle_tolerance_deg"])
-    rows = [("identity", 0, None), ("translation", 0, tuple(float(v) for v in c["translation_px"]))]
-    angles = [f * tol for f in c["rotation_factors"]] + list(c["rotation_extra_deg"])
-    rows += [("rotation", k, float(v)) for k, v in enumerate(angles)]
-    rows += [("scale", k, float(v)) for k, v in enumerate(c["scale"])]
-    rows += [("noise", k, float(v)) for k, v in enumerate(c["noise_factors"])]
-    rows += [("missing", k, float(v)) for k, v in enumerate(c["missing_factors"])]
-    rows += [("spurious", k, float(v)) for k, v in enumerate(c["spurious_factors"])]
-    rows += [("crop", k, float(lev[name])) for k, name in enumerate(c["crop_shares"])]
-    rows += [("joint", 0, None)]
-    return rows
+    declared_conditions, levels = declaration["conditions"], declaration["levels"]
+    angle_tolerance_deg = float(declaration["descriptor"]["angle_tolerance_deg"])
+    entries = [("identity", 0, None), (
+        "translation", 0, tuple(float(value) for value in declared_conditions["translation_px"]))]
+    rotations_deg = [factor * angle_tolerance_deg
+                     for factor in declared_conditions["rotation_factors"]] + list(
+                         declared_conditions["rotation_extra_deg"])
+    entries += _list_levels("rotation", rotations_deg)
+    entries += _list_levels("scale", declared_conditions["scale"])
+    entries += _list_levels("noise", declared_conditions["noise_factors"])
+    entries += _list_levels("missing", declared_conditions["missing_factors"])
+    entries += _list_levels("spurious", declared_conditions["spurious_factors"])
+    entries += _list_levels("crop", [levels[name] for name in declared_conditions["crop_shares"]])
+    entries += [("joint", 0, None)]
+    return entries
 
 
-def generator(seed, stream, impression, extractor, condition, level, repeat):
-    return np.random.default_rng([int(seed), int(stream), int(impression), int(extractor),
-                                  CONDITIONS.index(condition), int(level), int(repeat)])
+def _list_levels(condition, values):
+    return [(condition, level, float(value)) for level, value in enumerate(values)]
 
 
-def rotate(p, centre, phi):
-    """Positions turned by phi degrees about `centre`."""
-    c = np.asarray(centre, float)
-    return (np.asarray(p, float) - c) @ rigid.rot(phi).T + c
+def make_random_generator(plan, impression, copy_condition):
+    """The generator of one copy, keyed by the seed and the stream of the
+    CopyPlan, the indices of the Impression, and the condition, the level
+    and the repeat of the CopyCondition."""
+    return np.random.default_rng([
+        int(plan.seed), int(plan.stream), int(impression.impression_index),
+        int(impression.extractor_index), CONDITIONS.index(copy_condition.condition),
+        int(copy_condition.level), int(copy_condition.repeat)])
 
 
-def hull(p):
+def make(plan, impression, copy_condition):
+    """The copy of the minutiae of the Impression under one CopyCondition of
+    the CopyPlan, about the centre of the impression. Returns (b, source,
+    oracle_centre): `oracle_centre` is P applied to the centre of a by its
+    rigid part. A deterministic condition takes the permutation of the
+    impression; a random one draws its own after the copy."""
+    levels = plan.declaration["levels"]
+    unpaired_share = float(levels["u"][impression.extractor])
+    apply_condition = _choose_condition(copy_condition.condition)
+    random_generator = make_random_generator(plan, impression, copy_condition)
+    copy = apply_condition(_copy_impression(impression.minutiae), _Perturbation(
+        impression.minutiae, impression.centre, copy_condition.value, levels,
+        impression.extractor, unpaired_share, random_generator))
+    oracle_centre = _move_oracle_centre(impression.centre, copy_condition.condition,
+                                        copy_condition.value)
+    minutiae_b, source = _permute(copy, (copy_condition.condition, impression.permutation),
+                                  random_generator)
+    return minutiae_b, source, oracle_centre
+
+
+def _permute(copy, ordering, random_generator):
+    """(b, source) of `copy` in the order of the permutation of `ordering`
+    (condition, permutation), or in one that a random condition draws."""
+    condition, permutation = ordering
+    if condition in RANDOM:
+        permutation = random_generator.permutation(len(copy.source))
+    elif permutation is None or len(permutation) != len(copy.source):
+        raise ValueError("%s needs the permutation of the impression" % condition)
+    permuted = _take(copy, np.asarray(permutation))
+    return permuted.minutiae, permuted.source
+
+
+def _move_oracle_centre(centre, condition, value):
+    """The centre of a under the rigid part of P: only a translation moves it."""
+    oracle_centre = np.asarray(centre, float)
+    if condition == "translation":
+        return oracle_centre + np.array(value, float)
+    return oracle_centre
+
+
+def _copy_impression(minutiae_a):
+    return Copy(rigid.Minutiae(np.array(minutiae_a.positions, float),
+                               np.array(minutiae_a.directions, float)),
+                np.arange(len(minutiae_a.directions)))
+
+
+def _choose_condition(condition):
+    """The function that applies one condition to a copy."""
+    if condition not in _CONDITION_FUNCTIONS:
+        raise ValueError("unknown condition %r" % condition)
+    return _CONDITION_FUNCTIONS[condition]
+
+
+def _keep(copy, _):
+    return copy
+
+
+def _translate(copy, perturbation):
+    return Copy(rigid.Minutiae(copy.minutiae.positions + np.array(perturbation.value, float),
+                               copy.minutiae.directions), copy.source)
+
+
+def _rotate_by_value(copy, perturbation):
+    return _turn(copy, perturbation.centre, perturbation.value)
+
+
+def _scale(copy, perturbation):
+    value, centre = perturbation.value, perturbation.centre
+    return Copy(rigid.Minutiae(value * (copy.minutiae.positions - centre) + centre,
+                               copy.minutiae.directions), copy.source)
+
+
+def _add_noise_at_level(copy, perturbation):
+    sigmas = _read_sigmas(perturbation)
+    return add_noise(copy, Noise(perturbation.value * sigmas.sigma_px,
+                                 perturbation.value * sigmas.sigma_deg),
+                     perturbation.random_generator)
+
+
+def _remove_at_level(copy, perturbation):
+    return remove_minutiae(copy, _count_unpaired(perturbation), perturbation.random_generator)
+
+
+def _add_spurious_at_level(copy, perturbation):
+    added = draw_spurious_minutiae(perturbation.minutiae_a.positions,
+                                   _count_unpaired(perturbation), perturbation.random_generator)
+    return add_spurious_minutiae(copy, added)
+
+
+def _crop_at_level(copy, perturbation):
+    return crop(copy, perturbation.value, perturbation.random_generator)
+
+
+def _make_joint(copy, perturbation):
+    """A joint row drawn at random: its crop, then u x n_left minutiae
+    removed and as many spurious ones added, the noise of the extractor,
+    and the rotation of the row."""
+    random_generator = perturbation.random_generator
+    joint_rows = perturbation.levels["joint_rows"]
+    joint_row = joint_rows[int(random_generator.integers(len(joint_rows)))]
+    copy = crop(copy, float(joint_row["overlap_share"]), random_generator)
+    n_unpaired = compute_count(perturbation.unpaired_share, len(copy.source))
+    around = copy.minutiae.positions.copy()
+    copy = remove_minutiae(copy, n_unpaired, random_generator)
+    copy = add_spurious_minutiae(copy,
+                                 draw_spurious_minutiae(around, n_unpaired, random_generator))
+    copy = add_noise(copy, _read_sigmas(perturbation), random_generator)
+    return _turn(copy, perturbation.centre, float(joint_row["rotation_deg"]))
+
+
+_CONDITION_FUNCTIONS = {"identity": _keep, "translation": _translate,
+                        "rotation": _rotate_by_value, "scale": _scale,
+                        "noise": _add_noise_at_level, "missing": _remove_at_level,
+                        "spurious": _add_spurious_at_level, "crop": _crop_at_level,
+                        "joint": _make_joint}
+
+
+def _read_sigmas(perturbation):
+    """The noise of the extractor in the levels: sigma_pos_px, sigma_dir_deg."""
+    return Noise(float(perturbation.levels["sigma_pos_px"]),
+                 float(perturbation.levels["sigma_dir_deg"][perturbation.extractor]))
+
+
+def _count_unpaired(perturbation):
+    """value x u x n of impression a, rounded."""
+    return compute_count(perturbation.value * perturbation.unpaired_share,
+                         len(perturbation.minutiae_a.directions))
+
+
+def _turn(copy, centre, rotation_deg):
+    return Copy(rigid.Minutiae(rotate(copy.minutiae.positions, centre, rotation_deg),
+                               (copy.minutiae.directions + rotation_deg) % 360.0), copy.source)
+
+
+def rotate(positions, centre, rotation_deg):
+    """Positions turned by `rotation_deg` degrees about `centre`."""
+    centre_array = np.asarray(centre, float)
+    return ((np.asarray(positions, float) - centre_array)
+            @ rigid.build_rotation_matrix(rotation_deg).T + centre_array)
+
+
+def remove_minutiae(copy, n_removed, random_generator):
+    """Remove k minutiae, drawn uniformly without replacement."""
+    drop = random_generator.choice(len(copy.source), size=n_removed, replace=False)
+    keep = np.setdiff1d(np.arange(len(copy.source)), drop)
+    return _take(copy, keep)
+
+
+def draw_spurious_minutiae(around, n_added, random_generator):
+    """k minutiae uniform in the convex hull of `around`, with a direction
+    uniform in [0, 360)."""
+    added_positions = draw_uniform_in_hull(around, n_added, random_generator)
+    return rigid.Minutiae(added_positions, random_generator.uniform(0.0, 360.0, n_added))
+
+
+def add_spurious_minutiae(copy, added):
+    """The copy with the minutiae `added` at its end, each without a source."""
+    return Copy(rigid.Minutiae(np.vstack([copy.minutiae.positions, added.positions]),
+                               np.concatenate([copy.minutiae.directions, added.directions])),
+                np.concatenate([copy.source, -np.ones(len(added.directions), int)]))
+
+
+def crop(copy, share, random_generator):
+    """Keep share x n minutiae on one side of a straight cut in a random
+    direction: the smallest projections; a tie keeps the lower index."""
+    cut_direction_rad = math.radians(random_generator.uniform(0.0, 360.0))
+    projections = (copy.minutiae.positions
+                   @ np.array([math.cos(cut_direction_rad), math.sin(cut_direction_rad)]))
+    keep = np.sort(np.argsort(projections, kind="stable")[:compute_count(share, len(copy.source))])
+    return _take(copy, keep)
+
+
+def add_noise(copy, noise, random_generator):
+    positions = (copy.minutiae.positions
+                 + random_generator.normal(0.0, noise.sigma_px, copy.minutiae.positions.shape))
+    directions = (copy.minutiae.directions + random_generator.normal(
+        0.0, noise.sigma_deg, copy.minutiae.directions.shape)) % 360.0
+    return Copy(rigid.Minutiae(positions, directions), copy.source)
+
+
+def _take(copy, keep):
+    return Copy(rigid.Minutiae(copy.minutiae.positions[keep], copy.minutiae.directions[keep]),
+                copy.source[keep])
+
+
+def compute_count(fraction, n_minutiae):
+    """The count f x n, rounded as the declaration says: floor(f x n + 0.5)."""
+    return int(math.floor(fraction * n_minutiae + ROUND_HALF_UP_OFFSET))
+
+
+def draw_uniform_in_hull(points, n_points, random_generator):
+    """k points uniform in the convex hull of p, by rejection from its
+    bounding box, in the order of the draws."""
+    polygon = compute_convex_hull(points)
+    if len(polygon) < MIN_POLYGON_VERTICES:
+        raise ValueError("the convex hull of %d points has no area" % len(points))
+    lower_corner, upper_corner = polygon.min(0), polygon.max(0)
+    out = []
+    while len(out) < n_points:
+        draws = random_generator.uniform(
+            lower_corner, upper_corner,
+            (max(DRAWS_PER_MISSING_POINT * (n_points - len(out)), MIN_DRAWS), 2))
+        out.extend(draws[is_inside_polygon(polygon, draws)].tolist())
+    return np.array(out[:n_points], float).reshape(-1, 2)
+
+
+def compute_convex_hull(points):
     """The convex hull of the points, counter-clockwise, by the monotone
     chain; collinear points are left out."""
-    pts = sorted(set(map(tuple, np.asarray(p, float).tolist())))
-    if len(pts) < 3:
-        return np.array(pts, float).reshape(-1, 2)
-
-    def cross(o, a, b):
-        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
-
-    lower, upper = [], []
-    for q in pts:
-        while len(lower) >= 2 and cross(lower[-2], lower[-1], q) <= 0:
-            lower.pop()
-        lower.append(q)
-    for q in reversed(pts):
-        while len(upper) >= 2 and cross(upper[-2], upper[-1], q) <= 0:
-            upper.pop()
-        upper.append(q)
+    unique_points = sorted(set(map(tuple, np.asarray(points, float).tolist())))
+    if len(unique_points) < MIN_POLYGON_VERTICES:
+        return np.array(unique_points, float).reshape(-1, 2)
+    lower, upper = _build_chain(unique_points), _build_chain(reversed(unique_points))
     return np.array(lower[:-1] + upper[:-1], float)
 
 
-def inside(poly, q):
+def _build_chain(points):
+    """One half of the monotone chain: the points that turn left."""
+    chain = []
+    for point in points:
+        while len(chain) >= 2 and _compute_cross_product(chain[-2], chain[-1], point) <= 0:
+            chain.pop()
+        chain.append(point)
+    return chain
+
+
+def _compute_cross_product(origin, first, second):
+    return ((first[0] - origin[0]) * (second[1] - origin[1])
+            - (first[1] - origin[1]) * (second[0] - origin[0]))
+
+
+def is_inside_polygon(polygon, points):
     """For each point of q: is it inside the counter-clockwise convex
     polygon, edges included?"""
-    q = np.asarray(q, float).reshape(-1, 2)
-    ok = np.ones(len(q), bool)
-    for k in range(len(poly)):
-        a, b = poly[k], poly[(k + 1) % len(poly)]
-        ok &= (b[0] - a[0]) * (q[:, 1] - a[1]) - (b[1] - a[1]) * (q[:, 0] - a[0]) >= 0
-    return ok
-
-
-def uniform_in_hull(p, k, rng):
-    """k points uniform in the convex hull of p, by rejection from its
-    bounding box, in the order of the draws."""
-    poly = hull(p)
-    if len(poly) < 3:
-        raise ValueError("the convex hull of %d points has no area" % len(p))
-    lo, hi = poly.min(0), poly.max(0)
-    out = []
-    while len(out) < k:
-        q = rng.uniform(lo, hi, (max(4 * (k - len(out)), 8), 2))
-        out.extend(q[inside(poly, q)].tolist())
-    return np.array(out[:k], float).reshape(-1, 2)
-
-
-def _take(m, source, keep):
-    return rigid.Minutiae(m.p[keep], m.t[keep]), source[keep]
-
-
-def missing(m, source, k, rng):
-    """Remove k minutiae, drawn uniformly without replacement."""
-    drop = rng.choice(len(source), size=k, replace=False)
-    keep = np.setdiff1d(np.arange(len(source)), drop)
-    return _take(m, source, keep)
-
-
-def spurious(m, source, k, rng, around):
-    """Add k minutiae uniform in the convex hull of `around`, with a
-    direction uniform in [0, 360)."""
-    p = uniform_in_hull(around, k, rng)
-    t = rng.uniform(0.0, 360.0, k)
-    return (rigid.Minutiae(np.vstack([m.p, p]), np.concatenate([m.t, t])),
-            np.concatenate([source, -np.ones(k, int)]))
-
-
-def crop(m, source, share, rng):
-    """Keep share x n minutiae on one side of a straight cut in a random
-    direction: the smallest projections; a tie keeps the lower index."""
-    psi = math.radians(rng.uniform(0.0, 360.0))
-    proj = m.p @ np.array([math.cos(psi), math.sin(psi)])
-    keep = np.sort(np.argsort(proj, kind="stable")[:count(share, len(source))])
-    return _take(m, source, keep)
-
-
-def noise(m, sigma_px, sigma_deg, rng):
-    p = m.p + rng.normal(0.0, sigma_px, m.p.shape)
-    t = (m.t + rng.normal(0.0, sigma_deg, m.t.shape)) % 360.0
-    return rigid.Minutiae(p, t)
-
-
-def make(a, centre, condition, value, decl, extractor, rng, permutation=None):
-    """The copy of `a` under one condition. `centre` is the centre of a.
-    Returns (b, source, oracle): `oracle` is P applied to the centre of a by
-    its rigid part. A deterministic condition takes `permutation`; a random
-    one draws its own after the copy."""
-    lev = decl["levels"]
-    u = float(lev["u"][extractor])
-    n = len(a.t)
-    src = np.arange(n)
-    b = rigid.Minutiae(np.array(a.p, float), np.array(a.t, float))
-    oracle = np.asarray(centre, float)
-    if condition == "translation":
-        b = rigid.Minutiae(b.p + np.array(value, float), b.t)
-        oracle = oracle + np.array(value, float)
-    elif condition == "rotation":
-        b = rigid.Minutiae(rotate(b.p, centre, value), (b.t + value) % 360.0)
-    elif condition == "scale":
-        b = rigid.Minutiae(value * (b.p - centre) + centre, b.t)
-    elif condition == "noise":
-        b = noise(b, value * float(lev["sigma_pos_px"]),
-                  value * float(lev["sigma_dir_deg"][extractor]), rng)
-    elif condition == "missing":
-        b, src = missing(b, src, count(value * u, n), rng)
-    elif condition == "spurious":
-        b, src = spurious(b, src, count(value * u, n), rng, a.p)
-    elif condition == "crop":
-        b, src = crop(b, src, value, rng)
-    elif condition == "joint":
-        rows = lev["joint_rows"]
-        row = rows[int(rng.integers(len(rows)))]
-        b, src = crop(b, src, float(row["overlap_share"]), rng)
-        m = len(src)
-        around = b.p.copy()
-        b, src = missing(b, src, count(u, m), rng)
-        b, src = spurious(b, src, count(u, m), rng, around)
-        b = noise(b, float(lev["sigma_pos_px"]), float(lev["sigma_dir_deg"][extractor]), rng)
-        phi = float(row["rotation_deg"])
-        b = rigid.Minutiae(rotate(b.p, centre, phi), (b.t + phi) % 360.0)
-    elif condition != "identity":
-        raise ValueError("unknown condition %r" % condition)
-    if condition in RANDOM:
-        permutation = rng.permutation(len(src))
-    elif permutation is None or len(permutation) != len(src):
-        raise ValueError("%s needs the permutation of the impression" % condition)
-    perm = np.asarray(permutation)
-    return rigid.Minutiae(b.p[perm], b.t[perm]), src[perm], oracle
+    points = np.asarray(points, float).reshape(-1, 2)
+    is_inside = np.ones(len(points), bool)
+    for edge in range(len(polygon)):
+        edge_start, edge_end = polygon[edge], polygon[(edge + 1) % len(polygon)]
+        is_inside &= ((edge_end[0] - edge_start[0]) * (points[:, 1] - edge_start[1])
+                      - (edge_end[1] - edge_start[1]) * (points[:, 0] - edge_start[0]) >= 0)
+    return is_inside

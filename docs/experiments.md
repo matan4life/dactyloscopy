@@ -74,7 +74,7 @@ run experiments. The rules of an experiment are in its declaration under
   two matches is not refined and not counted again. A match set is one row
   of indices. The Rust search (`make rust`) gives the same results.
 - Tests check the batched count against `rigid.match`, and the whole search
-  against a frozen copy of the plain search, `tests/reference_alignment.py`.
+  against a frozen copy of the plain search, `tests/alignment/reference_alignment.py`.
 - Steps 3 to 8 run in the pool, one finger per task. The contamination draws
   stay in the parent, in pair order.
 - Acceptance of a speed-up: `make ground-truth` on a kept subset answers
@@ -109,7 +109,7 @@ run experiments. The rules of an experiment are in its declaration under
   in the main set only when it and both impressions are stable. Each record
   carries its evidence (the larger N*) and its tercile.
 - True pairs need the angle inside the direction tolerance, except a
-  minutia without a type (`ground_truth.true_match`).
+  minutia without a type (`ground_truth.find_true_matches`).
 - Outputs: `derived/recs/gt/<subset>/record.json`, `pairs.json`,
   `true_pairs.json` and `timing.json`. The wall time is kept apart, so a
   reproduction compares the result only.
@@ -117,15 +117,24 @@ run experiments. The rules of an experiment are in its declaration under
 ## `make rust`: the compiled kernels
 
 - Source: `implementation/alignment/kernel/` (`Cargo.toml`, `Cargo.lock`,
-  `src/lib.rs`). The crate has no dependency. Loader:
-  `implementation/alignment/kernels.py`, by ctypes.
+  `src/`). Loader: `implementation/alignment/kernels.py`, by ctypes.
+- The kernels share two crates of the tree, taken by path. Cargo links
+  them into each kernel library:
+  - `implementation/common/kernel/` (`rigid`): the `Minutiae` of `rigid.py`
+    and the arithmetic of numpy and `rigid.py`;
+  - `implementation/alignment/kernel_search/` (`alignment_search`): the match
+    rule, the refinement and the search of a list of hypotheses.
+  The E0, E4 and reference kernels use the second crate, so they share one
+  match rule. A change to a shared crate changes every kernel that uses it.
 - The build runs in the official Rust image, pinned by digest in the
   Makefile, with `--locked --offline`. The output goes to `build/`, which git
   ignores. `build/TOOLCHAIN` names the image, `rustc` and `cargo`.
 - The image that runs the experiments does not change. A run record keeps
-  the sha256 of the library, of each source file, and the toolchain lines.
+  the sha256 of the library, of each source file of the kernel and of the
+  crates that it takes (`runfiles.list_crate_sources`), and the toolchain
+  lines.
 - `gt_search` is `alignment.search`, whole. `gt_count` is its match rule,
-  `alignment._count`, kept for the tests.
+  `alignment.find_match_sets`, kept for the tests.
 - The arithmetic follows the numpy code in the same order: the same C
   library functions, numpy's pairwise sum for a sum over the minutiae, plain
   sums for the means. The two give the same bits.
@@ -140,15 +149,14 @@ run experiments. The rules of an experiment are in its declaration under
 
 ## `make rust-descriptor`: the descriptor kernel
 
-- Source: `implementation/descriptor/kernel/`, a crate of its own. A change to it leaves the
-  E0 kernel and the hashes in the E0 records as they are. Loader:
-  `implementation/descriptor/descriptor.py`, by ctypes.
+- Source: `implementation/descriptor/kernel/`, with `rigid`.
+  Loader: `implementation/descriptor/descriptor.py`, by ctypes.
 - The definition is `docs/descriptor.md`. The kernel follows its steps and
   names; the module docstring of `lib.rs` gives the arithmetic.
 - The build is the build of `make rust`. The output is
   `build/libdescriptor.so`; `build/descriptor-TOOLCHAIN` names the image,
-  `rustc` and `cargo`. `descriptor.info()` gives what a run record keeps.
-- An impression is the full minutia list of `ground_truth.load_images`.
+  `rustc` and `cargo`. `descriptor.collect_kernel_provenance()` gives what a run record keeps.
+- An impression is the full minutia list of `templates.load_images`.
   Every index in and out is an index into that list.
 - `describe` gives steps 1 to 4 for one impression. `compare` gives every
   anchor pair of two impressions, in the order of step 9. `match` gives the
@@ -262,9 +270,9 @@ run experiments. The rules of an experiment are in its declaration under
 
 ## `make rust-prefilter` and `make e4-gate` (E2E3-DB1A, step 0b)
 
-- `implementation/alignment/kernel_prefilter/src/lib.rs` is the E0 search restricted to a list of
-  candidate pairs. Its helpers are those of `implementation/alignment/kernel/src/lib.rs`, copied
-  without change. It is a crate of its own, so the E0 kernel hashes stay.
+- `implementation/alignment/kernel_prefilter/` is the E0 search restricted
+  to a list of candidate pairs. It runs the search of `alignment_search`,
+  as the E0 kernel does.
 - `implementation/alignment/prefilter.py` loads it. Its numpy reference runs
   the code of `alignment.py` on the list. Tests check both bit for bit, and
   check that the exhaustive list gives `alignment.search`.
@@ -287,7 +295,7 @@ run experiments. The rules of an experiment are in its declaration under
   before DB1_A. Its outputs go to `derived/recs/e2e3-check/`, and it writes
   no tracked file.
 - The synthetic copies come from `implementation/descriptor/perturb.py`
-  with the seed, the levels and the trial of E1; `trial.task` runs each
+  with the seed, the levels and the trial of E1; `trial.run_trials` runs each
   trial.
 - The timing pass of E4 runs last, alone, in one process. The times go to
   `times.csv.gz` and to `times` of the record, outside `result`, so a rerun
@@ -356,7 +364,7 @@ run experiments. The rules of an experiment are in its declaration under
   the committed step 0 record, and the ranks of the descriptor variants from
   the recorded `genuine.csv.gz` of runs 1 and 2.
 - `make references-check` runs on fvc2002/DB1_B before approval. Its record
-  holds the direction of each prediction, by `stats.direction`.
+  holds the direction of each prediction, by `stats.find_side_of_zero`.
 - `make references-step1` runs on fvc2002/DB1_A once. It needs `approved`, a
   clean tree and the committed check record, and checks its directions.
 - The timing pass runs last, alone. The times, the cascade, J4 and H1 go to
@@ -451,4 +459,6 @@ run experiments. The rules of an experiment are in its declaration under
 - `make snapshot NAME=...` hashes `derived/`: the `result` block of each
   `record.json` and the bytes of every other file.
 - `make snapshot-compare A=... B=...` lists what differs; it exits 1 when
-  anything does. A refactor must change none of them.
+  anything does. It also compares the run records of the sessions A and B:
+  the `result` block, or the record without its run id, revision and code
+  hashes. A refactor must change none of them.

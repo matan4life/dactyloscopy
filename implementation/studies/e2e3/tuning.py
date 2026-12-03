@@ -14,19 +14,17 @@ is a stop. Nothing here reads fvc2002/DB1_A.
 Outputs: `derived/recs/tuning/<subset>/` and
 `runs/<date>-<subset>-tuning-<rev7>/results.json`.
 """
-import csv
-import datetime
-import gzip
-import hashlib
 import logging
+import operator
 import os
 import time
+from typing import NamedTuple
 
 import numpy as np
 
-from implementation.common import corpus, declarations, pool, runfiles, stats
-from implementation.descriptor import descriptor, filters, trial, truth
-from implementation.extraction import extraction, templates
+from implementation.common import corpus, declarations, runfiles, stats
+from implementation.descriptor import filters, trial
+from implementation.extraction import templates
 from implementation.studies.e2e3 import e2e3
 
 logger = logging.getLogger(__name__)
@@ -39,230 +37,267 @@ MODULES = (
     MODULE,
 )
 SUBSET = "fvc2002/DB1_B"
-SERIAL_VAR = "TUNING_SERIAL"
+SERIAL_VARIABLE = "TUNING_SERIAL"
 SOURCES = ("development_record", "levels_record", "e0_record_DB1_B")
 FIELDS = ("pair", "a", "b", "finger", "extractor", "side_px", "sigma1_factor", "sigma1_px",
           "sigma2_deg", "n_a", "n_b", "G", "rank")
 _JOB = {}
+INTERVAL_LOW_PERCENT = 2.5     # the bounds of the 95 % bootstrap interval
+INTERVAL_HIGH_PERCENT = 97.5
 
 
-def settings(step0, sd):
+class Inputs(NamedTuple):
+    """What step 0 reads. `paths`: (repo_root, derived_root)."""
+    paths: tuple
+    declaration: dict
+    declaration_file: dict
+    sources: dict
+    levels_record: dict
+    development_record: dict
+    loaded_subset: dict
+    s_d: float
+    setting_list: list
+    bootstrap: stats.FingerBootstrap
+
+
+class Outputs(NamedTuple):
+    result: dict
+    rows: list
+
+
+def run(repo_root, derived_root):
+    """Step 0 on fvc2002/DB1_B: (outcome, output_dir, record, tracked path)."""
+    started = time.time()
+    inputs = _read_inputs(repo_root, derived_root)
+    rows = _measure_grid(inputs)
+    result = _build_result(inputs, rows, _check_against_part_a(inputs, rows))
+    return _write_outputs(inputs, Outputs(result, rows), started)
+
+
+def _read_inputs(repo_root, derived_root):
+    declaration, declaration_file = _read_declaration(repo_root)
+    roots = declarations.Roots(repo_root, derived_root)
+    sources = declarations.check_sources(declaration, roots, SOURCES)
+    levels_record = declarations.read_source(declaration, roots, "levels_record")
+    development_record = declarations.read_source(declaration, roots, "development_record")
+    loaded_subset = templates.load_subset(roots, SUBSET, declaration)
+    s_d = trial.compute_s_d(levels_record)
+    setting_list = list_variant_settings(declaration["step0"], s_d)
+    return Inputs((repo_root, derived_root), declaration, declaration_file, sources,
+                  levels_record, development_record, loaded_subset, s_d, setting_list,
+                  stats.draw_bootstrap(stats.read_bootstrap_stream(declaration["statistics"]),
+                                       loaded_subset["fingers"]))
+
+
+def _read_declaration(repo_root):
+    declaration, declaration_file = declarations.read(repo_root, e2e3.DECLARATION)
+    if declaration["step0"]["subset"] != SUBSET:
+        raise ValueError("step 0 runs on %s, not %s" % (SUBSET, declaration["step0"]["subset"]))
+    return declaration, declaration_file
+
+
+def list_variant_settings(step0, s_d):
     """The settings in the declared order: side, then sigma1, then sigma2."""
-    return [(side, f, f * sd, float(s2)) for side in step0["square_side_px"]
-            for f in step0["sigma1_factors"] for s2 in step0["sigma2_deg"]]
+    return [(square_side_px, sigma1_factor, sigma1_factor * s_d, float(sigma2_deg))
+            for square_side_px in step0["square_side_px"]
+            for sigma1_factor in step0["sigma1_factors"] for sigma2_deg in step0["sigma2_deg"]]
 
 
-def edges(step0, setting):
-    """The dimensions in which `setting` lies on an edge of the grid."""
-    side, f, _, s2 = setting
-    out = []
-    for name, values, v in (("square_side_px", step0["square_side_px"], side),
-                            ("sigma1_factor", step0["sigma1_factors"], f),
-                            ("sigma2_deg", step0["sigma2_deg"], s2)):
-        if v in (values[0], values[-1]):
-            out.append({"dimension": name, "value": v,
-                        "edge": "lowest" if v == values[0] else "highest"})
-    return out
+def _measure_grid(inputs):
+    """The grid rows of every main-set pair."""
+    loaded_subset = inputs.loaded_subset
+    _JOB.clear()
+    _JOB.update(records=loaded_subset["e0"]["pairs"], lists=loaded_subset["e0"]["true_pairs"],
+                images=loaded_subset["images"],
+                sides=list(inputs.declaration["step0"]["square_side_px"]),
+                settings=inputs.setting_list)
+    try:
+        logger.info("%d main-set pairs x %d settings", len(loaded_subset["main"]),
+                    len(inputs.setting_list))
+        return e2e3.collect_task_rows(loaded_subset["main"], _measure_grid_pair, SERIAL_VARIABLE)
+    finally:
+        _JOB.clear()
 
 
-def choose(cells):
-    """The first cell, in the given order, with the highest mean hit@20."""
-    best = max(c["hit20_mean_of_extractors"] for c in cells)
-    return [c for c in cells if c["hit20_mean_of_extractors"] == best][0]
-
-
-def _task(k):
-    rec = _JOB["records"][k]
-    a, b = rec["a"], rec["b"]
-    head = {"pair": k, "a": a, "b": b, "finger": corpus.finger_of(a)}
+def _measure_grid_pair(pair_index):
+    """The rows of one pair, both extractors, at each setting."""
+    head = corpus.make_pair_head(pair_index, _JOB["records"][pair_index])
     rows = []
-    for e in templates.EXTRACTORS:
-        A, B = _JOB["images"][a][e]["all"], _JOB["images"][b][e]["all"]
-        lst = _JOB["lists"][str(k)][e]["delta"]
-        for side in _JOB["sides"]:
-            s = e2e3.side_value(side)
-            da = descriptor.describe(A, *filters.MODEL, s)
-            db = descriptor.describe(B, *filters.MODEL, s)
-            true = truth.true_in_regions(lst, da, db)
-            for side_, f, s1, s2 in _JOB["settings"]:
-                if side_ != side:
-                    continue
-                out = descriptor.compare(A, B, *filters.MODEL, s, s1, s2)
-                rows.append(dict(head, extractor=e, side_px=side, sigma1_factor=f,
-                                 sigma1_px=s1, sigma2_deg=s2,
-                                 n_a=len(da["region_minutiae"]), n_b=len(db["region_minutiae"]),
-                                 G=len(true),
-                                 rank=truth.rank(out["anchor_a"], out["anchor_b"], true)))
+    for extractor in templates.EXTRACTORS:
+        pair_minutiae = e2e3.read_pair_minutiae(_JOB, head, extractor)
+        for square_side_px in _JOB["sides"]:
+            side = e2e3.describe_grid_side(pair_minutiae, filters.MODEL[0], square_side_px)
+            rows.extend(_measure_side(pair_minutiae, side))
     return rows
 
 
-def tables(rows, setting_list, fingers, idx):
-    """hit@20 of each setting for each extractor and their mean, with the
-    bootstrap intervals and chance."""
-    by = {}
-    for r in rows:
-        by.setdefault((r["side_px"], r["sigma1_factor"], r["sigma2_deg"]), []).append(r)
-    fid = {f: q for q, f in enumerate(fingers)}
-    cells = []
-    for side, f, s1, s2 in setting_list:
-        rs = by[(side, f, s2)]
-        parts = [sorted([r for r in rs if r["extractor"] == e], key=lambda r: r["pair"])
-                 for e in templates.EXTRACTORS]
-        if [r["pair"] for r in parts[0]] != [r["pair"] for r in parts[1]]:
-            raise ValueError("the extractors do not cover the same pairs")
-        cell = {"side_px": side, "sigma1_factor": f, "sigma1_px": s1, "sigma2_deg": s2}
-        for e, p in zip(templates.EXTRACTORS, parts):
-            fi = [fid[r["finger"]] for r in p]
-            cell[e] = {"hit20": stats.mean_interval(stats.hits(p, 20), fi, len(fingers), idx),
-                       "chance20": float(stats.chances(p, 20).mean()),
-                       "share_G0": float(np.mean([r["G"] == 0 for r in p]))}
-        h = np.mean([stats.hits(p, 20) for p in parts], axis=0)
-        fi = [fid[r["finger"]] for r in parts[0]]
-        cell["hit20_mean_of_extractors"] = float(h.mean())
-        boot = stats.boot_means(h, fi, len(fingers), idx)
-        cell["hit20_mean_interval"] = {"lo": float(np.percentile(boot, 2.5)),
-                                       "hi": float(np.percentile(boot, 97.5))}
-        cells.append(cell)
-    return cells
+def _measure_side(pair_minutiae, side):
+    """The rows of Q+A1 at each setting at one side."""
+    fields = dict(pair_minutiae.head, extractor=pair_minutiae.extractor)
+    return [dict(fields, sigma1_factor=sigma1_factor, sigma1_px=sigma1_px, sigma2_deg=sigma2_deg,
+                 **e2e3.rank_on_side(side, comparison))
+            for (_, sigma1_factor, sigma1_px, sigma2_deg), comparison
+            in e2e3.compare_at_side(pair_minutiae, side, (filters.MODEL[1], _JOB["settings"]))]
 
 
-def _read_csv_gz(path):
-    with gzip.open(path, "rb") as fp:
-        data = fp.read()
-    rows = list(csv.DictReader(data.decode("utf-8").splitlines()))
-    return rows, hashlib.sha256(data).hexdigest()
+def _check_against_part_a(inputs, rows):
+    """The grid of Part A must be the file its record names, and the
+    settings it shares with this grid must give its rows again: (checks,
+    stops)."""
+    logger.info("checks")
+    stops = []
+    repo_root, derived_root = inputs.paths
+    development_directory = declarations.resolve_source_path(
+        declarations.Roots(repo_root, derived_root),
+        os.path.dirname(inputs.declaration["sources"]["development_record"]))
+    grid_bytes, grid_sha256 = e2e3.read_gzip_bytes(
+        os.path.join(development_directory, "grid.csv.gz"))
+    if grid_sha256 != inputs.development_record["result"]["files_sha256"]["grid.csv.gz"]:
+        stops.append("the grid of Part A is not the file its record names")
+    n_settings, n_rows, n_rows_differ = check_part_a(rows, e2e3.parse_csv_bytes(grid_bytes))
+    if not n_settings or n_rows_differ:
+        stops.append("Part A grid: %d settings, %d of %d rows differ"
+                     % (n_settings, n_rows_differ, n_rows))
+    return {"part_a_settings": n_settings, "part_a_rows": n_rows,
+            "part_a_rows_differ": n_rows_differ}, stops
 
 
 def check_part_a(rows, grid_rows):
     """The settings that Part A A4 also ran: the same n_a, n_b, G and rank.
     Returns (settings compared, rows compared, rows that differ)."""
-    def key(side, s1, s2):
-        return (float(side), float(s1), float(s2))
-    want = {}
-    for r in grid_rows:
-        want[(key(r["side_px"], r["sigma1_px"], r["sigma2_deg"]), int(r["pair"]),
-              r["extractor"])] = (int(r["n_a"]), int(r["n_b"]), int(r["G"]),
-                                  int(r["rank"]) if r["rank"] else None)
-    have = {k[0] for k in want}
+    want = {(_make_setting_key(row["side_px"], row["sigma1_px"], row["sigma2_deg"]),
+             int(row["pair"]), row["extractor"]): (
+                 int(row["n_a"]), int(row["n_b"]), int(row["G"]),
+                 int(row["rank"]) if row["rank"] else None) for row in grid_rows}
+    have = {want_key[0] for want_key in want}
     common = set()
     compared = differ = 0
-    for r in rows:
-        if r["side_px"] == "all":
+    for row in rows:
+        if row["side_px"] == "all":
             continue
-        s = key(r["side_px"], r["sigma1_px"], r["sigma2_deg"])
-        if s not in have:
+        setting = _make_setting_key(row["side_px"], row["sigma1_px"], row["sigma2_deg"])
+        if setting not in have:
             continue
-        common.add(s)
+        common.add(setting)
         compared += 1
-        if want.get((s, r["pair"], r["extractor"])) != (r["n_a"], r["n_b"], r["G"], r["rank"]):
-            differ += 1
+        differ += int(want.get((setting, row["pair"], row["extractor"]))
+                      != (row["n_a"], row["n_b"], row["G"], row["rank"]))
     return len(common), compared, differ
 
 
-def run(repo_root, derived_root):
-    started = time.time()
-    decl, decl_ref = declarations.read(repo_root, e2e3.DECLARATION)
-    step0 = decl["step0"]
-    if step0["subset"] != SUBSET:
-        raise ValueError("step 0 runs on %s, not %s" % (SUBSET, step0["subset"]))
-    sources = declarations.check_sources(decl, repo_root, derived_root, SOURCES)
-    lev = declarations.read_source(decl, repo_root, derived_root, "levels_record")
-    dev = declarations.read_source(decl, repo_root, derived_root, "development_record")
-    data = templates.load_subset(repo_root, derived_root, SUBSET, decl)
-    e0, fingers = data["e0"], data["fingers"]
-    sd = trial.s_d(lev)
-    setting_list = settings(step0, sd)
-    idx = stats.draws(decl["statistics"]["seed"], decl["statistics"]["streams"]["bootstrap"],
-                      fingers)
-    main = data["main"]
-    _JOB.clear()
-    _JOB.update(records=e0["pairs"], lists=e0["true_pairs"], images=data["images"],
-                sides=list(step0["square_side_px"]), settings=setting_list)
-    rows = []
-    try:
-        logger.info("%d main-set pairs x %d settings", len(main), len(setting_list))
-        for out in pool.run(main, _task, SERIAL_VAR):
-            rows.extend(out)
-    finally:
-        _JOB.clear()
+def _make_setting_key(square_side_px, sigma1_px, sigma2_deg):
+    return (float(square_side_px), float(sigma1_px), float(sigma2_deg))
 
-    logger.info("checks")
-    stops = []
-    dev_dir = declarations.source_path(repo_root, derived_root,
-                                       os.path.dirname(decl["sources"]["development_record"]))
-    grid_rows, grid_sha = _read_csv_gz(os.path.join(dev_dir, "grid.csv.gz"))
-    if grid_sha != dev["result"]["files_sha256"]["grid.csv.gz"]:
-        stops.append("the grid of Part A is not the file its record names")
-    n_set, n_rows, n_diff = check_part_a(rows, grid_rows)
-    checks = {"part_a_settings": n_set, "part_a_rows": n_rows, "part_a_rows_differ": n_diff}
-    if not n_set or n_diff:
-        stops.append("Part A grid: %d settings, %d of %d rows differ" % (n_set, n_diff, n_rows))
 
+def _build_result(inputs, rows, checks_and_stops):
     logger.info("statistics")
-    cells = tables(rows, setting_list, fingers, idx)
-    chosen = choose(cells)
-    key = (chosen["side_px"], chosen["sigma1_factor"], chosen["sigma1_px"], chosen["sigma2_deg"])
-    result = {"pairs": len(main), "settings": len(setting_list), "cells": cells,
-              "chosen": {"square_side_px": chosen["side_px"],
-                         "sigma1_factor": chosen["sigma1_factor"],
-                         "sigma1_px": chosen["sigma1_px"], "sigma2_deg": chosen["sigma2_deg"],
-                         "hit20_mean_of_extractors": chosen["hit20_mean_of_extractors"],
-                         "ties": sum(1 for c in cells if c["hit20_mean_of_extractors"]
-                                     == chosen["hit20_mean_of_extractors"]),
-                         "edges": edges(step0, key)},
-               "s_d_px": sd, "checks": checks, "stops": stops}
-
-    code, provisional = extraction.provenance()
-    code["modules"] = {m: corpus.sha256_of(os.path.join(repo_root, m)) for m in MODULES}
-    code["descriptor_kernel"] = descriptor.info()
-    code["serial_var"] = SERIAL_VAR
-    provisional = (provisional or lev["record"]["provisional"] or dev["record"]["provisional"]
-                   or e0["record"]["record"]["provisional"]
-                   or any(i["extraction_provisional"] for i in data["inputs"].values()))
-    tag = SUBSET.replace("/", "_")
-    out = os.path.join(derived_root, "recs", "tuning", tag)
-    partial = out + ".partial"
-    os.makedirs(partial, exist_ok=True)
-    result["files_sha256"] = {"grid.csv.gz": runfiles.write_csv_gz(os.path.join(partial,
-                                                                                "grid.csv.gz"),
-                                                                   FIELDS, rows)}
-    record = {"record": {"kind": "E2E3 step 0", "created": datetime.date.today().isoformat(),
-                         "provisional": provisional},
-              "declaration": decl_ref, "dataset": data["dataset"],
-              "manifests_verified_before_run": data["verified"], "inputs": data["inputs"],
-              "code": code, "sources_sha256": sources, "seed": decl["statistics"]["seed"],
-              "step0": dict(step0), "result": result, "wall_seconds": time.time() - started}
-    runfiles.write_json(os.path.join(partial, "record.json"), record)
-    outcome = runfiles.settle(out, partial)
-    tracked = write_tracked(repo_root, record, len(main))
-    logger.info("%s: %s", outcome, out)
-    return outcome, out, record, tracked
+    checks, stops = checks_and_stops
+    cells = compute_grid_cells(rows, inputs.setting_list, inputs.bootstrap)
+    return {"pairs": len(inputs.loaded_subset["main"]), "settings": len(inputs.setting_list),
+            "cells": cells, "chosen": _describe_choice(inputs.declaration["step0"], cells),
+            "s_d_px": inputs.s_d, "checks": checks, "stops": stops}
 
 
-def run_id(revision):
-    return "%s-%s-tuning-%s" % (datetime.date.today().strftime("%Y%m%d"),
-                                SUBSET.replace("/", "_"), revision[:7])
+def compute_grid_cells(rows, setting_list, bootstrap):
+    """hit@20 of each setting for each extractor and their mean, with the
+    bootstrap intervals and chance."""
+    rows_by_setting = {}
+    for row in rows:
+        rows_by_setting.setdefault((row["side_px"], row["sigma1_factor"], row["sigma2_deg"]),
+                                   []).append(row)
+    return [_compute_grid_cell(rows_by_setting[(setting[0], setting[1], setting[3])], setting,
+                               bootstrap) for setting in setting_list]
+
+
+def _compute_grid_cell(setting_rows, setting, bootstrap):
+    square_side_px, sigma1_factor, sigma1_px, sigma2_deg = setting
+    rows_by_extractor = e2e3.split_by_extractor(setting_rows, operator.itemgetter("pair"))
+    e2e3.check_same_pairs(rows_by_extractor)
+    cell = {"side_px": square_side_px, "sigma1_factor": sigma1_factor, "sigma1_px": sigma1_px,
+            "sigma2_deg": sigma2_deg}
+    for extractor, extractor_rows in zip(templates.EXTRACTORS, rows_by_extractor):
+        cell[extractor] = _summarise_extractor(extractor_rows, bootstrap)
+    cell.update(_compute_mean_of_extractors(rows_by_extractor, bootstrap))
+    return cell
+
+
+def _summarise_extractor(extractor_rows, bootstrap):
+    """hit@20 and its interval, chance and the share of pairs with G = 0."""
+    finger_indices = stats.find_finger_indices(extractor_rows, bootstrap.fingers)
+    return {"hit20": stats.compute_mean_interval(
+        stats.compute_hits(extractor_rows, e2e3.HIT_RANK_CUTOFF), finger_indices,
+        bootstrap),
+            "chance20": float(stats.compute_chances(extractor_rows, e2e3.HIT_RANK_CUTOFF).mean()),
+            "share_G0": float(np.mean([row["G"] == 0 for row in extractor_rows]))}
+
+
+def _compute_mean_of_extractors(rows_by_extractor, bootstrap):
+    """hit@20, the mean of the extractors, and its cluster bootstrap
+    interval."""
+    mean_hits = e2e3.compute_mean_hits(rows_by_extractor)
+    bootstrap_means = stats.compute_cluster_bootstrap_means(
+        mean_hits, stats.find_finger_indices(rows_by_extractor[0], bootstrap.fingers),
+        bootstrap)
+    return {"hit20_mean_of_extractors": float(mean_hits.mean()),
+            "hit20_mean_interval": {
+                "lo": float(np.percentile(bootstrap_means, INTERVAL_LOW_PERCENT)),
+                "hi": float(np.percentile(bootstrap_means, INTERVAL_HIGH_PERCENT))}}
+
+
+def _describe_choice(step0, cells):
+    """The setting by the rule of [step0], its ties and its edges."""
+    chosen = e2e3.find_first_best(cells)
+    chosen_setting = (chosen["side_px"], chosen["sigma1_factor"], chosen["sigma1_px"],
+                      chosen["sigma2_deg"])
+    return {"square_side_px": chosen["side_px"], "sigma1_factor": chosen["sigma1_factor"],
+            "sigma1_px": chosen["sigma1_px"], "sigma2_deg": chosen["sigma2_deg"],
+            "hit20_mean_of_extractors": chosen["hit20_mean_of_extractors"],
+            "ties": sum(1 for cell in cells if cell["hit20_mean_of_extractors"]
+                        == chosen["hit20_mean_of_extractors"]),
+            "edges": find_edges(step0, chosen_setting)}
+
+
+def find_edges(step0, setting):
+    """The dimensions in which `setting` lies on an edge of the grid."""
+    square_side_px, sigma1_factor, _, sigma2_deg = setting
+    return e2e3.find_grid_edges((("square_side_px", step0["square_side_px"], square_side_px),
+                                 ("sigma1_factor", step0["sigma1_factors"], sigma1_factor),
+                                 ("sigma2_deg", step0["sigma2_deg"], sigma2_deg)))
+
+
+def _write_outputs(inputs, outputs, started):
+    """Write the grid, the record and the tracked record."""
+    repo_root, derived_root = inputs.paths
+    code, is_provisional = trial.collect_code_provenance(
+        repo_root, runfiles.CodeScope(MODULES, SERIAL_VARIABLE))
+    output = runfiles.open_output(derived_root, "tuning", SUBSET)
+    outputs.result["files_sha256"] = runfiles.write_tables(
+        output, {"grid.csv.gz": (FIELDS, outputs.rows)})
+    record = dict(
+        e2e3.start_record("E2E3 step 0", is_provisional or _is_input_provisional(inputs),
+                          inputs.loaded_subset),
+        declaration=inputs.declaration_file, code=code, sources_sha256=inputs.sources,
+        seed=inputs.declaration["statistics"]["seed"], step0=dict(inputs.declaration["step0"]),
+        result=outputs.result, wall_seconds=time.time() - started)
+    outcome = runfiles.settle_record(output, record)
+    tracked = write_tracked(repo_root, record, len(inputs.loaded_subset["main"]))
+    logger.info("%s: %s", outcome, output.output_dir)
+    return outcome, output.output_dir, record, tracked
+
+
+def _is_input_provisional(inputs):
+    return (inputs.levels_record["record"]["provisional"]
+            or inputs.development_record["record"]["provisional"]
+            or e2e3.is_subset_provisional(inputs.loaded_subset))
 
 
 def write_tracked(repo_root, record, n_genuine):
-    code = record["code"]
-    rid = run_id(code["revision"])
-    d = os.path.join(repo_root, "runs", rid)
-    path = os.path.join(d, "results.json")
-    tracked = {"run_id": rid, "dataset_id": SUBSET, "set": record["dataset"]["set"],
-               "protocol_id": "E2E3-DB1A step 0: the extended grid and the tuned setting",
-               "declaration": record["declaration"], "metric_id": None,
-               "statistics": "hit@20 and chance as [statistics] of the declaration defines "
-                             "them; not a registered metric",
-               "code_revision": code["revision"], "dirty": code["dirty"],
-               "provisional": record["record"]["provisional"], "seed": record["seed"],
-               "n_genuine": n_genuine, "n_impostor": 0, "tools": record["inputs"],
-               "descriptor_kernel": code["descriptor_kernel"],
-               "manifests_verified_before_run": record["manifests_verified_before_run"],
-               "sources_sha256": record["sources_sha256"], "step0": record["step0"],
-               "result": record["result"], "wall_seconds": record["wall_seconds"]}
-    if os.path.exists(path):
-        return path + " (kept; not replaced)"
-    os.makedirs(d, exist_ok=True)
-    runfiles.write_json(path, tracked)
-    return path
+    tracked = dict(
+        e2e3.start_tracked_record(SUBSET, "tuning", record),
+        protocol_id="E2E3-DB1A step 0: the extended grid and the tuned setting",
+        statistics="hit@20 and chance as [statistics] of the declaration defines "
+                   "them; not a registered metric",
+        seed=record["seed"], n_genuine=n_genuine, n_impostor=0,
+        descriptor_kernel=record["code"]["descriptor_kernel"], step0=record["step0"],
+        result=record["result"])
+    return runfiles.write_tracked(repo_root, tracked)

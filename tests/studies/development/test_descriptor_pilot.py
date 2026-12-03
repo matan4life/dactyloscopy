@@ -6,7 +6,7 @@ from implementation.studies.development import descriptor_pilot
 
 
 def test_the_loads_are_those_of_the_briefs():
-    loads = {k: v["comparisons"] for k, v in descriptor_pilot.LOADS.items()}
+    loads = {name: load["comparisons"] for name, load in descriptor_pilot.LOADS.items()}
     assert loads == {"E1": 182748, "tuning": 309888, "fvc2002/DB1_A": 90120}
     assert descriptor_pilot.STOP_HOURS == 12.0
 
@@ -20,17 +20,17 @@ def test_the_estimate_scales_the_mean_time():
 
 
 def test_the_summary():
-    s = descriptor_pilot.summarise([1.0, 2.0, 3.0, 4.0, 5.0])
-    assert s == {"n": 5, "median": 3.0, "p25": 2.0, "p75": 4.0, "mean": 3.0, "max": 5.0}
+    summary = descriptor_pilot.summarise([1.0, 2.0, 3.0, 4.0, 5.0])
+    assert summary == {"n": 5, "median": 3.0, "p25": 2.0, "p75": 4.0, "mean": 3.0, "max": 5.0}
     assert descriptor_pilot.summarise([]) == {"n": 0}
 
 
 def test_the_pool_check_compares_values_not_types():
     rows = [{"region_minutiae": [20, 22], "anchor_pairs": 440},
             {"region_minutiae": [1, 30], "anchor_pairs": 0}]
-    assert descriptor_pilot.same_counts([([20, 22], 440), ((1, 30), 0)], rows)
-    assert not descriptor_pilot.same_counts([([20, 22], 440), ([1, 31], 0)], rows)
-    assert not descriptor_pilot.same_counts([([20, 22], 440)], rows)
+    assert descriptor_pilot.has_same_counts([([20, 22], 440), ((1, 30), 0)], rows)
+    assert not descriptor_pilot.has_same_counts([([20, 22], 440), ([1, 31], 0)], rows)
+    assert not descriptor_pilot.has_same_counts([([20, 22], 440)], rows)
 
 
 def test_the_pilot_runs_on_db1_b_only(tmp_path):

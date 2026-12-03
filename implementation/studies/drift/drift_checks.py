@@ -14,17 +14,15 @@ computes no descriptor, fits nothing, and has no declaration.
 Outputs: `derived/recs/drift-checks/fvc2002_DB1_B/record.json` and
 `runs/<date>-fvc2002_DB1_B-drift-checks-<rev7>/results.json`.
 """
-import datetime
-import json
+import itertools
 import logging
 import math
-import os
 import time
 
 import numpy as np
 
-from implementation.common import corpus, declarations, matching, runfiles, stats
-from implementation.extraction import extraction, templates
+from implementation.common import runfiles, stats
+from implementation.extraction import templates
 from implementation.studies.drift import drift
 
 logger = logging.getLogger(__name__)
@@ -33,126 +31,103 @@ MODULE = "implementation/studies/drift/drift_checks.py"
 NO_DECLARATION = ("none: a check on recorded values before the declaration file; the "
                   "sources are read from the file in read_from")
 SUBSET = "fvc2002/DB1_B"
-SOURCE = ("runs/20261202-fvc2002_DB1_B-drift-controlled-ed36417/results.json",
-          "drift-controlled", "comparisons.csv.gz")
-SIDE = 160.0
-P14_D = (60.0, 80.0)
-P12_BINS = ((50.0, 70.0), (70.0, math.inf))
-
-
-def kappa_square(d, psi_deg, side=SIDE):
-    c, s = abs(math.cos(math.radians(psi_deg))), abs(math.sin(math.radians(psi_deg)))
-    return max(0.0, 1.0 - d * c / side) * max(0.0, 1.0 - d * s / side)
-
-
-def kappa_square_mean(d, side=SIDE):
-    return float(np.mean([kappa_square(d, p, side) for p in drift.PSI]))
-
-
-def kappa_disk(d, side=SIDE):
-    r = side / math.sqrt(math.pi)
-    x = d / (2.0 * r)
-    if x >= 1.0:
-        return 0.0
-    return (2.0 / math.pi) * (math.acos(x) - x * math.sqrt(1.0 - x * x))
-
-
-def formula(setting, d):
-    return kappa_disk(d) if setting == "S2" else kappa_square_mean(d)
-
-
-def p14(rows):
-    out = []
-    for e in templates.EXTRACTORS:
-        for d in P14_D:
-            h = {}
-            for s in drift.SETTINGS:
-                rs = [r for r in rows if r["setting"] == s[0] and r["extractor"] == e
-                      and r["natural"] == "False" and float(r["d"]) == d]
-                h[s[0]] = float(np.mean([r["rank"] == "1" for r in rs]))
-            order = sorted(h, key=lambda k: (h[k], k))
-            out.append({"extractor": e, "d": d, "hit1": h, "lowest_two": order[:2],
-                        "highest": order[-1], "S5_highest": order[-1] == "S5",
-                        "S1_S2_lowest": set(order[:2]) == {"S1", "S2"}})
-    return out
-
-
-def p12(rows):
-    out = []
-    for s in drift.SETTINGS:
-        for e in templates.EXTRACTORS:
-            nat = [r for r in rows if r["setting"] == s[0] and r["extractor"] == e
-                   and r["natural"] == "True"]
-            rho = stats.spearman(np.array([float(r["drift_px"]) for r in nat]),
-                                 np.array([float(r["true_a"]) for r in nat]))
-            bins = []
-            for lo, hi in P12_BINS:
-                b = [r for r in nat if lo <= float(r["drift_px"]) < hi and int(r["true_a"]) > 0]
-                mean_d = float(np.mean([float(r["drift_px"]) for r in b])) if b else None
-                ratio = float(np.mean([int(r["G"]) / int(r["true_a"]) for r in b])) if b else None
-                f = formula(s[0], mean_d) if b else None
-                bins.append({"from_px": lo, "to_px": None if math.isinf(hi) else hi,
-                             "pairs": len(b), "mean_drift_px": mean_d, "mean_ratio": ratio,
-                             "formula": f, "ratio_at_least_formula":
-                             None if not b else bool(ratio >= f)})
-            out.append({"setting": s[0], "extractor": e, "pairs": len(nat),
-                        "spearman_drift_m_a": rho, "bins": bins})
-    return out
+SQUARE_SIDE_PX = 160.0
+P14_D_PX = (60.0, 80.0)
+P12_BINS_PX = ((50.0, 70.0), (70.0, math.inf))
+RUN = drift.AfterResultRun(
+    module=MODULE, kind="drift-checks", subset_id=SUBSET, record_kind="drift checks",
+    brief="RECS-7B", protocol_id="Brief RECS-7B: the checks before the declaration",
+    statistics="means and Spearman; not a registered metric", declaration_note=NO_DECLARATION)
 
 
 def run(repo_root, derived_root):
+    """P14 and P12 on the first recording of Part 2."""
     started = time.time()
-    decl, decl_ref = declarations.read(repo_root, drift.TUNED_DECLARATION)
-    res = matching.resolve(repo_root, SUBSET)
-    logger.info("verifying the manifests")
-    verified = matching.verify_manifests_first(
-        repo_root, os.path.dirname(os.path.dirname(res["subset_dir"])))
-    record_path = os.path.join(repo_root, SOURCE[0])
-    with open(record_path, encoding="utf-8") as fp:
-        src = json.load(fp)
-    if src["provisional"] or src["dirty"]:
-        raise ValueError("%s is provisional or from a dirty tree" % SOURCE[0])
-    sha = src["result"]["files_sha256"][SOURCE[2]]
-    tag = SUBSET.replace("/", "_")
-    rows = runfiles.read_csv_gz(os.path.join(derived_root, "recs", SOURCE[1], tag, SOURCE[2]), sha)
+    inputs, rows = drift.read_first_recording(repo_root, derived_root)
     logger.info("%d comparisons", len(rows))
     result = {"label": "the mechanical checks of Brief RECS-7B on fvc2002/DB1_B",
-              "p14": p14(rows), "p12": p12(rows),
-              "formula": {"square_side_px": SIDE,
+              "p14": compute_p14(rows), "p12": compute_p12(rows),
+              "formula": {"square_side_px": SQUARE_SIDE_PX,
                           "square": "the mean of kappa over the eight directions of the grid",
                           "disk": "radius = side / sqrt(pi)"}}
-    code, provisional = extraction.provenance()
-    code["modules"] = {MODULE: corpus.sha256_of(os.path.join(repo_root, MODULE))}
-    sources = {"record": SOURCE[0], "record_sha256": corpus.sha256_of(record_path),
-               "file": SOURCE[2], "content_sha256": sha}
-    out = os.path.join(derived_root, "recs", "drift-checks", tag)
-    partial = out + ".partial"
-    os.makedirs(partial, exist_ok=True)
-    record = {"record": {"kind": "drift checks", "created": datetime.date.today().isoformat(),
-                         "provisional": bool(provisional)},
-              "declaration": None, "declaration_note": NO_DECLARATION, "read_from": decl_ref,
-              "brief": "RECS-7B", "code": code, "sources": sources,
-              "manifests_verified_before_run": verified, "result": result,
-              "wall_seconds": time.time() - started}
-    runfiles.write_json(os.path.join(partial, "record.json"), record)
-    outcome = runfiles.settle(out, partial)
-    rid = "%s-%s-drift-checks-%s" % (datetime.date.today().strftime("%Y%m%d"), tag,
-                                     code["revision"][:7])
-    d = os.path.join(repo_root, "runs", rid)
-    path = os.path.join(d, "results.json")
-    tracked = {"run_id": rid, "dataset_id": SUBSET, "set": src["set"],
-               "protocol_id": "Brief RECS-7B: the checks before the declaration",
-               "declaration": None, "declaration_note": NO_DECLARATION, "read_from": decl_ref,
-               "metric_id": None, "statistics": "means and Spearman; not a registered metric",
-               "code_revision": code["revision"], "dirty": code["dirty"],
-               "provisional": bool(provisional), "seed": None,
-               "n_genuine": src["n_genuine"], "n_impostor": 0, "tools": src["tools"],
-               "manifests_verified_before_run": verified, "sources": sources,
-               "result": result, "wall_seconds": record["wall_seconds"]}
-    if os.path.exists(path):
-        path += " (kept; not replaced)"
-    else:
-        os.makedirs(d, exist_ok=True)
-        runfiles.write_json(path, tracked)
-    logger.info("%s: %s", outcome, out)
-    return outcome, out, record, path
+    output = runfiles.open_output(derived_root, RUN.kind, RUN.subset_id)
+    return drift.publish_after_result(
+        repo_root, drift.AfterResultReport(RUN, inputs, output, result, started))
+
+
+def compute_p14(rows):
+    """For each extractor and d of P14: the controlled hit@1 of each setting,
+    and whether S5 is the highest and S1 and S2 are the two lowest."""
+    return [_compute_p14_cell(rows, extractor, d_px)
+            for extractor, d_px in itertools.product(templates.EXTRACTORS, P14_D_PX)]
+
+
+def _compute_p14_cell(rows, extractor, d_px):
+    displaced_rows = drift.select_displaced_rows(rows, extractor, d_px)
+    hit1 = {setting.name: drift.compute_hit1(
+        drift.select_rows(displaced_rows, setting=setting.name)) for setting in drift.SETTINGS}
+    ordered = sorted(hit1, key=lambda setting_name: (hit1[setting_name], setting_name))
+    return {"extractor": extractor, "d": d_px, "hit1": hit1, "lowest_two": ordered[:2],
+            "highest": ordered[-1], "S5_highest": ordered[-1] == "S5",
+            "S1_S2_lowest": set(ordered[:2]) == {"S1", "S2"}}
+
+
+def compute_p12(rows):
+    """For each setting and extractor of the natural drift: Spearman(drift,
+    m_a), and in the bins of P12 the mean G / m_a against the formula."""
+    return [_compute_p12_cell(rows, setting.name, extractor)
+            for setting, extractor in itertools.product(drift.SETTINGS, templates.EXTRACTORS)]
+
+
+def _compute_p12_cell(rows, setting_name, extractor):
+    natural_rows = drift.select_rows(rows, setting=setting_name, extractor=extractor,
+                                     natural="True")
+    spearman = stats.compute_spearman(
+        np.array([float(row["drift_px"]) for row in natural_rows]),
+        np.array([float(row["true_a"]) for row in natural_rows]))
+    return {"setting": setting_name, "extractor": extractor, "pairs": len(natural_rows),
+            "spearman_drift_m_a": spearman,
+            "bins": [_compute_p12_bin(natural_rows, setting_name, bin_px)
+                     for bin_px in P12_BINS_PX]}
+
+
+def _compute_p12_bin(natural_rows, setting_name, bin_px):
+    lower_px, upper_px = bin_px
+    bin_rows = [row for row in natural_rows
+                if lower_px <= float(row["drift_px"]) < upper_px and int(row["true_a"]) > 0]
+    cell = {"from_px": lower_px, "to_px": None if math.isinf(upper_px) else upper_px,
+            "pairs": len(bin_rows), "mean_drift_px": None, "mean_ratio": None, "formula": None,
+            "ratio_at_least_formula": None}
+    if not bin_rows:
+        return cell
+    mean_drift_px = float(np.mean([float(row["drift_px"]) for row in bin_rows]))
+    ratio = float(np.mean([int(row["G"]) / int(row["true_a"]) for row in bin_rows]))
+    kappa_at_mean_drift = compute_kappa(setting_name, mean_drift_px)
+    cell.update(mean_drift_px=mean_drift_px, mean_ratio=ratio, formula=kappa_at_mean_drift,
+                ratio_at_least_formula=bool(ratio >= kappa_at_mean_drift))
+    return cell
+
+
+def compute_kappa(setting, d_px):
+    return compute_kappa_disk(d_px) if setting == "S2" else compute_kappa_square_mean(d_px)
+
+
+def compute_kappa_square_mean(d_px, square_side_px=SQUARE_SIDE_PX):
+    return float(np.mean(
+        [compute_kappa_square(d_px, psi_deg, square_side_px) for psi_deg in drift.PSI_DEG]))
+
+
+def compute_kappa_square(d_px, psi_deg, square_side_px=SQUARE_SIDE_PX):
+    absolute_cosine, absolute_sine = (abs(math.cos(math.radians(psi_deg))),
+                                      abs(math.sin(math.radians(psi_deg))))
+    return (max(0.0, 1.0 - d_px * absolute_cosine / square_side_px)
+            * max(0.0, 1.0 - d_px * absolute_sine / square_side_px))
+
+
+def compute_kappa_disk(d_px, square_side_px=SQUARE_SIDE_PX):
+    radius_px = square_side_px / math.sqrt(math.pi)
+    relative_distance = d_px / (2.0 * radius_px)
+    if relative_distance >= 1.0:
+        return 0.0
+    return (2.0 / math.pi) * (math.acos(relative_distance) - relative_distance
+                              * math.sqrt(1.0 - relative_distance * relative_distance))

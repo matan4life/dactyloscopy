@@ -5,29 +5,34 @@ from implementation.common import rigid
 from implementation.descriptor import filters
 
 PUBLISHED = (160.0, 9.0, 48.0)
-
-
-def _pair(seed=6, n=40):
-    rng = np.random.default_rng(seed)
-    a = rigid.Minutiae(np.round(rng.uniform(100, 300, (n, 2))), np.round(rng.uniform(0, 360, n)))
-    perm = np.random.default_rng(2).permutation(n)
-    T = (0.0, 17.0, -11.0)
-    b = rigid.Minutiae(rigid.apply(T, a.p)[perm], a.t[perm])
-    return a, b, perm, T
+BASELINE_K = 6
 
 
 def test_each_filter_ranks_every_anchor_pair_and_finds_a_translation():
-    a, b, perm, T = _pair()
-    copy = {int(s): q for q, s in enumerate(perm)}
-    ctx = {"published": PUBLISHED, "tuned": (220.0, 3.5, 48.0), "transform": T,
-           "baseline_k": 6, "random_key": [1, 2, 0, 0]}
+    minutiae_a, minutiae_b, permutation, transform = _make_minutiae_and_copy()
+    copy_of = {int(i): j for j, i in enumerate(permutation)}
+    context = {"published": PUBLISHED, "tuned": (220.0, 3.5, 48.0), "transform": transform,
+               "baseline_k": BASELINE_K, "random_key": [1, 2, 0, 0]}
     first = {}
     for name in filters.FILTERS:
-        rk = filters.ranked(name, a, b, ctx)
-        n = len(rk["anchor_a"])
-        assert n > 0 and len(set(zip(rk["anchor_a"].tolist(), rk["anchor_b"].tolist()))) == n
-        first[name] = copy[int(rk["anchor_a"][0])] == int(rk["anchor_b"][0])
-    assert all(first[k] for k in ("published", "tuned", "oracle", "baseline", "place"))
-    r1 = filters.ranked("random", a, b, ctx)
-    r2 = filters.ranked("random", a, b, ctx)
-    assert np.array_equal(r1["anchor_a"], r2["anchor_a"])
+        ranking = filters.rank_anchor_pairs(name, (minutiae_a, minutiae_b), context)
+        n_ranked = len(ranking["anchor_a"])
+        assert n_ranked > 0 and len(
+            set(zip(ranking["anchor_a"].tolist(), ranking["anchor_b"].tolist()))) == n_ranked
+        first[name] = copy_of[int(ranking["anchor_a"][0])] == int(ranking["anchor_b"][0])
+    assert all(first[filter_name]
+               for filter_name in ("published", "tuned", "oracle", "baseline", "place"))
+    first_random = filters.rank_anchor_pairs("random", (minutiae_a, minutiae_b), context)
+    second_random = filters.rank_anchor_pairs("random", (minutiae_a, minutiae_b), context)
+    assert np.array_equal(first_random["anchor_a"], second_random["anchor_a"])
+
+
+def _make_minutiae_and_copy(seed=6, n_minutiae=40):
+    random_generator = np.random.default_rng(seed)
+    minutiae_a = rigid.Minutiae(np.round(random_generator.uniform(100, 300, (n_minutiae, 2))),
+                                np.round(random_generator.uniform(0, 360, n_minutiae)))
+    permutation = np.random.default_rng(2).permutation(n_minutiae)
+    transform = (0.0, 17.0, -11.0)
+    minutiae_b = rigid.Minutiae(rigid.apply_transform(
+        transform, minutiae_a.positions)[permutation], minutiae_a.directions[permutation])
+    return minutiae_a, minutiae_b, permutation, transform

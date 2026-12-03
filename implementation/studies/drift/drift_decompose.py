@@ -25,33 +25,41 @@ correspondence is not computed: the run did not record the anchor pair of
 the best wrong pair, its e is measured between the centres and not from the
 true correspondence, and no ridge period of the DB1_B pairs is recorded.
 
+The model functions here serve the collapse check, Step 1 and the verdicts.
+
 Outputs: `derived/recs/drift-decompose/fvc2002_DB1_B/` and
 `runs/<date>-fvc2002_DB1_B-drift-decompose-<rev7>/results.json`.
 """
-import datetime
-import json
 import logging
 import math
-import os
+import operator
 import time
+from typing import NamedTuple
 
 import numpy as np
 
-from implementation.common import corpus, declarations, matching, runfiles
-from implementation.extraction import extraction, templates
+from implementation.common import runfiles
 from implementation.studies.drift import drift
 
 logger = logging.getLogger(__name__)
 
+
+class ModelParameters(NamedTuple):
+    """The counts of one recorded comparison for the model of link 3: G,
+    n_a, n_b, p_true and q, each None where the comparison has none."""
+    n_true_pairs: int
+    n_a: int
+    n_b: int
+    p_true: float
+    random_match_probability: float
+
+
 MODULE = "implementation/studies/drift/drift_decompose.py"
-NO_DECLARATION = ("none: a measurement after the result; the sources, the seed and the "
-                  "tolerances are read from the file in read_from")
 SUBSET = "fvc2002/DB1_B"
-SOURCE = ("runs/20261202-fvc2002_DB1_B-drift-controlled-ed36417/results.json",
-          "drift-controlled", "comparisons.csv.gz")
-P_EDGES = tuple(0.1 * k for k in range(11))
+P_MID_EDGES = tuple(0.1 * index for index in range(11))
 MIN_BIN = 30          # comparisons; convention, as drift_collapse
-LF = np.concatenate([[0.0], np.cumsum(np.log(np.arange(1, 4001, dtype=float)))])
+# log k! for k = 0 to 4000
+LOG_FACTORIALS = np.concatenate([[0.0], np.cumsum(np.log(np.arange(1, 4001, dtype=float)))])
 FIELDS = ("pair", "finger", "extractor", "setting", "natural", "d", "psi", "n_a", "n_b", "G",
           "c", "q", "p_true", "mw_obs", "mw_mean", "mw_median", "mt_obs", "mt_mean",
           "mt_median", "P_lo", "P_hi", "hit1")
@@ -59,227 +67,287 @@ NOT_COMPUTED = ("the share of best wrong pairs within one ridge period of the tr
                 "correspondence: the run did not record the anchor pair of the best wrong "
                 "pair, its e is measured between the centres, and no ridge period of the "
                 "DB1_B pairs is recorded")
-
-
-# ------------------------------------------------------------ distributions
-def binom(n, p):
-    """The pmf of Bin(n, p) on 0..n."""
-    if n <= 0:
-        return np.array([1.0])
-    out = np.zeros(n + 1)
-    if p <= 0.0:
-        out[0] = 1.0
-        return out
-    if p >= 1.0:
-        out[n] = 1.0
-        return out
-    k = np.arange(n + 1)
-    return np.exp(LF[n] - LF[k] - LF[n - k] + k * math.log(p) + (n - k) * math.log1p(-p))
-
-
-def cap(pmf, c):
-    if len(pmf) <= c + 1:
-        return pmf
-    out = pmf[:c + 1].copy()
-    out[c] += pmf[c + 1:].sum()
-    return out
-
-
-def max_of(pmf, N):
-    """The pmf and the cdf of the maximum of N independent draws."""
-    F = np.minimum(np.cumsum(pmf), 1.0) ** N
-    return np.diff(np.concatenate([[0.0], F])), F
-
-
-def summary(pm, F):
-    return float((np.arange(len(pm)) * pm).sum()), int(np.argmax(F >= 0.5))
-
-
-def wrong_base(n_a, q):
-    return binom(n_a - 1, q)
-
-
-def true_base(G, n_a, p_true, q):
-    return np.convolve(binom(G - 1, p_true if G >= 2 else 0.0), binom(n_a - G, q))
-
-
-def p_pair(t_pm, w_F):
-    """P(T > W) and P(T >= W) for the pmf of T and the cdf of W, both from 0."""
-    L = max(len(t_pm), len(w_F))
-    t = np.concatenate([t_pm, np.zeros(L - len(t_pm))])
-    w = np.concatenate([w_F, np.ones(L - len(w_F))])
-    below = np.concatenate([[0.0], w[:-1]])
-    return float((t * below).sum()), float((t * w).sum())
-
-
-# ------------------------------------------------------------ one comparison
-def _num(v):
-    return None if v == "" else float(v)
-
-
-def one(r):
-    """The row of one recorded comparison; None for what is not defined."""
-    n_a, n_b, G = int(r["n_a"]), int(r["n_b"]), int(r["G"])
-    c = min(n_a - 1, n_b - 1)
-    tot = int(r["ptrue_total"])
-    p_true = int(r["ptrue_inside"]) / tot if tot else None
-    lam = _num(r["prand_mean"])
-    q = None if lam is None else 1.0 - math.exp(-lam)
-    out = {"pair": int(r["pair"]), "finger": r["finger"], "extractor": r["extractor"],
-           "setting": r["setting"], "natural": r["natural"] == "True", "d": _num(r["d"]),
-           "psi": _num(r["psi"]), "n_a": n_a, "n_b": n_b, "G": G, "c": c, "q": q,
-           "p_true": p_true, "mw_obs": None, "mw_mean": None, "mw_median": None,
-           "mt_obs": None, "mt_mean": None, "mt_median": None, "P_lo": None, "P_hi": None,
-           "hit1": r["rank"] == "1"}
-    if c < 1 or q is None:
-        return out
-    for key, R in (("mw_obs", _num(r["R_wrong"])), ("mt_obs", _num(r["R_true"]))):
-        if R is not None:
-            m = R * c
-            if abs(m - round(m)) > 1e-6:
-                raise ValueError("pair %s: R x c = %r is not a whole count" % (r["pair"], m))
-            out[key] = int(round(m))
-    N_w = n_a * n_b - G
-    if N_w > 0:
-        out["mw_mean"], out["mw_median"] = summary(*max_of(wrong_base(n_a, q), N_w))
-    if G == 0 or (G >= 2 and p_true is None):
-        return out
-    out["mt_mean"], out["mt_median"] = summary(*max_of(true_base(G, n_a, p_true, q), G))
-    t_pm, _ = max_of(cap(true_base(G, n_a, p_true, q), c), G)
-    if N_w > 0:
-        _, w_F = max_of(cap(wrong_base(n_a, q), c), N_w)
-        out["P_lo"], out["P_hi"] = p_pair(t_pm, w_F)
-    else:
-        out["P_lo"] = out["P_hi"] = 1.0
-    return out
-
-
-# ------------------------------------------------------------ tables
-def _groups(rows):
-    out = []
-    for s in drift.SETTINGS:
-        for natural in (False, True):
-            for e in templates.EXTRACTORS:
-                out.append(({"setting": s[0], "natural": natural, "extractor": e},
-                            [r for r in rows if r["setting"] == s[0] and r["natural"] == natural
-                             and r["extractor"] == e]))
-    out.append(({"setting": "all", "natural": "both", "extractor": "both"}, rows))
-    return out
-
-
-def side(rs, obs, mean, median):
-    v = [r for r in rs if r[obs] is not None and r[mean] is not None]
-    if not v:
-        return {"comparisons": 0}
-    return {"comparisons": len(v),
-            "observed_mean": float(np.mean([r[obs] for r in v])),
-            "predicted_mean": float(np.mean([r[mean] for r in v])),
-            "share_above_predicted_median": float(np.mean([r[obs] > r[median] for r in v]))}
-
-
-def calibration(rs):
-    v = [r for r in rs if r["P_lo"] is not None]
-    bins = []
-    for q, (lo, hi) in enumerate(zip(P_EDGES[:-1], P_EDGES[1:])):
-        last = q == len(P_EDGES) - 2
-        b = [r for r in v if lo <= (r["P_lo"] + r["P_hi"]) / 2.0 < hi
-             or (last and (r["P_lo"] + r["P_hi"]) / 2.0 == hi)]
-        cell = {"from": round(lo, 1), "to": round(hi, 1), "comparisons": len(b),
-                "hit1": None, "P_lo_mean": None, "P_hi_mean": None, "within": None}
-        if b:
-            h = float(np.mean([r["hit1"] for r in b]))
-            plo = float(np.mean([r["P_lo"] for r in b]))
-            phi = float(np.mean([r["P_hi"] for r in b]))
-            cell.update(hit1=h, P_lo_mean=plo, P_hi_mean=phi, within=bool(plo <= h <= phi))
-        bins.append(cell)
-    used = [b for b in bins if b["comparisons"] >= MIN_BIN]
-    return {"comparisons": len(v), "bins": bins, "bins_used": len(used),
-            "share_within": (sum(b["within"] for b in used) / len(used)) if used else None}
-
-
-def tables(rows):
-    out = []
-    for head, rs in _groups(rows):
-        out.append(dict(head, comparisons=len(rs), G0=sum(r["G"] == 0 for r in rs),
-                        wrong=side(rs, "mw_obs", "mw_mean", "mw_median"),
-                        true=side(rs, "mt_obs", "mt_mean", "mt_median"),
-                        model=calibration(rs)))
-    return out
-
-
-def spread(cells):
-    parts = [c for c in cells if c["setting"] != "all"]
-    out = []
-    for q in range(len(P_EDGES) - 1):
-        ys = [c["model"]["bins"][q]["hit1"] for c in parts
-              if c["model"]["bins"][q]["comparisons"] >= MIN_BIN]
-        out.append({"from": round(P_EDGES[q], 1), "to": round(P_EDGES[q + 1], 1),
-                    "curves": len(ys), "spread": (max(ys) - min(ys)) if len(ys) >= 2 else None})
-    return out
+MEDIAN_PROBABILITY = 0.5
+WHOLE_COUNT_TOLERANCE = 1e-6   # R x c of a recorded comparison lies this near a whole count
+OBSERVED_RATIOS = (("mw_obs", "R_wrong"), ("mt_obs", "R_true"))   # the observed count: R x c
+RUN = drift.AfterResultRun(
+    module=MODULE, kind="drift-decompose", subset_id=SUBSET, record_kind="drift decomposition",
+    brief="RECS-7", protocol_id="Brief RECS-7: the decomposition of link 3, after the result",
+    statistics="means and binned shares; not a registered metric")
 
 
 # ------------------------------------------------------------ run
 def run(repo_root, derived_root):
+    """The decomposition on the first recording of Part 2."""
     started = time.time()
-    decl, decl_ref = declarations.read(repo_root, drift.TUNED_DECLARATION)
-    res = matching.resolve(repo_root, SUBSET)
-    logger.info("verifying the manifests")
-    verified = matching.verify_manifests_first(
-        repo_root, os.path.dirname(os.path.dirname(res["subset_dir"])))
-    record_path = os.path.join(repo_root, SOURCE[0])
-    with open(record_path, encoding="utf-8") as fp:
-        src = json.load(fp)
-    if src["provisional"] or src["dirty"]:
-        raise ValueError("%s is provisional or from a dirty tree" % SOURCE[0])
-    sha = src["result"]["files_sha256"][SOURCE[2]]
-    tag = SUBSET.replace("/", "_")
-    comps = runfiles.read_csv_gz(os.path.join(derived_root, "recs", SOURCE[1], tag, SOURCE[2]),
-                                 sha)
-    logger.info("%d comparisons", len(comps))
-    rows = [one(r) for r in comps]
-    cells = tables(rows)
-    result = {"label": "the decomposition of the model of link 3, after the result, on "
-                       "fvc2002/DB1_B; nothing fitted",
-              "min_bin": MIN_BIN, "p_edges": [round(x, 1) for x in P_EDGES],
-              "curves": cells, "spread": spread(cells), "not_computed": NOT_COMPUTED,
-              "counts": {"comparisons": len(rows), "G0": sum(r["G"] == 0 for r in rows),
-                         "without_model": sum(r["P_lo"] is None for r in rows)}}
-    code, provisional = extraction.provenance()
-    code["modules"] = {MODULE: corpus.sha256_of(os.path.join(repo_root, MODULE))}
-    out = os.path.join(derived_root, "recs", "drift-decompose", tag)
-    partial = out + ".partial"
-    os.makedirs(partial, exist_ok=True)
-    result["files_sha256"] = {"decompose.csv.gz": runfiles.write_csv_gz(
-        os.path.join(partial, "decompose.csv.gz"), FIELDS, rows)}
-    sources = {"record": SOURCE[0], "record_sha256": corpus.sha256_of(record_path),
-               "file": SOURCE[2], "content_sha256": sha}
-    record = {"record": {"kind": "drift decomposition",
-                         "created": datetime.date.today().isoformat(),
-                         "provisional": bool(provisional)},
-              "declaration": None, "declaration_note": NO_DECLARATION, "read_from": decl_ref,
-              "brief": "RECS-7", "code": code, "sources": sources,
-              "manifests_verified_before_run": verified, "result": result,
-              "wall_seconds": time.time() - started}
-    runfiles.write_json(os.path.join(partial, "record.json"), record)
-    outcome = runfiles.settle(out, partial)
-    rid = "%s-%s-drift-decompose-%s" % (datetime.date.today().strftime("%Y%m%d"), tag,
-                                        code["revision"][:7])
-    d = os.path.join(repo_root, "runs", rid)
-    path = os.path.join(d, "results.json")
-    tracked = {"run_id": rid, "dataset_id": SUBSET, "set": src["set"],
-               "protocol_id": "Brief RECS-7: the decomposition of link 3, after the result",
-               "declaration": None, "declaration_note": NO_DECLARATION, "read_from": decl_ref,
-               "metric_id": None, "statistics": "means and binned shares; not a registered "
-                                                "metric",
-               "code_revision": code["revision"], "dirty": code["dirty"],
-               "provisional": bool(provisional), "seed": None,
-               "n_genuine": src["n_genuine"], "n_impostor": 0, "tools": src["tools"],
-               "manifests_verified_before_run": verified, "sources": sources,
-               "result": result, "wall_seconds": record["wall_seconds"]}
-    if os.path.exists(path):
-        path += " (kept; not replaced)"
-    else:
-        os.makedirs(d, exist_ok=True)
-        runfiles.write_json(path, tracked)
-    logger.info("%s: %s", outcome, out)
-    return outcome, out, record, path
+    inputs, comparisons = drift.read_first_recording(repo_root, derived_root)
+    logger.info("%d comparisons", len(comparisons))
+    rows = [build_decomposition_row(comparison) for comparison in comparisons]
+    result = _build_result(rows)
+    output = runfiles.open_output(derived_root, RUN.kind, RUN.subset_id)
+    result["files_sha256"] = runfiles.write_tables(output, {"decompose.csv.gz": (FIELDS, rows)})
+    return drift.publish_after_result(
+        repo_root, drift.AfterResultReport(RUN, inputs, output, result, started))
+
+
+def _build_result(rows):
+    cells = build_tables(rows)
+    return {"label": "the decomposition of the model of link 3, after the result, on "
+                     "fvc2002/DB1_B; nothing fitted",
+            "min_bin": MIN_BIN, "p_edges": [round(edge, 1) for edge in P_MID_EDGES],
+            "curves": cells, "spread": compute_spread(cells), "not_computed": NOT_COMPUTED,
+            "counts": {"comparisons": len(rows), "G0": drift.count_without_true_pairs(rows),
+                       "without_model": sum(row["P_lo"] is None for row in rows)}}
+
+
+# ------------------------------------------------------------ one comparison
+def build_decomposition_row(comparison):
+    """The row of one recorded comparison; None for what is not defined."""
+    parameters = read_model_parameters(comparison)
+    count_cap = compute_count_cap(parameters)
+    row = _start_row(comparison, parameters, count_cap)
+    if count_cap < 1 or parameters.random_match_probability is None:
+        return row
+    check_whole_counts(comparison, count_cap)
+    row.update(read_observed_counts(comparison, count_cap))
+    n_wrong_pairs = count_wrong_pairs(parameters)
+    if n_wrong_pairs > 0:
+        row["mw_mean"], row["mw_median"] = summarise(*compute_max_distribution(
+            compute_wrong_base_pmf(parameters), n_wrong_pairs))
+    if not has_true_side(parameters):
+        return row
+    row["mt_mean"], row["mt_median"] = summarise(*compute_max_distribution(
+        compute_true_base_pmf(parameters), parameters.n_true_pairs))
+    row["P_lo"], row["P_hi"] = compute_model_p_lo_and_p_hi(parameters)
+    return row
+
+
+def read_model_parameters(comparison):
+    """The ModelParameters of one recorded comparison."""
+    p_rand = drift.parse_number(comparison["prand_mean"])
+    return ModelParameters(int(comparison["G"]), int(comparison["n_a"]), int(comparison["n_b"]),
+                           read_p_true(comparison), compute_random_match_probability(p_rand))
+
+
+def read_p_true(comparison):
+    """ptrue_inside / ptrue_total of a recorded comparison; None without
+    true neighbour pairs."""
+    total = int(comparison["ptrue_total"])
+    return int(comparison["ptrue_inside"]) / total if total else None
+
+
+def compute_random_match_probability(p_rand):
+    """q = 1 - exp(-p_rand); None without p_rand."""
+    return None if p_rand is None else 1.0 - math.exp(-p_rand)
+
+
+def _start_row(comparison, parameters, count_cap):
+    return dict(drift.read_comparison_head(comparison), finger=comparison["finger"],
+                n_a=parameters.n_a, n_b=parameters.n_b, G=parameters.n_true_pairs, c=count_cap,
+                q=parameters.random_match_probability, p_true=parameters.p_true, mw_obs=None,
+                mw_mean=None, mw_median=None, mt_obs=None, mt_mean=None, mt_median=None,
+                P_lo=None, P_hi=None, hit1=comparison["rank"] == "1")
+
+
+def check_whole_counts(comparison, count_cap):
+    """Refuse a recorded R whose R x c is not a whole count."""
+    for _, ratio_field in OBSERVED_RATIOS:
+        match_ratio = drift.parse_number(comparison[ratio_field])
+        if match_ratio is None:
+            continue
+        count = match_ratio * count_cap
+        if abs(count - round(count)) > WHOLE_COUNT_TOLERANCE:
+            raise ValueError("pair %s: R x c = %r is not a whole count"
+                             % (comparison["pair"], count))
+
+
+def read_observed_counts(comparison, count_cap):
+    """{mw_obs, mt_obs}: the recorded R x c rounded, of the best wrong and the
+    best true anchor pair that the comparison recorded."""
+    counts = {}
+    for key, ratio_field in OBSERVED_RATIOS:
+        match_ratio = drift.parse_number(comparison[ratio_field])
+        if match_ratio is not None:
+            counts[key] = int(round(match_ratio * count_cap))
+    return counts
+
+
+def compute_model_p_lo_and_p_hi(parameters):
+    """(P_lo, P_hi) of the exact-count model of the ModelParameters, both
+    counts capped at c; (None, None) where the model is not defined."""
+    if not is_model_defined(parameters):
+        return None, None
+    count_cap = compute_count_cap(parameters)
+    true_pmf, _ = compute_capped_true_max(parameters, count_cap)
+    if count_wrong_pairs(parameters) <= 0:
+        return 1.0, 1.0
+    _, wrong_cdf = compute_capped_wrong_max(parameters, count_cap)
+    return compute_p_lo_and_p_hi(true_pmf, wrong_cdf)
+
+
+def is_model_defined(parameters):
+    return (parameters.random_match_probability is not None
+            and compute_count_cap(parameters) >= 1 and has_true_side(parameters))
+
+
+def compute_count_cap(parameters):
+    """c = min(n_a - 1, n_b - 1)."""
+    return min(parameters.n_a - 1, parameters.n_b - 1)
+
+
+def has_true_side(parameters):
+    """Whether the true side has a model: G > 0, and p_true when G >= 2."""
+    return parameters.n_true_pairs != 0 and not (parameters.n_true_pairs >= 2
+                                                 and parameters.p_true is None)
+
+
+def compute_capped_true_max(parameters, count_cap):
+    """The pmf and the cdf of the maximum of the true side, capped at c."""
+    return compute_max_distribution(cap(compute_true_base_pmf(parameters), count_cap),
+                                    parameters.n_true_pairs)
+
+
+def compute_capped_wrong_max(parameters, count_cap):
+    """The pmf and the cdf of the maximum of the wrong side, capped at c."""
+    return compute_max_distribution(cap(compute_wrong_base_pmf(parameters), count_cap),
+                                    count_wrong_pairs(parameters))
+
+
+def count_wrong_pairs(parameters):
+    """N_w = n_a n_b - G."""
+    return parameters.n_a * parameters.n_b - parameters.n_true_pairs
+
+
+# ------------------------------------------------------------ distributions
+def compute_wrong_base_pmf(parameters):
+    """Bin(n_a - 1, q)."""
+    return compute_binomial_pmf(parameters.n_a - 1, parameters.random_match_probability)
+
+
+def compute_true_base_pmf(parameters):
+    """Bin(G - 1, p_true) + Bin(n_a - G, q); p_true counts only when G >= 2."""
+    n_true_pairs = parameters.n_true_pairs
+    return np.convolve(
+        compute_binomial_pmf(n_true_pairs - 1,
+                             parameters.p_true if n_true_pairs >= 2 else 0.0),
+        compute_binomial_pmf(parameters.n_a - n_true_pairs,
+                             parameters.random_match_probability))
+
+
+def compute_binomial_pmf(n_trials, probability):
+    """The pmf of Bin(n, p) on 0..n."""
+    if n_trials <= 0:
+        return np.array([1.0])
+    pmf = np.zeros(n_trials + 1)
+    if probability <= 0.0:
+        pmf[0] = 1.0
+        return pmf
+    if probability >= 1.0:
+        pmf[n_trials] = 1.0
+        return pmf
+    successes = np.arange(n_trials + 1)
+    return np.exp(LOG_FACTORIALS[n_trials] - LOG_FACTORIALS[successes]
+                  - LOG_FACTORIALS[n_trials - successes] + successes * math.log(probability)
+                  + (n_trials - successes) * math.log1p(-probability))
+
+
+def cap(pmf, count_cap):
+    if len(pmf) <= count_cap + 1:
+        return pmf
+    out = pmf[:count_cap + 1].copy()
+    out[count_cap] += pmf[count_cap + 1:].sum()
+    return out
+
+
+def compute_max_distribution(pmf, n_draws):
+    """The pmf and the cdf of the maximum of N independent draws."""
+    cdf = np.minimum(np.cumsum(pmf), 1.0) ** n_draws
+    return np.diff(np.concatenate([[0.0], cdf])), cdf
+
+
+def summarise(pmf, cdf):
+    """The mean and the median of a distribution on 0, 1, ..."""
+    return float((np.arange(len(pmf)) * pmf).sum()), int(np.argmax(cdf >= MEDIAN_PROBABILITY))
+
+
+def compute_p_lo_and_p_hi(true_pmf, wrong_cdf):
+    """P(T > W) and P(T >= W) for the pmf of T and the cdf of W, both from 0."""
+    length = max(len(true_pmf), len(wrong_cdf))
+    true_padded = np.concatenate([true_pmf, np.zeros(length - len(true_pmf))])
+    wrong_padded = np.concatenate([wrong_cdf, np.ones(length - len(wrong_cdf))])
+    below = np.concatenate([[0.0], wrong_padded[:-1]])
+    return float((true_padded * below).sum()), float((true_padded * wrong_padded).sum())
+
+
+# ------------------------------------------------------------ tables
+def build_tables(rows):
+    """One cell per curve: both sides and the calibration of the model."""
+    return [dict(head, comparisons=len(curve_rows), G0=drift.count_without_true_pairs(curve_rows),
+                 wrong=summarise_side(curve_rows, "mw"), true=summarise_side(curve_rows, "mt"),
+                 model=compute_calibration(curve_rows))
+            for head, curve_rows in drift.group_curve_rows(rows, operator.itemgetter("natural"))]
+
+
+def summarise_side(curve_rows, side):
+    """The observed and the predicted mean of one side ("mw" or "mt"), and
+    the share of observed counts above the predicted median."""
+    usable = [row for row in curve_rows
+              if row[side + "_obs"] is not None and row[side + "_mean"] is not None]
+    if not usable:
+        return {"comparisons": 0}
+    return {"comparisons": len(usable),
+            "observed_mean": float(np.mean([row[side + "_obs"] for row in usable])),
+            "predicted_mean": float(np.mean([row[side + "_mean"] for row in usable])),
+            "share_above_predicted_median": float(
+                np.mean([row[side + "_obs"] > row[side + "_median"] for row in usable]))}
+
+
+def compute_calibration(curve_rows):
+    """hit@1 in the bins of P_mid, and the share of bins with MIN_BIN
+    comparisons whose hit@1 lies in [mean P_lo, mean P_hi]."""
+    usable = [row for row in curve_rows if row["P_lo"] is not None]
+    bins = [_compute_calibration_bin(usable, bin_index)
+            for bin_index in range(len(P_MID_EDGES) - 1)]
+    used = [bin_cell for bin_cell in bins if bin_cell["comparisons"] >= MIN_BIN]
+    return {"comparisons": len(usable), "bins": bins, "bins_used": len(used), "share_within": (
+        sum(bin_cell["within"] for bin_cell in used) / len(used)) if used else None}
+
+
+def _compute_calibration_bin(usable, bin_index):
+    lower, upper = P_MID_EDGES[bin_index], P_MID_EDGES[bin_index + 1]
+    is_last = bin_index == len(P_MID_EDGES) - 2
+    bin_rows = [row for row in usable
+                if lower <= compute_p_mid(row["P_lo"], row["P_hi"]) < upper
+                or (is_last and compute_p_mid(row["P_lo"], row["P_hi"]) == upper)]
+    cell = {"from": round(lower, 1), "to": round(upper, 1), "comparisons": len(bin_rows),
+            "hit1": None, "P_lo_mean": None, "P_hi_mean": None, "within": None}
+    if bin_rows:
+        cell.update(_measure_calibration_bin(bin_rows))
+    return cell
+
+
+def compute_p_mid(p_lo, p_hi):
+    """(P_lo + P_hi) / 2."""
+    return (p_lo + p_hi) / 2.0
+
+
+def _measure_calibration_bin(bin_rows):
+    hit1 = float(np.mean([row["hit1"] for row in bin_rows]))
+    p_lo = float(np.mean([row["P_lo"] for row in bin_rows]))
+    p_hi = float(np.mean([row["P_hi"] for row in bin_rows]))
+    return {"hit1": hit1, "P_lo_mean": p_lo, "P_hi_mean": p_hi,
+            "within": bool(p_lo <= hit1 <= p_hi)}
+
+
+def compute_spread(cells):
+    """For each bin of P_mid, max - min of hit@1 over the curves with
+    MIN_BIN comparisons in it."""
+    parts = [cell for cell in cells if cell["setting"] != "all"]
+    out = []
+    for bin_index in range(len(P_MID_EDGES) - 1):
+        hits = [cell["model"]["bins"][bin_index]["hit1"] for cell in parts
+                if cell["model"]["bins"][bin_index]["comparisons"] >= MIN_BIN]
+        out.append(
+            {"from": round(P_MID_EDGES[bin_index], 1), "to": round(P_MID_EDGES[bin_index + 1], 1),
+             "curves": len(hits), "spread": (max(hits) - min(hits)) if len(hits) >= 2 else None})
+    return out

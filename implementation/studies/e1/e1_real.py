@@ -15,269 +15,411 @@ Outputs: `derived/recs/e1-real/<subset>/` and
 `runs/<date>-<subset>-E1-real-<rev7>/results.json`.
 """
 import datetime
+import itertools
 import json
 import logging
 import os
 import time
+from typing import NamedTuple
 
 import numpy as np
 
-from implementation.common import corpus, declarations, matching, pool, rigid, runfiles, stats
+from implementation.common import corpus, declarations, pool, rigid, runfiles, stats
 from implementation.descriptor import descriptor, trial, truth
-from implementation.extraction import extraction, templates
+from implementation.extraction import templates
 from implementation.studies.e1 import e1
 
 logger = logging.getLogger(__name__)
 
 MODULE = "implementation/studies/e1/e1_real.py"
 MODULES = ("implementation/descriptor/descriptor.py", "implementation/studies/e1/e1.py", MODULE)
-SUBSETS = ("fvc2002/DB1_B",)
-SERIAL_VAR = "E1_REAL_SERIAL"
+SERIAL_VARIABLE = "E1_REAL_SERIAL"
 TAUS = ("delta", "5", "12")
+TERCILES = (1, 2, 3)
 ROW_FIELDS = ("a", "b", "finger", "extractor", "region", "angle", "tau", "main_set",
               "provenance", "tercile", "disputed", "n_a", "n_b", "G", "rank")
 _JOB = {}
+INTERVAL_LOW_PERCENT = 2.5    # the 95 % percentile interval of the bootstrap
+INTERVAL_HIGH_PERCENT = 97.5
+N_DISPUTED_PAIRS = 7          # [real_pairs]: 7 disputed pairs, 5 with 110_6 and 2 with 103_6
+DISPUTED_BY_B = {"110_6.tif": 5, "103_6.tif": 2}
 
 
-def disputed_pairs(diagnose):
-    """The main-set pairs whose alignment the image test disputed: the rows of
-    versus_attempt_3 in the main set whose `near` is neither the image's
-    choice nor both."""
-    return sorted((r["a"], r["b"]) for r in diagnose["versus_attempt_3"]["rows"]
-                  if r["main_set"] and r["near"] not in ("the image's choice", "both"))
+class StepSources(NamedTuple):
+    """What step 6 reads: the sources of E1, the record of the E1 trials,
+    and the pairs that the image test disputed, with the path of its file."""
+    common: e1.Sources
+    e1_record: dict
+    diagnose_path: str
+    disputed: list
 
 
-def rank_of(out, true):
-    t = set(true)
-    for q, (i, j) in enumerate(zip(out["anchor_a"], out["anchor_b"])):
-        if (int(i), int(j)) in t:
-            return q + 1
-    return None
+class Comparisons(NamedTuple):
+    """The pairs with a ground truth, the row of each comparison, the A3
+    differences of the main set by (extractor, region), and the drift of the
+    centre of each pair."""
+    pair_indices: list
+    rows: list
+    a3: dict
+    drift: list
 
 
-def _task(k):
-    """Every variant and tau of one pair and both extractors."""
-    rec = _JOB["records"][k]
-    a, b = rec["a"], rec["b"]
-    prm, variants = _JOB["params"], _JOB["variants"]
-    side, tol_d, tol_a = prm
-    rows, a3, drift = [], {}, {}
-    for e in templates.EXTRACTORS:
-        A, B = _JOB["images"][a][e]["all"], _JOB["images"][b][e]["all"]
-        lists = _JOB["lists"][str(k)][e]
-        for region, angle in variants:
-            out = descriptor.compare(A, B, region, angle, side, tol_d, tol_a)
-            da = descriptor.describe(A, region, angle, side)
-            db = descriptor.describe(B, region, angle, side)
-            for tau in TAUS:
-                true = (truth.true_anchors(lists[tau], da["region_minutiae"],
-                                           db["region_minutiae"])
-                        if out["anchor_pairs_defined"] else [])
-                rows.append({"a": a, "b": b, "finger": corpus.finger_of(a), "extractor": e,
-                             "region": region, "angle": angle, "tau": tau,
-                             "main_set": bool(rec.get("main_set")),
-                             "provenance": rec["provenance"], "tercile": rec.get("tercile"),
-                             "disputed": (a, b) in _JOB["disputed"],
-                             "n_a": len(da["region_minutiae"]),
-                             "n_b": len(db["region_minutiae"]), "G": len(true),
-                             "rank": rank_of(out, true)})
-                if tau == "delta" and angle == "from_minutia_direction":
-                    a3[(e, region)] = truth.a3_differences(da, db, true)
-            if (region, angle) == variants[0]:
-                ca = rigid.apply(rec["transform"], da["centre"][None])[0]
-                drift[e] = float(np.hypot(*(ca - db["centre"])))
-    return rows, a3, drift
+class PairVariant(NamedTuple):
+    pair_index: int
+    extractor: str
+    variant: tuple
 
 
-def p7(rows, joint, fingers, idx):
-    """hit@20 of the real main-set pairs minus that of the joint condition,
-    with one bootstrap draw of the fingers for both."""
-    fid = {f: q for q, f in enumerate(fingers)}
-    n = len(fingers)
+class Descriptions(NamedTuple):
+    """The comparison of a pair in one variant, and the descriptions of a and b."""
+    comparison: dict
+    description_a: dict
+    description_b: dict
 
-    def per_finger(rs):
-        h = stats.hits(rs, 20)
-        f = np.array([fid[r["finger"]] for r in rs], int)
-        return (np.bincount(f, weights=h, minlength=n),
-                np.bincount(f, minlength=n).astype(float), float(h.mean()))
-    s1, n1, m1 = per_finger(rows)
-    s2, n2, m2 = per_finger(joint)
-    boot = (s1[idx].sum(1) / np.maximum(n1[idx].sum(1), 1)
-            - s2[idx].sum(1) / np.maximum(n2[idx].sum(1), 1))
-    lo, hi = float(np.percentile(boot, 2.5)), float(np.percentile(boot, 97.5))
-    return {"real_hit20": m1, "joint_hit20": m2, "difference": m1 - m2, "lo": lo, "hi": hi,
-            "holds": lo <= 0.0}
+
+class Cell(NamedTuple):
+    region: str
+    angle: str
+    extractor: str
 
 
 def run(repo_root, subset_id, derived_root):
-    if subset_id not in SUBSETS:
-        raise ValueError("%s: E1 runs on %s only (Brief RECS-3)" % (subset_id, ", ".join(SUBSETS)))
+    """Step 6 on `subset_id`: (outcome, output_dir, record, tracked)."""
+    e1.check_subset(subset_id)
     started = time.time()
-    decl, decl_ref = declarations.read(repo_root, e1.DECLARATION)
-    res = matching.resolve(repo_root, subset_id)
-    logger.info("verifying the manifests")
-    verified = matching.verify_manifests_first(
-        repo_root, os.path.dirname(os.path.dirname(res["subset_dir"])))
-    expected = res["checksum_list"].pop("expected")
-    e0 = runfiles.read_ground_truth(derived_root, subset_id)
-    if e0["record_sha256"] != decl["levels"]["e0_record_sha256"]:
-        raise ValueError("the E0 record is not the one the declaration names")
-    e1_dir = os.path.join(derived_root, "recs", "e1", subset_id.replace("/", "_"))
-    with open(os.path.join(e1_dir, "record.json"), encoding="utf-8") as fp:
-        e1_rec = json.load(fp)
-    if e1_rec["declaration"]["sha256"] != decl_ref["sha256"]:
-        raise ValueError("the E1 trials were run under another declaration")
-    if e1_rec["result"]["stops"]:
-        raise ValueError("the E1 trials stopped: %s" % e1_rec["result"]["stops"])
-    loaded = {e: templates.load_input(derived_root, subset_id, e) for e in templates.EXTRACTORS}
-    inputs = {e: loaded[e][2] for e in templates.EXTRACTORS}
-    for e in templates.EXTRACTORS:
-        if inputs[e]["templates_sha256"] != e0["record"]["inputs"][e]["templates_sha256"]:
-            raise ValueError("%s: the templates differ from those of the E0 run" % e)
-    names = sorted(expected)
-    images = templates.load_images({e: loaded[e][0] for e in templates.EXTRACTORS}, names)
-    genuine = matching.read_index(res["index"]["MFR"]["path"])
-    pairs = [tuple(p) for p in genuine if expected[p[0]] != expected[p[1]]]
-    for k, (rec, p) in enumerate(zip(e0["pairs"], pairs)):
-        if (rec["a"], rec["b"]) != p:
-            raise ValueError("pairs.json row %d is not the pair of the index" % k)
-    diag_path = os.path.join(derived_root, "recs", "diagnose", subset_id.replace("/", "_"),
-                             "diagnose.json")
-    with open(diag_path, encoding="utf-8") as fp:
-        disputed = disputed_pairs(json.load(fp))
-    with_b = {"110_6.tif": sum("110_6.tif" in p for p in disputed),
-              "103_6.tif": sum("103_6.tif" in p for p in disputed)}
-    if len(disputed) != 7 or with_b != {"110_6.tif": 5, "103_6.tif": 2}:
-        raise ValueError("the disputed pairs are not those of the declaration: %s" % disputed)
+    declaration, declaration_file = declarations.read(repo_root, e1.DECLARATION)
+    context = runfiles.RunContext(repo_root, subset_id, derived_root, declaration,
+                                  declaration_file, started)
+    sources = read_sources(context)
+    comparisons = compare_pairs(declaration, sources)
+    analysis = analyse(context, sources, comparisons)
+    record = build_record(context, sources)
+    output = runfiles.open_output(context.derived_root, "e1-real", context.subset_id)
+    rows_sha256 = runfiles.write_gzip_csv(os.path.join(output.partial_dir, "rows.csv.gz"),
+                                          ROW_FIELDS, comparisons.rows)
+    record["result"] = dict(count_pairs(sources, comparisons), rows_csv_sha256=rows_sha256,
+                            **analysis)
+    outcome = runfiles.settle_timed_record(output, record, context.started)
+    tracked = write_tracked(repo_root, record)
+    logger.info("%s: %s", outcome, output.output_dir)
+    return outcome, output.output_dir, record, tracked
 
-    prm = trial.params(decl)
-    variants = [tuple(v) for v in decl["scope"]["variants"]]
-    ks = [k for k, rec in enumerate(e0["pairs"]) if rec["provenance"]]
+
+# ------------------------------------------------------------ the sources
+def read_sources(context):
+    """The subset, the E0 run, the E1 trials, the templates and the pairs
+    that the image test disputed, each checked."""
+    resolved, verified, expected = templates.resolve_and_verify(context.repo_root,
+                                                                context.subset_id)
+    e0 = trial.read_e0(context)
+    e1_record = read_e1_record(context)
+    directories, inputs = templates.load_checked_inputs(context.derived_root, context.subset_id,
+                                                        e0)
+    names = sorted(expected)
+    images = templates.load_images(directories, names)
+    templates.read_genuine_pairs(resolved, expected, e0)
+    diagnose_path, disputed = read_disputed_pairs(context)
+    return StepSources(e1.Sources(resolved, verified, names, e0, inputs, images), e1_record,
+                       diagnose_path, disputed)
+
+
+def read_e1_record(context):
+    """The record of the E1 trials: of this declaration, and without a stop."""
+    with open(locate_e1_record(context), encoding="utf-8") as file:
+        e1_record = json.load(file)
+    if e1_record["declaration"]["sha256"] != context.declaration_file["sha256"]:
+        raise ValueError("the E1 trials were run under another declaration")
+    if e1_record["result"]["stops"]:
+        raise ValueError("the E1 trials stopped: %s" % e1_record["result"]["stops"])
+    return e1_record
+
+
+def locate_e1_record(context):
+    return os.path.join(runfiles.locate_output_dir(context.derived_root, "e1", context.subset_id),
+                        "record.json")
+
+
+def read_disputed_pairs(context):
+    """The path of the diagnosis and the pairs it disputes, which must be
+    those of the declaration."""
+    diagnose_path = os.path.join(
+        runfiles.locate_output_dir(context.derived_root, "diagnose", context.subset_id),
+        "diagnose.json")
+    with open(diagnose_path, encoding="utf-8") as file:
+        disputed = find_disputed_pairs(json.load(file))
+    counts_by_b = {name_b: sum(name_b in pair for pair in disputed) for name_b in DISPUTED_BY_B}
+    if len(disputed) != N_DISPUTED_PAIRS or counts_by_b != DISPUTED_BY_B:
+        raise ValueError("the disputed pairs are not those of the declaration: %s" % disputed)
+    return diagnose_path, disputed
+
+
+def find_disputed_pairs(diagnose):
+    """The main-set pairs whose alignment the image test disputed: the rows of
+    versus_attempt_3 in the main set whose `near` is neither the image's
+    choice nor both."""
+    return sorted((row["a"], row["b"]) for row in diagnose["versus_attempt_3"]["rows"]
+                  if row["main_set"] and row["near"] not in ("the image's choice", "both"))
+
+
+# ------------------------------------------------------------ the comparisons
+def compare_pairs(declaration, sources):
+    """Every variant and tau of each pair with a ground truth, in the pool."""
+    e0 = sources.common.e0
+    parameters = trial.read_descriptor_parameters(declaration)
+    variants = e1.list_variants(declaration)
+    pair_indices = [pair_index for pair_index, pair_record in enumerate(e0["pairs"])
+                    if pair_record["provenance"]]
     _JOB.clear()
-    _JOB.update(records=e0["pairs"], lists=e0["true_pairs"], images=images, params=prm,
-                variants=variants, disputed=set(disputed))
-    rows, a3, drift = [], {}, []
+    _JOB.update(records=e0["pairs"], lists=e0["true_pairs"], images=sources.common.images,
+                params=parameters, variants=variants, disputed=set(sources.disputed))
+    comparisons = Comparisons(pair_indices, [], {}, [])
     try:
-        for k, (r, d3, dr) in zip(ks, pool.run(ks, _task, SERIAL_VAR)):
-            rows.extend(r)
-            for key, v in d3.items():
-                if e0["pairs"][k].get("main_set"):
-                    a3.setdefault(key, []).extend(v)
-            drift.append({"a": e0["pairs"][k]["a"], "b": e0["pairs"][k]["b"],
-                          "main_set": bool(e0["pairs"][k].get("main_set")), **dr})
+        for pair_index, pair_output in zip(
+                pair_indices, pool.run(pair_indices, _run_pair_task, SERIAL_VARIABLE)):
+            collect_pair_output(comparisons, e0["pairs"][pair_index], pair_output)
     finally:
         _JOB.clear()
-    logger.info("%d pairs with a ground truth, %d rows", len(ks), len(rows))
+    logger.info("%d pairs with a ground truth, %d rows", len(pair_indices),
+                len(comparisons.rows))
+    return comparisons
 
-    stops = []
-    tol = e0["record"]["result"]["tolerance"]
+
+def collect_pair_output(comparisons, pair_record, pair_output):
+    """Adds the rows, the A3 differences of a main-set pair and the drift of
+    one pair to `comparisons`."""
+    pair_rows, pair_a3, pair_drift = pair_output
+    comparisons.rows.extend(pair_rows)
+    if pair_record.get("main_set"):
+        for key, differences in pair_a3.items():
+            comparisons.a3.setdefault(key, []).extend(differences)
+    comparisons.drift.append({"a": pair_record["a"], "b": pair_record["b"],
+                              "main_set": bool(pair_record.get("main_set")), **pair_drift})
+
+
+def _run_pair_task(pair_index):
+    """Every variant and tau of one pair and both extractors."""
+    rows, a3, drift = [], {}, {}
+    for extractor, variant in itertools.product(templates.EXTRACTORS, _JOB["variants"]):
+        variant_rows, differences, drift_px = _compare_pair_variant(
+            PairVariant(pair_index, extractor, variant))
+        rows.extend(variant_rows)
+        if differences is not None:
+            a3[(extractor, variant[0])] = differences
+        if drift_px is not None:
+            drift[extractor] = drift_px
+    return rows, a3, drift
+
+
+def _compare_pair_variant(task):
+    """The row of each tau, the A3 differences of from_minutia_direction at
+    tau = delta, and the drift of the centre in the first variant."""
+    pair_record = _JOB["records"][task.pair_index]
+    descriptions = _describe_pair(pair_record, task)
+    true_pairs = _JOB["lists"][str(task.pair_index)][task.extractor]
+    head = _describe_row(pair_record, task, descriptions)
+    rows, differences = [], None
+    for tau in TAUS:
+        true_anchor_pairs = (truth.find_true_anchor_pairs(
+            true_pairs[tau], descriptions.description_a["region_minutiae"],
+            descriptions.description_b["region_minutiae"])
+                             if descriptions.comparison["anchor_pairs_defined"] else [])
+        rows.append(dict(head, tau=tau, G=len(true_anchor_pairs), rank=find_true_anchor_rank(
+            descriptions.comparison, true_anchor_pairs)))
+        if tau == "delta" and task.variant[1] == "from_minutia_direction":
+            differences = truth.compute_a3_differences(
+                descriptions.description_a, descriptions.description_b, true_anchor_pairs)
+    drift_px = (measure_drift(pair_record["transform"], descriptions)
+                if task.variant == _JOB["variants"][0] else None)
+    return rows, differences, drift_px
+
+
+def _describe_pair(pair_record, task):
+    square_side_px, distance_tolerance_px, angle_tolerance_deg = _JOB["params"]
+    region, angle = task.variant
+    minutiae_a = _JOB["images"][pair_record["a"]][task.extractor]["all"]
+    minutiae_b = _JOB["images"][pair_record["b"]][task.extractor]["all"]
+    comparison = descriptor.compare(minutiae_a, minutiae_b, region, angle, square_side_px,
+                                    distance_tolerance_px, angle_tolerance_deg)
+    return Descriptions(comparison, descriptor.describe(minutiae_a, region, angle, square_side_px),
+                        descriptor.describe(minutiae_b, region, angle, square_side_px))
+
+
+def _describe_row(pair_record, task, descriptions):
+    """The columns of a row that do not depend on tau."""
+    name_a, name_b = pair_record["a"], pair_record["b"]
+    return {"a": name_a, "b": name_b, "finger": corpus.parse_finger(name_a),
+            "extractor": task.extractor, "region": task.variant[0], "angle": task.variant[1],
+            "main_set": bool(pair_record.get("main_set")),
+            "provenance": pair_record["provenance"], "tercile": pair_record.get("tercile"),
+            "disputed": (name_a, name_b) in _JOB["disputed"],
+            "n_a": len(descriptions.description_a["region_minutiae"]),
+            "n_b": len(descriptions.description_b["region_minutiae"])}
+
+
+def find_true_anchor_rank(comparison, true_anchor_pairs):
+    true_set = set(true_anchor_pairs)
+    for position, (i, j) in enumerate(zip(comparison["anchor_a"], comparison["anchor_b"])):
+        if (int(i), int(j)) in true_set:
+            return position + 1
+    return None
+
+
+def measure_drift(transform, descriptions):
+    """The distance from T(c_a) to c_b."""
+    moved_centre_a = rigid.apply_transform(transform,
+                                           descriptions.description_a["centre"][None])[0]
+    return float(np.hypot(*(moved_centre_a - descriptions.description_b["centre"])))
+
+
+# ------------------------------------------------------------ the analysis
+def analyse(context, sources, comparisons):
+    """The A3 gate, the tables of the variants, P7 and the drift of the centre."""
+    declaration = context.declaration
+    gate, stops = check_a3_gate(comparisons.a3, sources.common.e0["record"]["result"]["tolerance"])
+    bootstrap = e1.draw_bootstrap(declaration, sources.common.names)
+    rank_cutoffs = e1.read_rank_cutoffs(declaration)
+    trials = trial.read_trials(os.path.join(
+        runfiles.locate_output_dir(context.derived_root, "e1", context.subset_id),
+        "trials.csv.gz"))
+    cells = [Cell(region, angle, extractor) for (region, angle), extractor
+             in itertools.product(e1.list_variants(declaration), templates.EXTRACTORS)]
+    tables = [dict(cell._asdict(), **build_table(select_cell_rows(comparisons.rows, cell),
+                                                 bootstrap, rank_cutoffs)) for cell in cells]
+    p7_cells = [dict(compute_p7(select_main_delta_rows(select_cell_rows(comparisons.rows, cell)),
+                                select_joint_rows(trials, cell), bootstrap), **cell._asdict())
+                for cell in cells]
+    return {"a3_gate": gate, "stops": stops,
+            "disputed_by_the_image_test": [list(pair) for pair in sources.disputed],
+            "tables": tables,
+            "P7": {"cells": p7_cells, "holds": all(cell["holds"] for cell in p7_cells)},
+            "centroid_drift_px": {"main_set": summarise_drift(comparisons.drift),
+                                  "pairs": comparisons.drift}}
+
+
+def check_a3_gate(a3, tolerance):
+    """For each extractor and region: the median A3 difference below the E0
+    direction tolerance. Returns the gate and its stops."""
     gate = {}
-    for (e, region), v in sorted(a3.items()):
-        med = float(np.median(v)) if v else None
-        gate["%s, %s" % (e, region)] = {"median_deg": med, "pairs": len(v),
-                                        "tolerance_deg": tol[e]["direction_deg"],
-                                        "holds": med is not None and med < tol[e]["direction_deg"]}
-    gate_ok = all(g["holds"] for g in gate.values())
-    if not gate_ok:
-        stops.append("the from_minutia_direction gate fails")
-
-    fingers = sorted({corpus.finger_of(n) for n in names}, key=int)
-    idx = stats.draws(decl["random"]["seed"], decl["random"]["streams"]["bootstrap"], fingers)
-    Ks = [int(k) for k in decl["record"]["K"]]
-    trials = trial.read_trials(os.path.join(e1_dir, "trials.csv.gz"))
-    tables, p7_out = [], []
-    for region, angle in variants:
-        for e in templates.EXTRACTORS:
-            sel = [r for r in rows if r["region"] == region and r["angle"] == angle
-                   and r["extractor"] == e]
-            main = [r for r in sel if r["main_set"]]
-            md = [r for r in main if r["tau"] == "delta"]
-            cell = {"region": region, "angle": angle, "extractor": e,
-                    "main_set": trial.hit_table(md, fingers, idx, Ks),
-                    "by_tercile": {str(t): trial.hit_table([r for r in md if r["tercile"] == t],
-                                                           fingers, idx, Ks) for t in (1, 2, 3)},
-                    "direct": trial.hit_table([r for r in md if r["provenance"] == "direct"],
-                                              fingers, idx, Ks),
-                    "without_disputed": trial.hit_table([r for r in md if not r["disputed"]],
-                                                        fingers, idx, [20]),
-                    "tau": {t: trial.hit_table([r for r in main if r["tau"] == t], fingers, idx,
-                                               Ks)
-                            for t in TAUS[1:]},
-                    "outside_main_set": trial.hit_table(
-                        [r for r in sel if not r["main_set"] and r["tau"] == "delta"],
-                        fingers, idx, Ks)}
-            tables.append(cell)
-            joint = [r for r in trials if r["condition"] == "joint" and not r["oracle"]
-                     and r["region"] == region and r["angle"] == angle and r["extractor"] == e]
-            p7_out.append(dict(p7(md, joint, fingers, idx), region=region, angle=angle,
-                               extractor=e))
-    drift_summary = {e: stats.summary([d[e] for d in drift if d["main_set"]])
-                     for e in templates.EXTRACTORS}
-
-    code, provisional = extraction.provenance()
-    code["modules"] = {m: corpus.sha256_of(os.path.join(repo_root, m)) for m in MODULES}
-    code["descriptor_kernel"] = descriptor.info()
-    code["serial_var"] = SERIAL_VAR
-    provisional = (provisional or e1_rec["record"]["provisional"]
-                   or e0["record"]["record"]["provisional"]
-                   or any(i["extraction_provisional"] for i in inputs.values()))
-    out = os.path.join(derived_root, "recs", "e1-real", subset_id.replace("/", "_"))
-    partial = out + ".partial"
-    os.makedirs(partial, exist_ok=True)
-    rows_sha = runfiles.write_csv_gz(os.path.join(partial, "rows.csv.gz"), ROW_FIELDS, rows)
-    result = {"pairs_with_a_ground_truth": len(ks),
-              "main_set": sum(1 for k in ks if e0["pairs"][k].get("main_set")),
-              "rows_csv_sha256": rows_sha, "a3_gate": gate, "stops": stops,
-              "disputed_by_the_image_test": [list(p) for p in disputed],
-              "tables": tables,
-              "P7": {"cells": p7_out, "holds": all(c["holds"] for c in p7_out)},
-              "centroid_drift_px": {"main_set": drift_summary, "pairs": drift}}
-    record = {"record": {"kind": "E1 real pairs", "created": datetime.date.today().isoformat(),
-                         "provisional": provisional},
-              "declaration": decl_ref,
-              "dataset": {"id": subset_id, "manifest": res["corpus_manifest"],
-                          "set": res["checksum_list"],
-                          "index": {k: {"name": v["name"], "sha256": v["sha256"]}
-                                    for k, v in res["index"].items()}},
-              "manifests_verified_before_run": verified, "inputs": inputs, "code": code,
-              "e0": {"record_sha256": e0["record_sha256"]},
-              "e1_trials": {"record_sha256": corpus.sha256_of(os.path.join(e1_dir, "record.json"))},
-              "diagnose": {"sha256": corpus.sha256_of(diag_path)},
-              "seed": decl["random"]["seed"], "parameters": dict(decl["descriptor"]),
-              "result": result, "wall_seconds": time.time() - started}
-    runfiles.write_json(os.path.join(partial, "record.json"), record)
-    outcome = runfiles.settle(out, partial)
-    tracked = write_tracked(repo_root, subset_id, record, decl_ref)
-    logger.info("%s: %s", outcome, out)
-    return outcome, out, record, tracked
+    for (extractor, region), differences in sorted(a3.items()):
+        median_deg = float(np.median(differences)) if differences else None
+        tolerance_deg = tolerance[extractor]["direction_deg"]
+        gate["%s, %s" % (extractor, region)] = {
+            "median_deg": median_deg, "pairs": len(differences), "tolerance_deg": tolerance_deg,
+            "holds": median_deg is not None and median_deg < tolerance_deg}
+    is_gate_holding = all(gate_cell["holds"] for gate_cell in gate.values())
+    return gate, [] if is_gate_holding else ["the from_minutia_direction gate fails"]
 
 
-def write_tracked(repo_root, subset_id, record, decl_ref):
-    code = record["code"]
-    rid = "%s-%s-E1-real-%s" % (datetime.date.today().strftime("%Y%m%d"),
-                                subset_id.replace("/", "_"), code["revision"][:7])
-    d = os.path.join(repo_root, "runs", rid)
-    path = os.path.join(d, "results.json")
-    res = record["result"]
-    tracked = {"run_id": rid, "dataset_id": subset_id, "set": record["dataset"]["set"],
-               "protocol_id": "E1-known-transforms v1, step 6", "declaration": decl_ref,
-               "metric_id": None,
-               "statistics": "hit@K and chance as [record] of the declaration defines them; "
-                             "not a registered metric",
-               "code_revision": code["revision"], "dirty": code["dirty"],
-               "provisional": record["record"]["provisional"], "seed": record["seed"],
-               "n_genuine": res["main_set"], "n_impostor": 0,
-               "tools": record["inputs"], "descriptor_kernel": code["descriptor_kernel"],
-               "manifests_verified_before_run": record["manifests_verified_before_run"],
-               "e0": record["e0"], "e1_trials": record["e1_trials"],
-               "diagnose": record["diagnose"], "parameters": record["parameters"],
-               "a3_gate": res["a3_gate"], "stops": res["stops"],
-               "disputed_by_the_image_test": res["disputed_by_the_image_test"],
-               "tables": res["tables"], "P7": res["P7"],
-               "centroid_drift_px": res["centroid_drift_px"]["main_set"],
-               "wall_seconds": record["wall_seconds"]}
-    if os.path.exists(path):
-        return path + " (kept; not replaced)"
-    os.makedirs(d, exist_ok=True)
-    runfiles.write_json(path, tracked)
-    return path
+def select_cell_rows(rows, cell):
+    return [row for row in rows if (row["region"], row["angle"], row["extractor"]) == cell]
+
+
+def select_main_delta_rows(cell_rows):
+    return [row for row in cell_rows if row["main_set"] and row["tau"] == "delta"]
+
+
+def select_joint_rows(trials, cell):
+    """The E1 trials of the joint condition without the oracle, in one cell."""
+    return [row for row in trials if row["condition"] == "joint" and not row["oracle"]
+            and (row["region"], row["angle"], row["extractor"]) == cell]
+
+
+def build_table(cell_rows, bootstrap, rank_cutoffs):
+    """hit@K of the main set at tau = delta: overall, by tercile, for the
+    direct pairs and without the disputed pairs; at the other taus; and
+    outside the main set."""
+    main_rows = [row for row in cell_rows if row["main_set"]]
+    main_delta_rows = select_main_delta_rows(cell_rows)
+    return {
+        "main_set": _build_hit_table(main_delta_rows, bootstrap, rank_cutoffs),
+        "by_tercile": {str(tercile): _build_hit_table(
+            [row for row in main_delta_rows if row["tercile"] == tercile], bootstrap,
+            rank_cutoffs) for tercile in TERCILES},
+        "direct": _build_hit_table([row for row in main_delta_rows
+                                    if row["provenance"] == "direct"], bootstrap, rank_cutoffs),
+        "without_disputed": _build_hit_table(
+            [row for row in main_delta_rows if not row["disputed"]], bootstrap,
+            [e1.HIT_RANK_CUTOFF]),
+        "tau": {tau: _build_hit_table([row for row in main_rows if row["tau"] == tau], bootstrap,
+                                      rank_cutoffs) for tau in TAUS[1:]},
+        "outside_main_set": _build_hit_table(
+            [row for row in cell_rows if not row["main_set"] and row["tau"] == "delta"],
+            bootstrap, rank_cutoffs)}
+
+
+def _build_hit_table(rows, bootstrap, rank_cutoffs):
+    return trial.build_hit_table(rows, bootstrap, rank_cutoffs)
+
+
+def compute_p7(real_rows, joint_rows, bootstrap):
+    """hit@20 of the real main-set pairs minus that of the joint condition,
+    with one bootstrap draw of the fingers for both."""
+    real_hit_sums, real_counts, real_hit20 = _sum_hits_by_finger(real_rows, bootstrap.fingers)
+    joint_hit_sums, joint_counts, joint_hit20 = _sum_hits_by_finger(joint_rows, bootstrap.fingers)
+    draws = bootstrap.draws
+    bootstrap_differences = (real_hit_sums[draws].sum(1) / np.maximum(real_counts[draws].sum(1), 1)
+                             - joint_hit_sums[draws].sum(1)
+                             / np.maximum(joint_counts[draws].sum(1), 1))
+    low, high = (float(np.percentile(bootstrap_differences, INTERVAL_LOW_PERCENT)),
+                 float(np.percentile(bootstrap_differences, INTERVAL_HIGH_PERCENT)))
+    return {"real_hit20": real_hit20, "joint_hit20": joint_hit20,
+            "difference": real_hit20 - joint_hit20, "lo": low, "hi": high, "holds": low <= 0.0}
+
+
+def _sum_hits_by_finger(rows, fingers):
+    """The hits@20 of each finger, the rows of each finger, and hit@20."""
+    n_fingers = len(fingers)
+    hits = stats.compute_hits(rows, e1.HIT_RANK_CUTOFF)
+    finger_indices = stats.find_finger_indices(rows, fingers)
+    return (np.bincount(finger_indices, weights=hits, minlength=n_fingers),
+            np.bincount(finger_indices, minlength=n_fingers).astype(float), float(hits.mean()))
+
+
+def summarise_drift(drift):
+    return {extractor: stats.summarise(
+        [drift_row[extractor] for drift_row in drift if drift_row["main_set"]])
+            for extractor in templates.EXTRACTORS}
+
+
+# ------------------------------------------------------------ the outputs
+def count_pairs(sources, comparisons):
+    """The pairs with a ground truth, and those of the main set."""
+    pair_records = sources.common.e0["pairs"]
+    return {"pairs_with_a_ground_truth": len(comparisons.pair_indices),
+            "main_set": sum(1 for pair_index in comparisons.pair_indices
+                            if pair_records[pair_index].get("main_set"))}
+
+
+def build_record(context, sources):
+    """The record of the run without its result."""
+    common = sources.common
+    code, is_provisional = trial.collect_code_provenance(
+        context.repo_root, runfiles.CodeScope(MODULES, SERIAL_VARIABLE))
+    is_provisional = (
+        is_provisional or sources.e1_record["record"]["provisional"]
+        or common.e0["record"]["record"]["provisional"]
+        or e1.is_any_input_provisional(common.inputs))
+    declaration = context.declaration
+    return {
+        "record": {"kind": "E1 real pairs", "created": datetime.date.today().isoformat(),
+                   "provisional": is_provisional}, "declaration": context.declaration_file,
+        "dataset": templates.describe_dataset(context.subset_id, common.resolved),
+        "manifests_verified_before_run": common.verified, "inputs": common.inputs,
+        "code": code, "e0": {"record_sha256": common.e0["record_sha256"]},
+        "e1_trials": {"record_sha256": corpus.compute_sha256(locate_e1_record(context))},
+        "diagnose": {"sha256": corpus.compute_sha256(sources.diagnose_path)},
+        "seed": declaration["random"]["seed"], "parameters": dict(declaration["descriptor"])}
+
+
+def write_tracked(repo_root, record):
+    """runs/<id>/results.json: counts and distributions only."""
+    result = record["result"]
+    run_id = runfiles.make_run_id("E1-real", record["dataset"]["id"],
+                                  record["code"]["revision"])
+    tracked = e1.describe_tracked_run(record, run_id, "E1-known-transforms v1, step 6")
+    tracked.update(n_genuine=result["main_set"], n_impostor=0, e1_trials=record["e1_trials"],
+                   diagnose=record["diagnose"], a3_gate=result["a3_gate"], stops=result["stops"],
+                   disputed_by_the_image_test=result["disputed_by_the_image_test"],
+                   tables=result["tables"], P7=result["P7"],
+                   centroid_drift_px=result["centroid_drift_px"]["main_set"])
+    return runfiles.write_tracked(repo_root, tracked)

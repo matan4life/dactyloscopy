@@ -9,29 +9,37 @@ Usage: python3 scripts/snapshot.py take <name>
 block (or, when it has none, of the record without the keys that name the
 code, the machine and the time), and for every other file the sha256 of its
 bytes. `compare` lists what was added, removed or changed between two
-snapshots; it exits 1 when anything differs.
+snapshots; it exits 1 when anything differs. It also compares the run
+directories that `make rerun-all` moved into the sessions of the same names:
+the `result` block of each `results.json`, or the record without its run id,
+revision and code hashes.
 
 Run it through `make snapshot NAME=...` and `make snapshot-compare A=... B=...`.
 """
 import hashlib
 import json
 import os
+import re
 import sys
 
 VOLATILE = ("code", "created", "wall_seconds", "times", "manifests_verified_before_run",
             "record", "read_from", "declaration_note", "workers", "elapsed_seconds")
+RUN_VOLATILE = VOLATILE + ("run_id", "code_revision", "dirty", "sources", "sources_sha256",
+                           "kernels", "descriptor_kernel", "prefilter_kernel",
+                           "references_kernel")
+RUN_NAME = re.compile(r"^(\d+)-\d{8}-(.+)-[0-9a-f]{7,40}$")
 
 
 def _canon(obj):
     return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
 
 
-def record_digest(path):
+def record_digest(path, volatile=VOLATILE):
     with open(path, encoding="utf-8") as fp:
         rec = json.load(fp)
     if isinstance(rec, dict) and "result" in rec:
         return "result", hashlib.sha256(_canon(rec["result"]).encode()).hexdigest()
-    body = {k: v for k, v in rec.items() if k not in VOLATILE} if isinstance(rec, dict) else rec
+    body = {k: v for k, v in rec.items() if k not in volatile} if isinstance(rec, dict) else rec
     return "record", hashlib.sha256(_canon(body).encode()).hexdigest()
 
 
@@ -70,11 +78,50 @@ def take(derived, name):
     print("%d entries: %s" % (len(out), target))
 
 
+def list_run_digests(derived, session):
+    """The digest of each file in the run directories of the session, keyed
+    by the run name without its date and revision."""
+    runs = os.path.join(derived, "snapshots", session, "runs")
+    digests = {}
+    if not os.path.isdir(runs):
+        return digests
+    for name in sorted(os.listdir(runs)):
+        digests.update(digest_run(os.path.join(runs, name), strip_run_name(name)))
+    return digests
+
+
+def strip_run_name(name):
+    """`17-20261202-fvc2002_DB1_B-E1-b1d2a3a` -> `17-fvc2002_DB1_B-E1`."""
+    match = RUN_NAME.match(name)
+    return name if match is None else "%s-%s" % match.groups()
+
+
+def digest_run(run_dir, run_name):
+    digests = {}
+    for root, dirs, files in os.walk(run_dir):
+        dirs.sort()
+        for f in sorted(files):
+            path = os.path.join(root, f)
+            rel = os.path.relpath(path, run_dir).replace(os.sep, "/")
+            digests["session/runs/%s/%s" % (run_name, rel)] = digest_run_file(path)
+    return digests
+
+
+def digest_run_file(path):
+    if os.path.basename(path) == "results.json":
+        kind, digest = record_digest(path, RUN_VOLATILE)
+    else:
+        kind, digest = "file", file_digest(path)
+    return {"kind": kind, "sha256": digest}
+
+
 def compare(derived, a, b):
     with open(os.path.join(derived, "snapshots", a + ".json"), encoding="utf-8") as fp:
         A = json.load(fp)
     with open(os.path.join(derived, "snapshots", b + ".json"), encoding="utf-8") as fp:
         B = json.load(fp)
+    A.update(list_run_digests(derived, a))
+    B.update(list_run_digests(derived, b))
     added = sorted(set(B) - set(A))
     removed = sorted(set(A) - set(B))
     changed = sorted(k for k in set(A) & set(B) if A[k] != B[k])

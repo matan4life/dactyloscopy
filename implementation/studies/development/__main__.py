@@ -11,21 +11,22 @@ def run(repo_root, derived_root, subset):
     `implementation/studies/development/development.py`. Exit 0; 1 on a stop
     condition or when the result differs from the kept one; 2 on usage.
     """
-    outcome, out, rec, tracked = development.run(repo_root, subset, derived_root)
-    res = rec["result"]
-    for sub, v in res["A0"]["e0_outputs"].items():
-        print("A0, %s: byte for byte %s over %s" % (sub, v["byte_for_byte"],
-                                                    ", ".join(v["same_declaration"])))
-    print("A2: chosen k = %d" % res["A2"]["chosen_k"])
-    for who, v in res["A4"].items():
+    outcome, output_dir, record, tracked = development.run(repo_root, subset, derived_root)
+    result = record["result"]
+    for subset_id, entry in result["A0"]["e0_outputs"].items():
+        print("A0, %s: byte for byte %s over %s" % (subset_id, entry["byte_for_byte"],
+                                                    ", ".join(entry["same_declaration"])))
+    print("A2: chosen k = %d" % result["A2"]["chosen_k"])
+    for who, entry in result["A4"].items():
         if who != "grid":
-            print("A4, %s: published point on the plateau: %s" % (who, v["published_on_plateau"]))
-    for name, n in res["checks"].items():
-        print("check %s: %d" % (name, n))
-    return cli.finish(outcome, out, rec, tracked, res["stops"])
+            print("A4, %s: published point on the plateau: %s"
+                  % (who, entry["published_on_plateau"]))
+    for name, count in result["checks"].items():
+        print("check %s: %d" % (name, count))
+    return cli.finish((outcome, output_dir, record, tracked), result["stops"])
 
 
-def pilot(repo_root, derived_root, subset):
+def run_pilot(repo_root, derived_root, subset):
     """The speed pilot of the descriptor on one subset: fvc2002/DB1_B only.
 
     Run it through `make descriptor-pilot`, after `make extract` with both
@@ -35,27 +36,28 @@ def pilot(repo_root, derived_root, subset):
     when the estimate for fvc2002/DB1_A exceeds the limit of the brief, or 2
     on usage.
     """
-    out, rec = descriptor_pilot.run(repo_root, subset, derived_root)
-    for name, v in rec["summary"].items():
-        s = v["seconds"]
+    output_dir, record = descriptor_pilot.run(repo_root, subset, derived_root)
+    for name, entry in record["summary"].items():
+        seconds = entry["seconds"]
         print("%s: %.4f s median (%.4f to %.4f), %d anchor pairs median"
-              % (name, s["median"], s["p25"], s["p75"], v["anchor_pairs"]["median"]))
-    for name, v in rec["loads"].items():
+              % (name, seconds["median"], seconds["p25"], seconds["p75"],
+                 entry["anchor_pairs"]["median"]))
+    for name, entry in record["loads"].items():
         print("%s: %d comparisons, %.2f h on one thread, %.2f h on %d workers"
-              % (name, v["comparisons"], v["hours_one_thread"], v["hours_all_threads"],
-                 rec["all_threads"]["workers"]))
-    stop = rec["stop"]
+              % (name, entry["comparisons"], entry["hours_one_thread"], entry["hours_all_threads"],
+                 record["all_threads"]["workers"]))
+    stop = record["stop"]
     if stop["stop"]:
         print("STOP: the estimate for %s, %.2f h, exceeds %.0f h"
               % (stop["load"], stop["estimate_hours"], stop["limit_hours"]))
-    print(out)
+    print(output_dir)
     return 1 if stop["stop"] else 0
 
 
 COMMANDS = [
     cli.Command("run", run, ["subset"]),
-    cli.Command("descriptor-pilot", pilot, ["subset"]),
+    cli.Command("descriptor-pilot", run_pilot, ["subset"]),
 ]
 
 if __name__ == "__main__":
-    cli.main(__package__, __doc__, COMMANDS)
+    cli.run_command_line(cli.Program(__package__, __doc__, COMMANDS))

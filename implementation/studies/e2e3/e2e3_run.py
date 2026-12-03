@@ -9,7 +9,7 @@ in one run.
   threshold for the six variants; the smallest baseline score.
 - Synthetic: the identity copy (the gate of E1), crop at q50 and q10, and
   joint, drawn as E1 draws them, with the seed and the levels of E1; each
-  copy without and with the oracle centre. `trial.task` runs each trial.
+  copy without and with the oracle centre. `trial.run_trials` runs each trial.
 - E4 on the main set: the six filters, the exhaustive search, and then a
   timing pass of its own, alone, in one process. The times go to a file of
   their own and to `times` of the record, outside `result`: a rerun
@@ -21,12 +21,12 @@ there. `make e2e3-check` runs the same code on fvc2002/DB1_B as a check of
 the code: its outputs go to `derived/recs/e2e3-check/` and no tracked file
 is written.
 """
-import datetime
-import json
+import functools
 import logging
 import math
 import os
 import time
+from typing import NamedTuple
 
 import numpy as np
 
@@ -48,15 +48,37 @@ MODULES = ("implementation/descriptor/baseline.py", "implementation/descriptor/d
 E1_DECLARATION = "experiments/E1-known-transforms.toml"
 SUBSET = "fvc2002/DB1_A"
 CHECK_SUBSET = "fvc2002/DB1_B"
-SERIAL_VAR = "E2E3_SERIAL"
+SERIAL_VARIABLE = "E2E3_SERIAL"
 SOURCES = ("development_results", "development_record", "levels_record", "e1_declaration",
            "e0_record_DB1_B", "e0_record_DB1_A")
+STEPS_BEFORE = (("step0", "tuning"), ("step0b", "e4-gate"))    # (step, kind of its record)
 TAUS = ("delta", "5", "12")
-KS = (1, 20, 100)
+RANK_CUTOFFS = (1, 20, 100)
 TOP = 20
 SYNTHETIC = ("identity", "crop", "joint")
 TOLERANCE_KEY = {"fvc2002/DB1_A": "tolerance_DB1_A", "fvc2002/DB1_B": "tolerance_DB1_B"}
 _JOB = {}
+TIMING_JOB_KEYS = ("records", "images", "published", "tuned", "threshold", "baseline_k", "tol",
+                   "k_list", "seed", "e4_stream")    # the part of `_JOB` that the timing reads
+# The strata of the hit@K tables: (in the main set, tau, a field and its value or None).
+STRATA = {"main_set": (True, "delta", None), "tercile_1": (True, "delta", ("tercile", 1)),
+          "tercile_2": (True, "delta", ("tercile", 2)),
+          "tercile_3": (True, "delta", ("tercile", 3)),
+          "direct": (True, "delta", ("provenance", "direct")), "tau_5": (True, "5", None),
+          "tau_12": (True, "12", None), "outside_main_set": (False, "delta", None)}
+TERCILES = (1, 2, 3)
+GAIN_STRATA = (("main_set", None), ("tercile_1", 1), ("tercile_2", 2), ("tercile_3", 3))
+E4_COMPARISONS = (("published_minus_random", ("published", "random", "20")),
+                  ("published_minus_baseline", ("published", "baseline", "20")),
+                  ("oracle_minus_published", ("oracle", "published", "20")))
+TIME_NS_FIELDS = ("filter_ns", "verify_ns", "total_ns")
+TIMES_NOTE = "measurements of the machine: a rerun reports them and does not compare them"
+TRACKED_FIELDS = ("pairs", "pairs_with_ground_truth", "main_set",
+                  "outside_main_set_with_ground_truth", "without_ground_truth", "impostor_pairs",
+                  "synthetic_trials", "tuned_setting", "identity_gate", "over_bound", "a3_gate",
+                  "centroid_drift_px", "genuine", "oracle_gain", "versus", "mcnemar_p2", "holm",
+                  "impostors", "mechanism_1", "synthetic", "e4", "predictions", "stops",
+                  "files_sha256")
 
 GENUINE_FIELDS = ("pair", "a", "b", "finger", "main_set", "provenance", "tercile", "extractor",
                   "method", "oracle", "tau", "n_a", "n_b", "G", "rank", "max_R",
@@ -72,829 +94,1497 @@ E4_FIELDS = ("pair", "a", "b", "finger", "extractor", "filter", "list", "candida
              "hypotheses", "n", "success", "apart_px")
 TIME_FIELDS = ("pair", "a", "b", "extractor", "filter", "list", "filter_ns", "verify_ns",
                "total_ns")
+PROGRESS_INTERVAL_PAIRS = 500    # the timing pass logs its progress after so many pairs
+QUARTILE_LOW_PERCENT = 25
+QUARTILE_HIGH_PERCENT = 75
+N_P9_CELLS = 4    # the two methods around the centre, for each of the two extractors
 
 
-def method_of(region, angle):
+def format_method(region, angle):
     return "%s, %s" % (region, angle)
 
 
-MODEL_METHOD = method_of(*filters.MODEL)
+MODEL_METHOD = format_method(*filters.MODEL)
 
 
-# ------------------------------------------------------------ step 0 and 0b
-def committed(repo_root, decl_ref, kind, code, strict):
-    """The tracked record of step 0 ("tuning") or step 0b ("e4-gate") made
-    under this declaration. In a strict run the tree must be clean, so that
-    the record is committed."""
-    d = os.path.join(repo_root, "runs")
-    found = []
-    for name in sorted(os.listdir(d)):
-        if "-%s-%s-" % (CHECK_SUBSET.replace("/", "_"), kind) not in name:
-            continue
-        path = os.path.join(d, name, "results.json")
-        with open(path, encoding="utf-8") as fp:
-            rec = json.load(fp)
-        if rec["declaration"]["sha256"] == decl_ref["sha256"] and not rec["provisional"]:
-            found.append((path, rec))
-    if len(found) != 1:
-        raise ValueError("step 1 needs one record of %s under this declaration, found %d"
-                         % (kind, len(found)))
-    if strict and code["dirty"] is not False:
-        raise ValueError("the tree is not clean: the record of %s cannot be shown committed"
-                         % kind)
-    path, rec = found[0]
-    if rec["result"]["stops"]:
-        raise ValueError("%s stopped: %s" % (kind, rec["result"]["stops"]))
-    return path, rec
+class RunPaths(NamedTuple):
+    """The roots of step 1 and the subset it runs on."""
+    repo_root: str
+    derived_root: str
+    subset_id: str
 
 
-# ------------------------------------------------------------ genuine pairs
-def _row(head, e, method, oracle, tau, da, db, true, rank, **kw):
-    return dict(head, extractor=e, method=method, oracle=oracle, tau=tau,
-                n_a=len(da["region_minutiae"]), n_b=len(db["region_minutiae"]), G=len(true),
-                rank=rank, **kw)
+class Parameters(NamedTuple):
+    """The declared parameters of step 1, the tuned setting of step 0 and the
+    bootstrap."""
+    published: tuple
+    tuned: tuple
+    variants: list
+    threshold: float
+    seed: int
+    bootstrap: stats.FingerBootstrap
+    list_lengths: list
+    baseline_k: int
+    e4_stream: object
 
 
-def _genuine_task(k):
-    rec = _JOB["records"][k]
-    a, b = rec["a"], rec["b"]
-    side, tol_d, tol_a = _JOB["published"]
-    t_side, t_s1, t_s2 = _JOB["tuned"]
-    thr = _JOB["threshold"]
-    head = {"pair": k, "a": a, "b": b, "finger": corpus.finger_of(a),
-            "main_set": bool(rec.get("main_set")), "provenance": rec["provenance"],
-            "tercile": rec.get("tercile")}
-    rows, place, a3, drift, e_top, e_wrong = [], [], {}, {}, {}, {}
-    for e in templates.EXTRACTORS:
-        A, B = _JOB["images"][a][e]["all"], _JOB["images"][b][e]["all"]
-        lists = _JOB["lists"][str(k)][e]
-
-        def trues(da, db, defined=True):
-            return {tau: (truth.true_anchors(lists[tau], da["region_minutiae"],
-                                             db["region_minutiae"]) if defined else [])
-                    for tau in TAUS}
-        oc = None
-        for region, angle in _JOB["variants"]:
-            da = descriptor.describe(A, region, angle, side)
-            oc = rigid.apply(rec["transform"], da["centre"][None])[0]
-            for oracle in (False, True):
-                cb = oc if oracle else None
-                out = descriptor.compare(A, B, region, angle, side, tol_d, tol_a, centre_b=cb)
-                db = descriptor.describe(B, region, angle, side, centre=cb)
-                tr = trues(da, db, out["anchor_pairs_defined"])
-                aa, ab, R = out["anchor_a"], out["anchor_b"], out["match_ratio"]
-                for tau in TAUS:
-                    rows.append(_row(head, e, method_of(region, angle), oracle, tau, da, db,
-                                     tr[tau], truth.rank_in(out, tr[tau]),
-                                     max_R=float(R.max()) if len(R) else None,
-                                     n_R_threshold=int((R >= thr).sum()), min_score=None))
-                if not oracle and angle == "from_minutia_direction":
-                    a3[(e, region)] = truth.a3_differences(da, db, tr["delta"])
-                if (region, angle) == filters.MODEL:
-                    t = set(tr["delta"])
-                    wrong = np.array([(int(i), int(j)) not in t for i, j in zip(aa, ab)], bool)
-                    ev = truth.place_error(A, B, aa[wrong], ab[wrong], out["centre_a"],
-                                           out["centre_b"])
-                    e_top[(e, oracle)] = ev[:TOP]
-                    e_wrong[(e, oracle)] = ev
-                    place.append(dict({x: head[x] for x in ("pair", "a", "b", "finger")},
-                                      extractor=e, oracle=oracle, wrong=int(wrong.sum()),
-                                      e_top_median=stats.median_or_none(ev[:TOP]),
-                                      e_wrong_median=stats.median_or_none(ev),
-                                      rho=stats.spearman(R[wrong], -ev)))
-                if not oracle and (region, angle) == tuple(_JOB["variants"][0]):
-                    drift[e] = float(np.hypot(*(oc - db["centre"])))
-        # the baseline and place alone: region and centre of Q+A1
-        da = descriptor.describe(A, *filters.MODEL, side)
-        for oracle in (False, True):
-            cb = oc if oracle else None
-            db = descriptor.describe(B, *filters.MODEL, side, centre=cb)
-            o = baseline.order(da, db, _JOB["baseline_k"])
-            tr = trues(da, db, o["anchor_pairs_defined"])
-            for tau in TAUS:
-                rows.append(_row(head, e, "baseline", oracle, tau, da, db, tr[tau],
-                                 truth.rank_in(o, tr[tau]), max_R=None, n_R_threshold=None,
-                                 min_score=float(o["score"][0]) if len(o["score"]) else None))
-            ia = np.asarray(da["region_minutiae"], np.int64)
-            ib = np.asarray(db["region_minutiae"], np.int64)
-            if len(ia) >= 2 and len(ib) >= 2:
-                pa, pb = np.repeat(ia, len(ib)), np.tile(ib, len(ia))
-                ev = truth.place_error(A, B, pa, pb, da["centre"], db["centre"])
-                q = truth.place_order(pa, pb, ev)
-                po = {"anchor_a": pa[q], "anchor_b": pb[q]}
-                tr = trues(da, db)
-            else:
-                po = {"anchor_a": [], "anchor_b": []}
-                tr = trues(da, db, False)
-            for tau in TAUS:
-                rows.append(_row(head, e, "place", oracle, tau, da, db, tr[tau],
-                                 truth.rank_in(po, tr[tau]), max_R=None, n_R_threshold=None,
-                                 min_score=None))
-        # tuned Q+A1, without the oracle centre
-        dta = descriptor.describe(A, *filters.MODEL, t_side)
-        dtb = descriptor.describe(B, *filters.MODEL, t_side)
-        out = descriptor.compare(A, B, *filters.MODEL, t_side, t_s1, t_s2)
-        tr = trues(dta, dtb, out["anchor_pairs_defined"])
-        for tau in TAUS:
-            rows.append(_row(head, e, "tuned", False, tau, dta, dtb, tr[tau],
-                             truth.rank_in(out, tr[tau]),
-                             max_R=float(out["match_ratio"].max()) if len(out["match_ratio"])
-                             else None, n_R_threshold=None, min_score=None))
-    return {"rows": rows, "place": place, "a3": a3, "drift": drift, "e_top": e_top,
-            "e_wrong": e_wrong}
+class Inputs(NamedTuple):
+    """What step 1 reads before it measures. `step_records`: {step: (path,
+    record)} of step 0 and step 0b."""
+    paths: RunPaths
+    declaration: dict
+    declaration_file: dict
+    code: dict
+    is_provisional: bool
+    step_records: dict
+    sources: dict
+    levels_record: dict
+    e1_declaration: dict
+    loaded_subset: dict
+    tolerances: dict
+    chosen: dict
+    parameters: Parameters
+    with_ground_truth: list
 
 
-# ------------------------------------------------------------ impostors
-def _impostor_task(q):
-    a, b = _JOB["impostors"][q]
-    side, tol_d, tol_a = _JOB["published"]
-    thr = _JOB["threshold"]
-    head = {"a": a, "b": b, "finger_a": corpus.finger_of(a), "finger_b": corpus.finger_of(b)}
-    rows = []
-    for e in templates.EXTRACTORS:
-        A, B = _JOB["images"][a][e]["all"], _JOB["images"][b][e]["all"]
-        for region, angle in _JOB["variants"]:
-            out = descriptor.compare(A, B, region, angle, side, tol_d, tol_a)
-            R = out["match_ratio"]
-            rows.append(dict(head, extractor=e, method=method_of(region, angle),
-                             anchor_pairs_defined=out["anchor_pairs_defined"],
-                             max_R=float(R.max()) if len(R) else None,
-                             n_R_threshold=int((R >= thr).sum()), min_score=None))
-        o = baseline.order(descriptor.describe(A, *filters.MODEL, side),
-                           descriptor.describe(B, *filters.MODEL, side), _JOB["baseline_k"])
-        rows.append(dict(head, extractor=e, method="baseline",
-                         anchor_pairs_defined=o["anchor_pairs_defined"], max_R=None,
-                         n_R_threshold=None,
-                         min_score=float(o["score"][0]) if len(o["score"]) else None))
-    return rows
+class GenuineMeasurements(NamedTuple):
+    """The genuine rows of every pair with a ground truth; for the main set,
+    the place rows, the drift, the A3 differences and the place errors of the
+    wrong anchor pairs, by (pair, extractor, oracle)."""
+    rows: list
+    place: list
+    drift: list
+    a3: dict
+    place_errors_top: dict
+    place_errors_wrong: dict
+
+    def add_main_set_pair(self, pair_index, pair_record, pair_output):
+        self.place.extend(pair_output["place"])
+        self.drift.append(dict(a=pair_record["a"], b=pair_record["b"], **pair_output["drift"]))
+        add_a3_differences(self.a3, pair_output["a3"])
+        for (extractor, has_oracle), place_errors in pair_output["e_top"].items():
+            self.place_errors_top[(pair_index, extractor, has_oracle)] = place_errors
+        for (extractor, has_oracle), place_errors in pair_output["e_wrong"].items():
+            self.place_errors_wrong[(pair_index, extractor, has_oracle)] = place_errors
 
 
-# ------------------------------------------------------------ synthetic
-def draw_copies(images, names, decl_e1, centres):
-    """The copies of SYNTHETIC, drawn as `e1.draw_copies` draws them."""
-    seed = decl_e1["random"]["seed"]
-    stream = decl_e1["random"]["streams"]["copies"]
-    reps = int(decl_e1["repeats"]["random"])
-    conds = [c for c in perturb.conditions(decl_e1) if c[0] in SYNTHETIC]
-    out = {}
-    for ni, name in enumerate(names):
-        for ei, e in enumerate(templates.EXTRACTORS):
-            a = images[name][e]["all"]
-            perm = perturb.generator(seed, stream, ni, ei, "identity", 0, 0).permutation(len(a.t))
-            got = []
-            for cond, level, value in conds:
-                for r in range(reps if cond in perturb.RANDOM else 1):
-                    rng = perturb.generator(seed, stream, ni, ei, cond, level, r)
-                    b, src, oracle = perturb.make(a, centres[(name, e)], cond, value, decl_e1,
-                                                  e, rng, permutation=perm)
-                    got.append({"condition": cond, "level": level, "value": value, "repeat": r,
-                                "b": b, "source": src, "oracle": oracle})
-            out[(name, e)] = got
-    return out
+class Measurements(NamedTuple):
+    genuine: GenuineMeasurements
+    impostor_rows: list
+    e4_rows: list
+    trials: list
+    identity: dict
+    time_rows: list
 
 
-def _synthetic_task(task):
-    """`trial.task`, with the identity gate counted here and the rows cut to
-    the fields that step 1 uses."""
-    rows, trues = trial.task(task)
-    gate = {"trials": 0, "true_pairs": 0, "not_exact_and_not_exempt": 0, "rank_not_1": 0,
-            "exempt_trials": 0}
-    for r, t in zip(rows, trues):
-        if r["condition"] != "identity":
-            continue
-        gate["trials"] += 1
-        gate["true_pairs"] += r["G"]
-        gate["rank_not_1"] += int(r["G"] >= 1 and r["rank"] != 1)
-        gate["not_exact_and_not_exempt"] += sum(
-            1 for x in t if not x["exempt"] and not (x["match_ratio"] == 1.0
-                                                      and x["score_sum"] == 0.0))
-        gate["exempt_trials"] += int(any(x["exempt"] for x in t))
-    return [{k: r[k] for k in SYNTHETIC_FIELDS} for r in rows], gate
+class Gates(NamedTuple):
+    stops: list
+    n_over_bound: int
+    a3_gate: dict
 
 
-# ------------------------------------------------------------ E4
-def _e4_context(k, ei):
-    rec = _JOB["records"][k]
-    return {"published": _JOB["published"], "tuned": _JOB["tuned"],
-            "transform": rec["transform"], "baseline_k": _JOB["baseline_k"],
-            "random_key": [int(_JOB["seed"]), int(_JOB["e4_stream"]), int(k), int(ei)]}
+class Outputs(NamedTuple):
+    result: dict
+    times: dict
+    measurements: Measurements
 
 
-def _e4_task(k):
-    rec = _JOB["records"][k]
-    a, b = rec["a"], rec["b"]
-    rows = []
-    head = {"pair": k, "a": a, "b": b, "finger": corpus.finger_of(a)}
-    for ei, e in enumerate(templates.EXTRACTORS):
-        A, B = _JOB["images"][a][e]["all"], _JOB["images"][b][e]["all"]
-        Aal, Bal = _JOB["images"][a][e]["align"], _JOB["images"][b][e]["align"]
-        ma, mb = prefilter.align_map(_JOB["images"], a, e), prefilter.align_map(_JOB["images"], b,
-                                                                                e)
-        tol = _JOB["tol"][e]
-        ex = alignment.search(Aal, Bal, *tol)
-        ok, d = transforms.success(_JOB["images"], a, b, ex["T"], rec["transform"], tol[0])
-        rows.append(dict(head, extractor=e, filter="exhaustive", list="all",
-                         candidates=ex["hypotheses"], skipped=0, hypotheses=ex["hypotheses"],
-                         n=ex["n"], success=ok, apart_px=d))
-        ctx = _e4_context(k, ei)
-        for name in filters.FILTERS:
-            rk = filters.ranked(name, A, B, ctx)
-            for label, ci, cj, skipped in prefilter.lists_of(rk, _JOB["k_list"], _JOB["threshold"],
-                                                             ma, mb):
-                out = prefilter.search(Aal, Bal, *tol, ci, cj)
-                ok, d = transforms.success(_JOB["images"], a, b, out["T"], rec["transform"],
-                                           tol[0])
-                n_list = len(ci) + skipped
-                rows.append(dict(head, extractor=e, filter=name, list=label, candidates=n_list,
-                                 skipped=skipped, hypotheses=out["hypotheses"], n=out["n"],
-                                 success=ok, apart_px=d))
-    return rows
+class Regions(NamedTuple):
+    """The descriptions of a and b; b about its own centre or the oracle
+    centre."""
+    description_a: dict
+    description_b: dict
+    has_oracle: bool
 
 
-def _timed_pair(k, keep):
-    """The times of one main-set pair, both extractors."""
-    rec = _JOB["records"][k]
-    a, b = rec["a"], rec["b"]
-    clock = time.perf_counter_ns
-    for ei, e in enumerate(templates.EXTRACTORS):
-        A, B = _JOB["images"][a][e]["all"], _JOB["images"][b][e]["all"]
-        Aal, Bal = _JOB["images"][a][e]["align"], _JOB["images"][b][e]["align"]
-        ma, mb = prefilter.align_map(_JOB["images"], a, e), prefilter.align_map(_JOB["images"], b,
-                                                                                e)
-        tol = _JOB["tol"][e]
-        t0 = clock()
-        alignment.search(Aal, Bal, *tol)
-        t_ex = clock() - t0
-        keep.append({"pair": k, "a": a, "b": b, "extractor": e, "filter": "exhaustive",
-                     "list": "all", "filter_ns": 0, "verify_ns": t_ex, "total_ns": t_ex})
-        ctx = _e4_context(k, ei)
-        for name in filters.FILTERS:
-            t0 = clock()
-            rk = filters.ranked(name, A, B, ctx)
-            t_f = clock() - t0
-            labels = [(prefilter.k_label(K), K, None) for K in _JOB["k_list"]]
-            if rk["match_ratio"] is not None:
-                labels.append(("threshold", None, _JOB["threshold"]))
-            for label, K, thr in labels:
-                t0 = clock()
-                aa, ab = rk["anchor_a"], rk["anchor_b"]
-                if thr is not None:
-                    m = np.asarray(rk["match_ratio"]) >= thr
-                    aa, ab = np.asarray(aa)[m], np.asarray(ab)[m]
-                ci, cj, _ = prefilter.candidates(aa, ab, K, ma, mb)
-                prefilter.search(Aal, Bal, *tol, ci, cj)
-                t_v = clock() - t0
-                keep.append({"pair": k, "a": a, "b": b, "extractor": e, "filter": name,
-                             "list": label, "filter_ns": t_f, "verify_ns": t_v,
-                             "total_ns": t_f + t_v})
+class Ordering(NamedTuple):
+    """A ranking of the anchor pairs of two regions, and the true anchor
+    pairs in them at each tau."""
+    regions: Regions
+    ranking: dict
+    true_anchor_pairs: dict
 
 
-def timing_pass(main):
-    """Alone, in this process, after all other work: one warm-up pair, then
-    every main-set pair."""
-    _timed_pair(main[0], [])
-    keep = []
-    for n, k in enumerate(main):
-        _timed_pair(k, keep)
-        if (n + 1) % 500 == 0:
-            logger.info("timing: %d of %d pairs", n + 1, len(main))
-    return keep
+class VariantArm(NamedTuple):
+    """One variant of one pair and extractor, without or with the oracle
+    centre of b."""
+    pair_minutiae: e2e3.PairMinutiae
+    region: str
+    angle: str
+    description_a: dict
+    oracle_centre: object
+    has_oracle: bool
 
 
-# ------------------------------------------------------------ tables
-def _sel(rows, **kw):
-    return [r for r in rows if all(r[k] == v for k, v in kw.items())]
+class AlignmentPair(NamedTuple):
+    """One pair and extractor as the E4 search takes it: the full lists, the
+    alignment sets, the map of the one into the other, and the tolerances."""
+    images: dict
+    name_a: str
+    name_b: str
+    transform: list
+    minutiae_a: object
+    minutiae_b: object
+    alignment_minutiae_a: object
+    alignment_minutiae_b: object
+    alignment_map_a: np.ndarray
+    alignment_map_b: np.ndarray
+    tolerances: tuple
+
+    def make_problem(self):
+        """The alignment.Problem of the alignment sets at the tolerances."""
+        return alignment.Problem(self.alignment_minutiae_a, self.alignment_minutiae_b,
+                                 *self.tolerances)
 
 
-def _by_pair(rows):
-    return sorted(rows, key=lambda r: (r["pair"], r["extractor"]))
+class ArmKey(NamedTuple):
+    """One method, centre and extractor of the genuine rows, and a tercile."""
+    method: str
+    has_oracle: bool
+    extractor: str
+    tercile: object = None
 
 
-def genuine_tables(rows, fingers, idx):
-    """hit@K of each method, centre and extractor: the main set by stratum,
-    and the pairs with a ground truth outside it."""
-    out = []
-    keys = sorted({(r["method"], r["oracle"], r["extractor"]) for r in rows})
-    strata = {"main_set": lambda r: r["main_set"] and r["tau"] == "delta",
-              "tercile_1": lambda r: r["main_set"] and r["tau"] == "delta" and r["tercile"] == 1,
-              "tercile_2": lambda r: r["main_set"] and r["tau"] == "delta" and r["tercile"] == 2,
-              "tercile_3": lambda r: r["main_set"] and r["tau"] == "delta" and r["tercile"] == 3,
-              "direct": lambda r: (r["main_set"] and r["tau"] == "delta"
-                                   and r["provenance"] == "direct"),
-              "tau_5": lambda r: r["main_set"] and r["tau"] == "5",
-              "tau_12": lambda r: r["main_set"] and r["tau"] == "12",
-              "outside_main_set": lambda r: not r["main_set"] and r["tau"] == "delta"}
-    for method, oracle, e in keys:
-        sel = _sel(rows, method=method, oracle=oracle, extractor=e)
-        cell = {"method": method, "oracle": oracle, "extractor": e}
-        for name, keep in strata.items():
-            cell[name] = stats.hit_cell(_by_pair([r for r in sel if keep(r)]), fingers, idx, KS)
-        out.append(cell)
-    return out
+class GenuineSample(NamedTuple):
+    """The genuine rows, the variants and the bootstrap of the fingers."""
+    rows: list
+    variants: list
+    bootstrap: stats.FingerBootstrap
 
 
-def _main(rows, method, oracle, e, tau="delta", tercile=None):
-    return _by_pair([r for r in rows if r["method"] == method and r["oracle"] == oracle
-                     and r["extractor"] == e and r["main_set"] and r["tau"] == tau
-                     and (tercile is None or r["tercile"] == tercile)])
+class MethodRows(NamedTuple):
+    """The genuine main-set rows and the impostor rows of one method and
+    extractor."""
+    method: str
+    extractor: str
+    genuine: list
+    impostor: list
 
 
-def gains(rows, methods, fingers, idx):
-    """The oracle gain of each method in hit@K, the main set and its
-    terciles."""
-    out = []
-    for method in methods:
-        for e in templates.EXTRACTORS:
-            cell = {"method": method, "extractor": e}
-            for name, ter in (("main_set", None), ("tercile_1", 1), ("tercile_2", 2),
-                              ("tercile_3", 3)):
-                x, y = _main(rows, method, True, e, tercile=ter), _main(rows, method, False, e,
-                                                                        tercile=ter)
-                cell[name] = {str(K): stats.paired(x, y, stats.hit(K), fingers, idx) for K in KS}
-            out.append(cell)
-    return out
+class MethodScores(NamedTuple):
+    """Scores that grow with the evidence of a genuine pair, and the finger
+    indices of the pairs."""
+    genuine: list
+    impostor: list
+    genuine_fingers: list
+    impostor_fingers: list
 
 
-def versus(rows, x_method, x_oracle, y_method, y_oracle, fingers, idx):
-    out = {}
-    for e in templates.EXTRACTORS:
-        x, y = _main(rows, x_method, x_oracle, e), _main(rows, y_method, y_oracle, e)
-        out[e] = {str(K): stats.paired(x, y, stats.hit(K), fingers, idx) for K in KS}
-    return out
+class SyntheticKey(NamedTuple):
+    condition: str
+    level: object
+    region: str
+    angle: str
+    extractor: str
 
 
-def holm_family(rows, variants, K, fingers, idx):
-    """Each of the 5 variants that are not Q+A1 minus Q+A1, both extractors,
-    hit@K without the oracle, with Holm over the 10."""
-    cells = []
-    for region, angle in variants:
-        method = method_of(region, angle)
-        if method == MODEL_METHOD:
-            continue
-        for e in templates.EXTRACTORS:
-            d = stats.paired(_main(rows, method, False, e), _main(rows, MODEL_METHOD, False, e),
-                             stats.hit(K), fingers, idx)
-            cells.append(dict(d, method=method, extractor=e))
-    rejected = stats.holm([c["p"] for c in cells])
-    for c, r in zip(cells, rejected):
-        c["rejected"] = r
-    return cells
-
-
-def impostor_tables(genuine, imp_rows, variants, fingers, idx):
-    """max match_ratio and the count at the threshold, genuine main-set pairs
-    against impostor pairs, the separation of each method, and P7."""
-    pos = {f: q for q, f in enumerate(fingers)}
-    nf = len(fingers)
-    out = {"methods": [], "p7": {}}
-    scores = {}
-    for e in templates.EXTRACTORS:
-        for method in [method_of(*v) for v in variants] + ["baseline"]:
-            g = _main(genuine, method, False, e)
-            i = sorted([r for r in imp_rows if r["method"] == method and r["extractor"] == e],
-                       key=lambda r: (r["a"], r["b"]))
-            if method == "baseline":
-                gv = [-(math.inf if r["min_score"] is None else r["min_score"]) for r in g]
-                iv = [-(math.inf if r["min_score"] is None else r["min_score"]) for r in i]
-            else:
-                gv = [0.0 if r["max_R"] is None else r["max_R"] for r in g]
-                iv = [0.0 if r["max_R"] is None else r["max_R"] for r in i]
-            scores[(method, e)] = (gv, iv, [pos[r["finger"]] for r in g],
-                                   [(pos[r["finger_a"]], pos[r["finger_b"]]) for r in i])
-            cell = {"method": method, "extractor": e, "genuine": len(g), "impostor": len(i),
-                    "separation": stats.matching.auc_at_1(gv, iv)}
-            if method != "baseline":
-                cell["max_R"] = {"genuine": stats.summary(gv), "impostor": stats.summary(iv)}
-                if all(r["n_R_threshold"] is not None for r in g + i):
-                    cell["n_R_threshold"] = {
-                        "genuine": stats.summary([r["n_R_threshold"] for r in g]),
-                        "impostor": stats.summary([r["n_R_threshold"] for r in i])}
-            else:
-                cell["min_score"] = {
-                    "genuine": stats.summary([r["min_score"] for r in g
-                                              if r["min_score"] is not None]),
-                    "impostor": stats.summary([r["min_score"] for r in i
-                                               if r["min_score"] is not None])}
-            out["methods"].append(cell)
-        x, y = scores[(MODEL_METHOD, e)], scores[("baseline", e)]
-        if x[2] != y[2] or x[3] != y[3]:
-            raise ValueError("the methods do not cover the same pairs")
-        out["p7"][e] = stats.auc_difference((x[0], x[1]), (y[0], y[1]), x[2], x[3], idx, nf)
-    return out
-
-
-def mechanism_tables(place, e_top, e_wrong, fingers, idx):
-    """P6: e of the top 20 wrong anchor pairs against all wrong ones, and
-    the Spearman of match_ratio and -e, on the main set."""
-    out = []
-    for e in templates.EXTRACTORS:
-        for oracle in (False, True):
-            rs = sorted([r for r in place if r["extractor"] == e and r["oracle"] == oracle],
-                        key=lambda r: r["pair"])
-            keys = [(r["pair"], e, oracle) for r in rs]
-            top = np.concatenate([e_top[k] for k in keys]) if keys else np.zeros(0)
-            every = np.concatenate([e_wrong[k] for k in keys]) if keys else np.zeros(0)
-            ok = [r for r in rs if r["e_top_median"] is not None]
-            d = [r["e_top_median"] - r["e_wrong_median"] for r in ok]
-            rho = [r for r in rs if r["rho"] is not None]
-            f_ok, f_rho = stats.fid(ok, fingers), stats.fid(rho, fingers)
-            cell = {"extractor": e, "oracle": oracle, "pairs": len(rs),
-                    "e_top_wrong_median_px": float(np.median(top)) if len(top) else None,
-                    "e_wrong_median_px": float(np.median(every)) if len(every) else None,
-                    "difference_px": stats.interval(float(np.mean(d)) if d else None,
-                                                    stats.boot_mean(d, f_ok, len(fingers), idx)),
-                    "pairs_with_rho": len(rho),
-                    "rho": stats.median_interval([r["rho"] for r in rho], f_rho, len(fingers),
-                                                 idx)}
-            out.append(cell)
-    return out
-
-
-def synthetic_tables(trials, variants, fingers, idx):
-    """hit@1 without and with the oracle centre, and the gain, for each copy
-    condition, variant and extractor."""
-    pos = {f: q for q, f in enumerate(fingers)}
-    pairs = trial.oracle_pairs(trials, ("crop", "joint"))
-    out = []
-    for cond, level in sorted({(b["condition"], b["level"]) for b, _ in pairs}):
-        for region, angle in variants:
-            for e in templates.EXTRACTORS:
-                sel = [(b, o) for b, o in pairs if b["condition"] == cond and b["level"] == level
-                       and b["region"] == region and b["angle"] == angle and b["extractor"] == e]
-                f = np.array([pos[b["finger"]] for b, _ in sel], int)
-                hb = np.array([trial.hit1(b) for b, _ in sel])
-                ho = np.array([trial.hit1(o) for _, o in sel])
-                nf = len(fingers)
-                out.append({"condition": cond, "level": int(level), "region": region,
-                            "angle": angle, "extractor": e, "copies": len(sel),
-                            "hit1": stats.interval(hb.mean(), stats.boot_mean(hb, f, nf, idx)),
-                            "hit1_oracle": stats.interval(ho.mean(), stats.boot_mean(ho, f, nf,
-                                                                                     idx)),
-                            "gain": stats.interval((ho - hb).mean(),
-                                                   stats.boot_mean(ho - hb, f, nf, idx))})
-    return out
-
-
-def e4_tables(rows, fingers, idx):
-    """Success of each filter, list and extractor, and each against the
-    exhaustive search, paired by pair."""
-    out = []
-    by = {}
-    for r in rows:
-        by.setdefault((r["filter"], r["list"], r["extractor"]), []).append(r)
-    for key in by:
-        by[key].sort(key=lambda r: r["pair"])
-    for (name, label, e), rs in sorted(by.items()):
-        f = stats.fid(rs, fingers)
-        v = np.array([1.0 if r["success"] else 0.0 for r in rs])
-        cell = {"filter": name, "list": label, "extractor": e, "pairs": len(rs),
-                "success": stats.interval(v.mean(), stats.boot_mean(v, f, len(fingers), idx)),
-                "skipped": int(sum(r["skipped"] for r in rs)),
-                "hypotheses_median": float(np.median([r["hypotheses"] for r in rs]))}
-        if name != "exhaustive":
-            ex = by[("exhaustive", "all", e)]
-            cell["minus_exhaustive"] = stats.paired(rs, ex, cascades.success_value, fingers, idx)
-        out.append(cell)
-    return out, by
-
-
-def e4_versus(by, x, y, label, fingers, idx):
-    out = {}
-    for e in templates.EXTRACTORS:
-        out[e] = stats.paired(by[(x, label, e)], by[(y, label, e)], cascades.success_value,
-                              fingers, idx)
-    return out
-
-
-def time_tables(times, e4_cells, k_list):
-    """Median and interquartile range of each time; the pay-off K."""
-    by = {}
-    for r in times:
-        by.setdefault((r["filter"], r["list"], r["extractor"]), []).append(r)
-
-    def q(v):
-        v = np.asarray(v, float)
-        return {"median": float(np.median(v)), "q25": float(np.percentile(v, 25)),
-                "q75": float(np.percentile(v, 75))}
-    cells = []
-    for (name, label, e), rs in sorted(by.items()):
-        cells.append({"filter": name, "list": label, "extractor": e, "pairs": len(rs),
-                      "filter_ns": q([r["filter_ns"] for r in rs]),
-                      "verify_ns": q([r["verify_ns"] for r in rs]),
-                      "total_ns": q([r["total_ns"] for r in rs])})
-    med = {(c["filter"], c["list"], c["extractor"]): c["total_ns"]["median"] for c in cells}
-    succ = {(c["filter"], c["list"], c["extractor"]): c for c in e4_cells}
-    payoff = []
-    for name in filters.FILTERS:
-        for e in templates.EXTRACTORS:
-            ex = med[("exhaustive", "all", e)]
-            chosen = None
-            for K in k_list:
-                label = prefilter.k_label(K)
-                d = succ[(name, label, e)]["minus_exhaustive"]
-                if d["hi"] >= 0.0 and med[(name, label, e)] < ex:
-                    chosen = label
-                    break
-            payoff.append({"filter": name, "extractor": e, "K": chosen or "none",
-                           "exhaustive_median_ns": ex})
-    return {"cells": cells, "payoff": payoff}
-
-
-# ------------------------------------------------------------ predictions
-def both(f):
-    return {e: f(e) for e in templates.EXTRACTORS}
-
-
-def predictions(res, variants):
-    g = {(c["method"], c["oracle"], c["extractor"]): c for c in res["genuine"]}
-    out = {}
-    p1 = both(lambda e: g[(MODEL_METHOD, False, e)]["main_set"]["hit_minus_chance"]["20"])
-    out["P1"] = {"cells": p1, "holds": all(stats.above(c) for c in p1.values())}
-    vb = res["versus"]["model_minus_baseline"]
-    out["P2"] = {"cells": {e: vb[e]["20"] for e in vb},
-                 "mcnemar": res["mcnemar_p2"],
-                 "holds": all(not stats.above(vb[e]["20"]) for e in vb)}
-    out["P3"] = {"cells": {e: vb[e]["1"] for e in vb},
-                 "holds": (all(vb[e]["1"]["mean"] > 0.0 for e in vb)
-                           and stats.above(vb["iso-extract"]["1"]))}
-    vg = [c for c in res["oracle_gain"] if c["method"] in [method_of(*v) for v in variants]]
-    out["P4"] = {"holds": all(stats.above(c["main_set"][K]) for c in vg for K in ("1", "20"))}
-    p5 = []
-    for c in vg:
-        m = [c["tercile_%d" % t]["20"]["mean"] for t in (1, 2, 3)]
-        p5.append({"method": c["method"], "extractor": c["extractor"], "gain20": m,
-                   "holds": m[0] > m[1] and m[0] > m[2] and m[2] < m[1]})
-    out["P5"] = {"cells": p5, "holds": all(c["holds"] for c in p5)}
-    mech = [c for c in res["mechanism_1"] if not c["oracle"]]
-    out["P6"] = {"holds": all(stats.below(c["difference_px"]) and c["rho"]["lo"] > 0.0
-                              for c in mech)}
-    p7 = res["impostors"]["p7"]
-    out["P7"] = {"cells": {e: p7[e]["difference"] for e in p7},
-                 "holds": all(stats.below(p7[e]["difference"]) for e in p7)}
-    fam20 = res["holm"]["hit20"]
-    out["P8"] = {"holds": not any(c["rejected"] and c["mean"] > 0.0 for c in fam20)}
-    fam1 = res["holm"]["hit1"]
-    want = [c for c in fam1 if c["method"] in ("square, around_centre", "disk, around_centre")]
-    out["P9"] = {"holds": len(want) == 4 and all(c["rejected"] and c["mean"] < 0.0 for c in want)}
-    syn = res["synthetic"]
-    raises = all(stats.above(c["gain"]) for c in syn)
-    order = []
-    for cond, level, e, region in sorted({(c["condition"], c["level"], c["extractor"],
-                                           c["region"]) for c in syn}):
-        gs = {c["angle"]: c["gain"]["mean"] for c in syn if (c["condition"], c["level"],
-                                                                c["extractor"], c["region"])
-              == (cond, level, e, region)}
-        order.append({"condition": cond, "level": level, "extractor": e, "region": region,
-                      "holds": all(gs["around_centre"] > gs[o]
-                                   for o in ("from_x_axis", "from_minutia_direction"))})
-    out["P10"] = {"raises": raises, "order": order,
-                  "holds": raises and all(c["holds"] for c in order)}
-    tv = res["versus"]["tuned_minus_published"]
-    out["P11"] = {"cells": {e: tv[e]["20"] for e in tv},
-                  "holds": all(stats.above(tv[e]["20"]) for e in tv)}
-    ev = res["e4"]["versus"]
-    out["E4-1"] = {"cells": ev["published_minus_random"],
-                   "holds": all(stats.above(c) for c in ev["published_minus_random"].values())}
-    out["E4-2"] = {"cells": ev["published_minus_baseline"],
-                   "holds": all(not stats.above(c)
-                                for c in ev["published_minus_baseline"].values())}
-    out["E4-3"] = {"cells": ev["oracle_minus_published"],
-                   "holds": all(stats.above(c) for c in ev["oracle_minus_published"].values())}
-    return out
+class PayoffTables(NamedTuple):
+    """The median total time and the success cell of each (filter, list,
+    extractor), and the values of K."""
+    median_total_ns: dict
+    success_cells: dict
+    list_lengths: list
 
 
 # ------------------------------------------------------------ the run
 def run(repo_root, derived_root, subset_id=SUBSET):
+    """Step 1 on `subset_id`: (outcome, output_dir, record, tracked path)."""
     started = time.time()
-    if subset_id not in (SUBSET, CHECK_SUBSET):
-        raise ValueError("step 1 runs on %s; the check runs on %s" % (SUBSET, CHECK_SUBSET))
-    check = subset_id == CHECK_SUBSET
-    decl, decl_ref = declarations.read(repo_root, e2e3.DECLARATION)
-    if decl["step1"]["subset"] != SUBSET:
-        raise ValueError("the declaration names step 1 on %s" % decl["step1"]["subset"])
-    code, provisional = extraction.provenance()
-    tuning_path, tuning = committed(repo_root, decl_ref, "tuning", code, strict=not check)
-    gate_path, gate_rec = committed(repo_root, decl_ref, "e4-gate", code, strict=not check)
-    sources = declarations.check_sources(decl, repo_root, derived_root, SOURCES)
-    lev = declarations.read_source(decl, repo_root, derived_root, "levels_record")
-    decl_e1, _ = declarations.read(repo_root, E1_DECLARATION)
-    lev_sha = corpus.sha256_of(os.path.join(runfiles.recs_dir(derived_root, "e1-levels",
-                                                              CHECK_SUBSET),
-                                            "record.json"))
-    trial.check_levels(decl_e1, lev, lev_sha)
-    decl_e1["levels"] = dict(decl_e1["levels"], joint_rows=lev["pairs"])
-    data = templates.load_subset(repo_root, derived_root, subset_id, decl)
-    e0, images, names, fingers = data["e0"], data["images"], data["names"], data["fingers"]
-    tol = prefilter.gate_tolerances(decl, e0["record"], TOLERANCE_KEY[subset_id])
-    d = decl["descriptor"]
-    published = (float(d["square_side_px"]), float(d["distance_tolerance_px"]),
-                 float(d["angle_tolerance_deg"]))
-    ch = tuning["result"]["chosen"]
-    tuned = (e2e3.side_value(ch["square_side_px"]), float(ch["sigma1_px"]),
-             float(ch["sigma2_deg"]))
-    variants = [tuple(v) for v in d["variants"]]
-    thr = float(d["match_ratio_threshold"])
-    stat = decl["statistics"]
-    seed = int(stat["seed"])
-    idx = stats.draws(seed, stat["streams"]["bootstrap"], fingers)
-    k_list = prefilter.k_values(decl["e4"])
-    with_gt = [k for k, r in enumerate(e0["pairs"]) if r.get("provenance")]
-    main = data["main"]
-    logger.info("%d pairs, %d with a ground truth, %d in the main set, %d impostor pairs",
-                len(e0["pairs"]), len(with_gt), len(main), len(data["impostors"]))
+    inputs = read_inputs(RunPaths(repo_root, derived_root, subset_id))
+    measurements = measure(inputs)
+    result = build_result(inputs, measurements, check_gates(inputs, measurements))
+    times = dict(build_time_tables(measurements.time_rows, result["e4"]["cells"],
+                                   inputs.parameters.list_lengths),
+                 cpu=runfiles.read_cpu_model(), note=TIMES_NOTE)
+    return write_outputs(inputs, Outputs(result, times, measurements), started)
 
+
+# ------------------------------------------------------------ the inputs
+def read_inputs(paths):
+    """Check the subset and the declaration; read the records of step 0 and
+    step 0b, the sources, the levels of E1, the subset and the parameters."""
+    if paths.subset_id not in (SUBSET, CHECK_SUBSET):
+        raise ValueError("step 1 runs on %s; the check runs on %s" % (SUBSET, CHECK_SUBSET))
+    declaration, declaration_file = _read_declaration(paths.repo_root)
+    code, is_provisional = extraction.read_provenance()
+    step_records = _find_step_records(paths, declaration_file, code)
+    roots = declarations.Roots(paths.repo_root, paths.derived_root)
+    sources = declarations.check_sources(declaration, roots, SOURCES)
+    e1_declaration, levels_record = _read_e1_levels(paths, declaration)
+    loaded_subset = templates.load_subset(roots, paths.subset_id, declaration)
+    tolerances = prefilter.check_gate_tolerances(declaration, loaded_subset["e0"]["record"],
+                                                 TOLERANCE_KEY[paths.subset_id])
+    chosen = step_records["step0"][1]["result"]["chosen"]
+    inputs = Inputs(paths, declaration, declaration_file, code, is_provisional, step_records,
+                    sources, levels_record, e1_declaration, loaded_subset, tolerances, chosen,
+                    _read_parameters(declaration, chosen, loaded_subset["fingers"]),
+                    list_pairs_with_ground_truth(loaded_subset["e0"]["pairs"]))
+    _log_pair_counts(inputs)
+    return inputs
+
+
+def _read_declaration(repo_root):
+    declaration, declaration_file = declarations.read(repo_root, e2e3.DECLARATION)
+    if declaration["step1"]["subset"] != SUBSET:
+        raise ValueError("the declaration names step 1 on %s" % declaration["step1"]["subset"])
+    return declaration, declaration_file
+
+
+def _find_step_records(paths, declaration_file, code):
+    """{step: (path, record)} of step 0 and step 0b. Outside the check the
+    tree must be clean."""
+    step_records = {}
+    for step, kind in STEPS_BEFORE:
+        step_records[step] = find_step_record(paths.repo_root, declaration_file, kind)
+        if paths.subset_id != CHECK_SUBSET:
+            e2e3.check_tree_is_clean(code, kind)
+        check_not_stopped(step_records[step][1], kind)
+    return step_records
+
+
+def find_step_record(repo_root, declaration_file, kind):
+    """The tracked record of step 0 ("tuning") or step 0b ("e4-gate") made
+    under this declaration: (path, record)."""
+    return e2e3.check_one_record(
+        e2e3.list_committed_records(repo_root, declaration_file, kind), kind)
+
+
+def check_not_stopped(record, kind):
+    if record["result"]["stops"]:
+        raise ValueError("%s stopped: %s" % (kind, record["result"]["stops"]))
+
+
+def _read_e1_levels(paths, declaration):
+    """The declaration of E1, checked against the levels record and given
+    its joint rows: (E1 declaration, levels record)."""
+    levels_record = declarations.read_source(
+        declaration, declarations.Roots(paths.repo_root, paths.derived_root), "levels_record")
+    e1_declaration, _ = declarations.read(paths.repo_root, E1_DECLARATION)
+    levels_sha256 = corpus.compute_sha256(os.path.join(
+        runfiles.locate_output_dir(paths.derived_root, "e1-levels", CHECK_SUBSET), "record.json"))
+    trial.check_levels(e1_declaration, levels_record, levels_sha256)
+    e1_declaration["levels"] = dict(e1_declaration["levels"], joint_rows=levels_record["pairs"])
+    return e1_declaration, levels_record
+
+
+def _read_parameters(declaration, chosen, fingers):
+    descriptor_parameters, statistics = declaration["descriptor"], declaration["statistics"]
+    published = (float(descriptor_parameters["square_side_px"]),
+                 float(descriptor_parameters["distance_tolerance_px"]),
+                 float(descriptor_parameters["angle_tolerance_deg"]))
+    tuned = (e2e3.convert_to_kernel_side_px(chosen["square_side_px"]), float(chosen["sigma1_px"]),
+             float(chosen["sigma2_deg"]))
+    variants = [tuple(variant) for variant in descriptor_parameters["variants"]]
+    match_ratio_threshold = float(descriptor_parameters["match_ratio_threshold"])
+    seed = int(statistics["seed"])
+    return Parameters(published, tuned, variants, match_ratio_threshold, seed,
+                      stats.draw_bootstrap(
+                          stats.RandomStream(seed, statistics["streams"]["bootstrap"]), fingers),
+                      prefilter.parse_k_values(declaration["e4"]),
+                      int(declaration["baseline"]["k"]), statistics["streams"]["e4_random"])
+
+
+def list_pairs_with_ground_truth(pair_records):
+    return [pair_index for pair_index, pair_record in enumerate(pair_records)
+            if pair_record.get("provenance")]
+
+
+def _log_pair_counts(inputs):
+    loaded_subset = inputs.loaded_subset
+    logger.info("%d pairs, %d with a ground truth, %d in the main set, %d impostor pairs",
+                len(loaded_subset["e0"]["pairs"]), len(inputs.with_ground_truth),
+                len(loaded_subset["main"]), len(loaded_subset["impostors"]))
+
+
+# ------------------------------------------------------------ the measurements
+def measure(inputs):
+    """The genuine, impostor and E4 pairs through the pool, the synthetic
+    copies, then the timing pass alone."""
     _JOB.clear()
-    _JOB.update(records=e0["pairs"], lists=e0["true_pairs"], images=images, variants=variants,
-                published=published, tuned=tuned, threshold=thr,
-                baseline_k=int(decl["baseline"]["k"]), impostors=data["impostors"], tol=tol,
-                k_list=k_list, seed=seed, e4_stream=stat["streams"]["e4_random"])
-    rows, place, drift, imp_rows, e4_rows = [], [], [], [], []
-    a3, e_top, e_wrong = {}, {}, {}
+    _JOB.update(_make_job_values(inputs))
     try:
-        logger.info("genuine pairs")
-        for k, out in zip(with_gt, pool.run(with_gt, _genuine_task, SERIAL_VAR)):
-            rows.extend(out["rows"])
-            if e0["pairs"][k].get("main_set"):
-                place.extend(out["place"])
-                drift.append(dict(a=e0["pairs"][k]["a"], b=e0["pairs"][k]["b"], **out["drift"]))
-                for key, v in out["a3"].items():
-                    a3.setdefault(key, []).extend(v)
-                for (e, oracle), v in out["e_top"].items():
-                    e_top[(k, e, oracle)] = v
-                for (e, oracle), v in out["e_wrong"].items():
-                    e_wrong[(k, e, oracle)] = v
+        genuine = _measure_genuine_pairs(inputs)
         logger.info("impostor pairs")
-        for out in pool.run(list(range(len(data["impostors"]))), _impostor_task, SERIAL_VAR):
-            imp_rows.extend(out)
+        impostor_rows = e2e3.collect_task_rows(list(range(len(inputs.loaded_subset["impostors"]))),
+                                               _measure_impostor_pair, SERIAL_VARIABLE)
         logger.info("E4")
-        for out in pool.run(main, _e4_task, SERIAL_VAR):
-            e4_rows.extend(out)
+        e4_rows = e2e3.collect_task_rows(inputs.loaded_subset["main"], _measure_e4_pair,
+                                         SERIAL_VARIABLE)
+    finally:
+        _JOB.clear()
+    trials, identity = run_synthetic_copies(inputs)
+    return Measurements(genuine, impostor_rows, e4_rows, trials, identity,
+                        _run_timing_pass_alone(inputs))
+
+
+def _make_job_values(inputs):
+    """The values that the tasks read from `_JOB`."""
+    e0, parameters = inputs.loaded_subset["e0"], inputs.parameters
+    return dict(records=e0["pairs"], lists=e0["true_pairs"], images=inputs.loaded_subset["images"],
+                variants=parameters.variants, published=parameters.published,
+                tuned=parameters.tuned, threshold=parameters.threshold,
+                baseline_k=parameters.baseline_k, impostors=inputs.loaded_subset["impostors"],
+                tol=inputs.tolerances, k_list=parameters.list_lengths, seed=parameters.seed,
+                e4_stream=parameters.e4_stream)
+
+
+def _measure_genuine_pairs(inputs):
+    logger.info("genuine pairs")
+    genuine = GenuineMeasurements([], [], [], {}, {}, {})
+    pair_records = inputs.loaded_subset["e0"]["pairs"]
+    for pair_index, pair_output in zip(inputs.with_ground_truth, pool.run(
+        inputs.with_ground_truth, _measure_genuine_pair, SERIAL_VARIABLE)):
+        genuine.rows.extend(pair_output["rows"])
+        if pair_records[pair_index].get("main_set"):
+            genuine.add_main_set_pair(pair_index, pair_records[pair_index], pair_output)
+    return genuine
+
+
+def add_a3_differences(a3, pair_a3):
+    """Add the A3 differences of one pair to those of each (extractor,
+    region)."""
+    for extractor_region, a3_values in pair_a3.items():
+        a3.setdefault(extractor_region, []).extend(a3_values)
+
+
+def _run_timing_pass_alone(inputs):
+    logger.info("timing pass")
+    job_values = _make_job_values(inputs)
+    _JOB.update({key: job_values[key] for key in TIMING_JOB_KEYS})
+    try:
+        return run_timing_pass(inputs.loaded_subset["main"], _time_pair)
     finally:
         _JOB.clear()
 
+
+def run_timing_pass(main_set, time_pair):
+    """Alone, in this process, after all other work: one warm-up pair, then
+    every main-set pair. `time_pair(pair_index, time_rows)` adds the times of
+    one pair."""
+    time_pair(main_set[0], [])
+    time_rows = []
+    for position, pair_index in enumerate(main_set):
+        time_pair(pair_index, time_rows)
+        if (position + 1) % PROGRESS_INTERVAL_PAIRS == 0:
+            logger.info("timing: %d of %d pairs", position + 1, len(main_set))
+    return time_rows
+
+
+# ------------------------------------------------------------ genuine pairs
+def _measure_genuine_pair(pair_index):
+    """The rows of one pair, both extractors, and what mechanism 1, the A3
+    gate and the drift need: the place rows and errors, the A3 differences
+    and the drift."""
+    head = make_genuine_head(pair_index, _JOB["records"][pair_index])
+    output = {"rows": [], "place": [], "a3": {}, "drift": {}, "e_top": {}, "e_wrong": {}}
+    for extractor in templates.EXTRACTORS:
+        pair_minutiae = e2e3.read_pair_minutiae(_JOB, head, extractor)
+        oracle_centre = None
+        for variant in _JOB["variants"]:
+            oracle_centre = _measure_variant(pair_minutiae, variant, output)
+        output["rows"].extend(_measure_baseline_and_place(pair_minutiae, oracle_centre))
+        output["rows"].extend(_measure_tuned_arm(pair_minutiae))
+    return output
+
+
+def make_genuine_head(pair_index, pair_record):
+    return dict(corpus.make_pair_head(pair_index, pair_record),
+                main_set=bool(pair_record.get("main_set")),
+                provenance=pair_record["provenance"], tercile=pair_record.get("tercile"))
+
+
+def _measure_variant(pair_minutiae, variant, output):
+    """The rows of one variant at the published setting, without and with the
+    oracle centre: its oracle centre."""
+    region, angle = variant
+    description_a = descriptor.describe(pair_minutiae.minutiae_a, region, angle,
+                                        _JOB["published"][0])
+    oracle_centre = rigid.apply_transform(_JOB["records"][pair_minutiae.head["pair"]]["transform"],
+                                          description_a["centre"][None])[0]
+    for has_oracle in (False, True):
+        _measure_variant_arm(VariantArm(pair_minutiae, region, angle, description_a, oracle_centre,
+                                        has_oracle), output)
+    return oracle_centre
+
+
+def _measure_variant_arm(arm, output):
+    """The rows of one variant at one centre; the A3 differences, the place
+    errors of Q+A1 and the drift."""
+    ordering = compare_variant(arm, _JOB["published"])
+    match_ratio = ordering.ranking["match_ratio"]
+    output["rows"].extend(build_tau_rows(
+        make_arm_fields(arm.pair_minutiae, format_method(arm.region, arm.angle)), ordering,
+        {"max_R": find_max_match_ratio(match_ratio),
+         "n_R_threshold": int((match_ratio >= _JOB["threshold"]).sum()), "min_score": None}))
+    if is_a3_arm(arm):
+        output["a3"][(arm.pair_minutiae.extractor, arm.region)] = compute_a3_differences(ordering)
+    if (arm.region, arm.angle) == filters.MODEL:
+        _add_place_errors(arm, ordering, output)
+    if not arm.has_oracle and (arm.region, arm.angle) == tuple(_JOB["variants"][0]):
+        output["drift"][arm.pair_minutiae.extractor] = measure_drift(arm, ordering)
+
+
+def compare_variant(arm, setting):
+    """`descriptor.compare` of one variant at one centre of b, with the
+    region of b and the true anchor pairs. `setting`: (side, sigma1,
+    sigma2)."""
+    square_side_px, sigma1_px, sigma2_deg = setting
+    centre_b = arm.oracle_centre if arm.has_oracle else None
+    comparison = descriptor.compare(arm.pair_minutiae.minutiae_a, arm.pair_minutiae.minutiae_b,
+                                    arm.region, arm.angle, square_side_px, sigma1_px, sigma2_deg,
+                                    centre_b=centre_b)
+    description_b = descriptor.describe(arm.pair_minutiae.minutiae_b, arm.region, arm.angle,
+                                        square_side_px, centre=centre_b)
+    return make_ordering(arm.pair_minutiae.true_pair_lists,
+                         Regions(arm.description_a, description_b, arm.has_oracle), comparison)
+
+
+def make_ordering(true_pair_lists, regions, ranking):
+    """A ranking with the true anchor pairs at each tau: none when the
+    ranking defines no anchor pair."""
+    if not ranking["anchor_pairs_defined"]:
+        return Ordering(regions, ranking, {tau: [] for tau in TAUS})
+    return Ordering(regions, ranking, {tau: truth.find_true_anchor_pairs(
+        true_pair_lists[tau], regions.description_a["region_minutiae"],
+        regions.description_b["region_minutiae"]) for tau in TAUS})
+
+
+def make_arm_fields(pair_minutiae, method):
+    return dict(pair_minutiae.head, extractor=pair_minutiae.extractor, method=method)
+
+
+def build_tau_rows(fields, ordering, scores):
+    """One genuine row at each tau: `fields`, the centre, the sizes of the
+    regions, G, the rank and `scores` (max_R, n_R_threshold, min_score)."""
+    regions = ordering.regions
+    return [dict(fields, oracle=regions.has_oracle, tau=tau,
+                 n_a=len(regions.description_a["region_minutiae"]),
+                 n_b=len(regions.description_b["region_minutiae"]),
+                 G=len(ordering.true_anchor_pairs[tau]),
+                 rank=truth.find_rank_in_order(ordering.ranking, ordering.true_anchor_pairs[tau]),
+                 **scores) for tau in TAUS]
+
+
+def find_max_match_ratio(match_ratio):
+    return float(match_ratio.max()) if len(match_ratio) else None
+
+
+def find_min_score(baseline_order):
+    return float(baseline_order["score"][0]) if len(baseline_order["score"]) else None
+
+
+def is_a3_arm(arm):
+    """Whether the arm gives the A3 differences of E1: from the minutia
+    direction, without the oracle centre."""
+    return not arm.has_oracle and arm.angle == "from_minutia_direction"
+
+
+def compute_a3_differences(ordering):
+    regions = ordering.regions
+    return truth.compute_a3_differences(regions.description_a, regions.description_b,
+                                        ordering.true_anchor_pairs["delta"])
+
+
+def measure_drift(arm, ordering):
+    """The distance from the oracle centre to the centre of b."""
+    return float(np.hypot(*(arm.oracle_centre - ordering.regions.description_b["centre"])))
+
+
+def _add_place_errors(arm, ordering, output):
+    """Mechanism 1: the place error e of each wrong anchor pair, in the order
+    of the comparison, its top and its rank correlation with match_ratio."""
+    comparison = ordering.ranking
+    true_set = set(ordering.true_anchor_pairs["delta"])
+    is_wrong = np.array([(int(i), int(j)) not in true_set
+                         for i, j in zip(comparison["anchor_a"], comparison["anchor_b"])], bool)
+    place_errors = truth.compute_place_error(
+        (arm.pair_minutiae.minutiae_a, arm.pair_minutiae.minutiae_b),
+        (comparison["anchor_a"][is_wrong], comparison["anchor_b"][is_wrong]),
+        (comparison["centre_a"], comparison["centre_b"]))
+    output["e_top"][(arm.pair_minutiae.extractor, arm.has_oracle)] = place_errors[:TOP]
+    output["e_wrong"][(arm.pair_minutiae.extractor, arm.has_oracle)] = place_errors
+    output["place"].append(dict(
+        {field: arm.pair_minutiae.head[field] for field in ("pair", "a", "b", "finger")},
+        extractor=arm.pair_minutiae.extractor, oracle=arm.has_oracle, wrong=int(is_wrong.sum()),
+        e_top_median=stats.compute_median_or_none(place_errors[:TOP]),
+        e_wrong_median=stats.compute_median_or_none(place_errors),
+        rho=stats.compute_spearman(comparison["match_ratio"][is_wrong], -place_errors)))
+
+
+def _measure_baseline_and_place(pair_minutiae, oracle_centre):
+    """The baseline and place alone: region and centre of Q+A1."""
+    rows = []
+    for regions in describe_model_regions(pair_minutiae, _JOB["published"][0], oracle_centre):
+        rows.extend(measure_baseline_arm(pair_minutiae, regions, _JOB["baseline_k"]))
+        rows.extend(_measure_place_arm(pair_minutiae, regions))
+    return rows
+
+
+def describe_model_regions(pair_minutiae, square_side_px, oracle_centre):
+    """Yield the regions of Q+A1 at one side: b about its own centre, then
+    about the oracle centre."""
+    description_a = descriptor.describe(pair_minutiae.minutiae_a, *filters.MODEL, square_side_px)
+    for has_oracle in (False, True):
+        description_b = descriptor.describe(
+            pair_minutiae.minutiae_b, *filters.MODEL, square_side_px,
+            centre=oracle_centre if has_oracle else None)
+        yield Regions(description_a, description_b, has_oracle)
+
+
+def measure_baseline_arm(pair_minutiae, regions, baseline_k):
+    """The rows of the baseline at each tau."""
+    baseline_order = baseline.order_anchor_pairs(regions.description_a, regions.description_b,
+                                                 baseline_k)
+    return build_tau_rows(make_arm_fields(pair_minutiae, "baseline"),
+                          make_ordering(pair_minutiae.true_pair_lists, regions, baseline_order),
+                          {"max_R": None, "n_R_threshold": None,
+                           "min_score": find_min_score(baseline_order)})
+
+
+def _measure_place_arm(pair_minutiae, regions):
+    """The rows of place alone at each tau: every anchor pair of the regions
+    in the order of e."""
+    anchors = pair_every_region_minutia(regions.description_a, regions.description_b)
+    if anchors is None:
+        place_ranking = {"anchor_a": [], "anchor_b": [], "anchor_pairs_defined": False}
+    else:
+        place_ranking = _order_by_place_error(pair_minutiae, regions, anchors)
+    return build_tau_rows(make_arm_fields(pair_minutiae, "place"),
+                          make_ordering(pair_minutiae.true_pair_lists, regions, place_ranking),
+                          {"max_R": None, "n_R_threshold": None, "min_score": None})
+
+
+def pair_every_region_minutia(description_a, description_b):
+    """Every anchor pair of the two regions, (anchor_a, anchor_b); None when a
+    region has fewer than two minutiae."""
+    region_minutiae_a = np.asarray(description_a["region_minutiae"], np.int64)
+    region_minutiae_b = np.asarray(description_b["region_minutiae"], np.int64)
+    if len(region_minutiae_a) < 2 or len(region_minutiae_b) < 2:
+        return None
+    return (np.repeat(region_minutiae_a, len(region_minutiae_b)),
+            np.tile(region_minutiae_b, len(region_minutiae_a)))
+
+
+def _order_by_place_error(pair_minutiae, regions, anchors):
+    place_anchor_a, place_anchor_b = anchors
+    place_errors = truth.compute_place_error(
+        (pair_minutiae.minutiae_a, pair_minutiae.minutiae_b), (place_anchor_a, place_anchor_b),
+        (regions.description_a["centre"], regions.description_b["centre"]))
+    permutation = truth.order_by_place_error(place_anchor_a, place_anchor_b, place_errors)
+    return {"anchor_a": place_anchor_a[permutation], "anchor_b": place_anchor_b[permutation],
+            "anchor_pairs_defined": True}
+
+
+def _measure_tuned_arm(pair_minutiae):
+    """The rows of tuned Q+A1, without the oracle centre."""
+    tuned_side_px = _JOB["tuned"][0]
+    tuned_description_a = descriptor.describe(pair_minutiae.minutiae_a, *filters.MODEL,
+                                              tuned_side_px)
+    tuned_description_b = descriptor.describe(pair_minutiae.minutiae_b, *filters.MODEL,
+                                              tuned_side_px)
+    comparison = descriptor.compare(pair_minutiae.minutiae_a,
+                                    pair_minutiae.minutiae_b, *filters.MODEL, *_JOB["tuned"])
+    ordering = make_ordering(pair_minutiae.true_pair_lists,
+                             Regions(tuned_description_a, tuned_description_b, False), comparison)
+    return build_tau_rows(make_arm_fields(pair_minutiae, "tuned"), ordering,
+                          {"max_R": find_max_match_ratio(comparison["match_ratio"]),
+                           "n_R_threshold": None, "min_score": None})
+
+
+# ------------------------------------------------------------ impostors
+def _measure_impostor_pair(impostor_index):
+    name_a, name_b = _JOB["impostors"][impostor_index]
+    head = make_impostor_head(name_a, name_b)
+    rows = []
+    for extractor in templates.EXTRACTORS:
+        rows.extend(_measure_impostor_extractor(dict(head, extractor=extractor)))
+    return rows
+
+
+def make_impostor_head(name_a, name_b):
+    return {"a": name_a, "b": name_b, "finger_a": corpus.parse_finger(name_a),
+            "finger_b": corpus.parse_finger(name_b)}
+
+
+def read_minutiae(images, fields):
+    """The full lists of a and b for the extractor of `fields`."""
+    return (images[fields["a"]][fields["extractor"]]["all"],
+            images[fields["b"]][fields["extractor"]]["all"])
+
+
+def _measure_impostor_extractor(fields):
+    minutiae_a, minutiae_b = read_minutiae(_JOB["images"], fields)
+    square_side_px, sigma1_px, sigma2_deg = _JOB["published"]
+    rows = []
+    for region, angle in _JOB["variants"]:
+        comparison = descriptor.compare(minutiae_a, minutiae_b, region, angle, square_side_px,
+                                        sigma1_px, sigma2_deg)
+        match_ratio = comparison["match_ratio"]
+        rows.append(dict(fields, method=format_method(region, angle),
+                         anchor_pairs_defined=comparison["anchor_pairs_defined"],
+                         max_R=find_max_match_ratio(match_ratio),
+                         n_R_threshold=int((match_ratio >= _JOB["threshold"]).sum()),
+                         min_score=None))
+    rows.append(measure_baseline_impostor(fields, _JOB["images"],
+                                          (square_side_px, _JOB["baseline_k"])))
+    return rows
+
+
+def measure_baseline_impostor(fields, images, baseline_setting):
+    """The baseline row of an impostor pair. `baseline_setting`: (side, k)."""
+    square_side_px, baseline_k = baseline_setting
+    minutiae_a, minutiae_b = read_minutiae(images, fields)
+    baseline_order = baseline.order_anchor_pairs(
+        descriptor.describe(minutiae_a, *filters.MODEL, square_side_px),
+        descriptor.describe(minutiae_b, *filters.MODEL, square_side_px), baseline_k)
+    return dict(fields, method="baseline",
+                anchor_pairs_defined=baseline_order["anchor_pairs_defined"], max_R=None,
+                n_R_threshold=None, min_score=find_min_score(baseline_order))
+
+
+# ------------------------------------------------------------ synthetic
+def run_synthetic_copies(inputs):
+    """The copies of SYNTHETIC through `trial.run_trials`: (trial rows, the
+    counts of the identity gate)."""
     logger.info("synthetic copies")
-    describe_a, centres = {}, {}
-    for name in names:
-        for e in templates.EXTRACTORS:
-            for v, (region, angle) in enumerate(variants):
-                describe_a[(name, e, v)] = descriptor.describe(images[name][e]["all"], region,
-                                                               angle, published[0])
-            centres[(name, e)] = describe_a[(name, e, 0)]["centre"]
-    copies = draw_copies(images, names, decl_e1, centres)
-    tasks = [(name, e) for name in names for e in templates.EXTRACTORS]
+    loaded_subset, parameters = inputs.loaded_subset, inputs.parameters
+    descriptions_a, centres = trial.describe_impressions(
+        loaded_subset["images"], parameters.variants, parameters.published[0])
+    copies = draw_copies(
+        perturb.Impressions(loaded_subset["images"], loaded_subset["names"], centres),
+        inputs.e1_declaration)
+    tasks = [(name, extractor) for name in loaded_subset["names"]
+             for extractor in templates.EXTRACTORS]
     trial.JOB.clear()
-    trial.JOB.update(images=images, copies=copies, params=published, variants=variants,
-                     threshold=thr, describe_a=describe_a)
-    trials = []
-    identity = {"trials": 0, "true_pairs": 0, "not_exact_and_not_exempt": 0, "rank_not_1": 0,
-                "exempt_trials": 0}
+    trial.JOB.update(images=loaded_subset["images"], copies=copies, params=parameters.published,
+                     variants=parameters.variants, threshold=parameters.threshold,
+                     describe_a=descriptions_a)
     try:
-        for t_rows, gate in pool.run(tasks, _synthetic_task, SERIAL_VAR):
-            trials.extend(t_rows)
-            for key, v in gate.items():
-                identity[key] += v
+        trials, identity = _collect_trials(tasks)
     finally:
         trial.JOB.clear()
-    del copies
     logger.info("%d synthetic trials", len(trials))
+    return trials, identity
 
-    logger.info("timing pass")
-    _JOB.update(records=e0["pairs"], images=images, published=published, tuned=tuned,
-                threshold=thr, baseline_k=int(decl["baseline"]["k"]), tol=tol, k_list=k_list,
-                seed=seed, e4_stream=stat["streams"]["e4_random"])
-    try:
-        times = timing_pass(main)
-    finally:
-        _JOB.clear()
 
+def draw_copies(impressions, e1_declaration):
+    """The copies of SYNTHETIC of each impression and extractor, drawn as
+    `e1.draw_copies` draws them."""
+    return perturb.draw_copies(perturb.plan_copies(
+        e1_declaration, [condition for condition in perturb.list_conditions(e1_declaration)
+                         if condition[0] in SYNTHETIC]), impressions)
+
+
+def _collect_trials(tasks):
+    trials = []
+    identity = make_identity_counts()
+    for trial_rows, gate in pool.run(tasks, _run_synthetic_trials, SERIAL_VARIABLE):
+        trials.extend(trial_rows)
+        for count_name, count in gate.items():
+            identity[count_name] += count
+    return trials, identity
+
+
+def make_identity_counts():
+    return {"trials": 0, "true_pairs": 0, "not_exact_and_not_exempt": 0, "rank_not_1": 0,
+            "exempt_trials": 0}
+
+
+def _run_synthetic_trials(task):
+    """`trial.run_trials`, with the identity gate counted here and the rows cut to
+    the fields that step 1 uses."""
+    rows, true_anchors = trial.run_trials(task)
+    gate = make_identity_counts()
+    for row, row_true_anchors in zip(rows, true_anchors):
+        if row["condition"] == "identity":
+            _count_identity_trial(gate, row, row_true_anchors)
+    return [{field: row[field] for field in SYNTHETIC_FIELDS} for row in rows], gate
+
+
+def _count_identity_trial(gate, row, row_true_anchors):
+    gate["trials"] += 1
+    gate["true_pairs"] += row["G"]
+    gate["rank_not_1"] += int(row["G"] >= 1 and row["rank"] != 1)
+    gate["not_exact_and_not_exempt"] += sum(
+        1 for true_anchor in row_true_anchors if not true_anchor["exempt"]
+        and not (true_anchor["match_ratio"] == 1.0 and true_anchor["score_sum"] == 0.0))
+    gate["exempt_trials"] += int(any(true_anchor["exempt"] for true_anchor in row_true_anchors))
+
+
+# ------------------------------------------------------------ E4
+def _measure_e4_pair(pair_index):
+    """The success rows of one pair: the exhaustive search, then each filter
+    and candidate list."""
+    head = corpus.make_pair_head(pair_index, _JOB["records"][pair_index])
+    e4_lists = prefilter.E4Lists(_JOB["k_list"], _JOB["threshold"])
+    rows = []
+    for extractor_index, extractor in enumerate(templates.EXTRACTORS):
+        alignment_pair = read_alignment_pair(_JOB, pair_index, extractor)
+        fields = dict(head, extractor=extractor)
+        rows.append(dict(fields, **search_exhaustively(alignment_pair)))
+        context = _build_e4_context(pair_index, extractor_index)
+        for filter_name in filters.FILTERS:
+            ranking = filters.rank_anchor_pairs(
+                filter_name, (alignment_pair.minutiae_a, alignment_pair.minutiae_b), context)
+            rows.extend(dict(fields, filter=filter_name, **search)
+                        for search in search_ranking(alignment_pair, ranking, e4_lists))
+    return rows
+
+
+def _build_e4_context(pair_index, extractor_index):
+    pair_record = _JOB["records"][pair_index]
+    return {"published": _JOB["published"], "tuned": _JOB["tuned"],
+            "transform": pair_record["transform"], "baseline_k": _JOB["baseline_k"],
+            "random_key": make_random_key(_JOB, pair_index, extractor_index)}
+
+
+def make_random_key(job, pair_index, extractor_index):
+    """The key of the random filter of E4: seed, stream, pair, extractor."""
+    return [int(job["seed"]), int(job["e4_stream"]), int(pair_index), int(extractor_index)]
+
+
+def read_alignment_pair(job, pair_index, extractor):
+    """One pair and extractor from `job["records"]`, `job["images"]` and
+    `job["tol"]`."""
+    pair_record = job["records"][pair_index]
+    name_a, name_b = pair_record["a"], pair_record["b"]
+    images = job["images"]
+    return AlignmentPair(images, name_a, name_b, pair_record["transform"],
+                         images[name_a][extractor]["all"], images[name_b][extractor]["all"],
+                         images[name_a][extractor]["align"], images[name_b][extractor]["align"],
+                         prefilter.map_alignment_indices(images, name_a, extractor),
+                         prefilter.map_alignment_indices(images, name_b, extractor),
+                         job["tol"][extractor])
+
+
+def search_exhaustively(alignment_pair):
+    """The fields of the row of the exhaustive search."""
+    exhaustive_output = alignment.search(alignment_pair.make_problem())
+    return dict(filter="exhaustive", list="all", candidates=exhaustive_output["hypotheses"],
+                skipped=0, **_describe_search(alignment_pair, exhaustive_output))
+
+
+def search_ranking(alignment_pair, ranking, e4_lists):
+    """The fields of the row of each candidate list of one ranking."""
+    rows = []
+    for label, candidate_i, candidate_j, skipped in prefilter.build_candidate_lists(
+        ranking, e4_lists, (alignment_pair.alignment_map_a, alignment_pair.alignment_map_b)):
+        restricted_output = prefilter.search(alignment_pair.make_problem(),
+                                             (candidate_i, candidate_j))
+        rows.append(dict(list=label, candidates=len(candidate_i) + skipped, skipped=skipped,
+                         **_describe_search(alignment_pair, restricted_output)))
+    return rows
+
+
+def _describe_search(alignment_pair, output):
+    """The hypotheses and the match count of a search, and whether its
+    transform succeeds."""
+    has_succeeded, apart_px = transforms.check_success(
+        transforms.ImagePair(alignment_pair.images, alignment_pair.name_a, alignment_pair.name_b),
+        (output["T"], alignment_pair.transform), alignment_pair.tolerances[0])
+    return {"hypotheses": output["hypotheses"], "n": output["n"], "success": has_succeeded,
+            "apart_px": apart_px}
+
+
+def _time_pair(pair_index, time_rows):
+    """The times of one main-set pair, both extractors."""
+    e4_lists = prefilter.E4Lists(_JOB["k_list"], _JOB["threshold"])
+    for extractor_index, extractor in enumerate(templates.EXTRACTORS):
+        alignment_pair = read_alignment_pair(_JOB, pair_index, extractor)
+        fields = {"pair": pair_index, "a": alignment_pair.name_a, "b": alignment_pair.name_b,
+                  "extractor": extractor}
+        time_rows.append(dict(fields, **time_exhaustive_search(alignment_pair)))
+        context = _build_e4_context(pair_index, extractor_index)
+        for filter_name in filters.FILTERS:
+            timed_ranking = rank_timed(functools.partial(
+                filters.rank_anchor_pairs, filter_name,
+                (alignment_pair.minutiae_a, alignment_pair.minutiae_b), context))
+            time_rows.extend(dict(fields, filter=filter_name, **times)
+                             for times in time_ranking(alignment_pair, timed_ranking, e4_lists))
+
+
+def time_exhaustive_search(alignment_pair):
+    start_ns = time.perf_counter_ns()
+    alignment.search(alignment_pair.make_problem())
+    exhaustive_ns = time.perf_counter_ns() - start_ns
+    return {"filter": "exhaustive", "list": "all", "filter_ns": 0, "verify_ns": exhaustive_ns,
+            "total_ns": exhaustive_ns}
+
+
+def rank_timed(rank):
+    """`rank()` and the time it takes: (ranking, filter_ns)."""
+    start_ns = time.perf_counter_ns()
+    ranking = rank()
+    return ranking, time.perf_counter_ns() - start_ns
+
+
+def time_ranking(alignment_pair, timed_ranking, e4_lists):
+    """The times of each candidate list of one ranking."""
+    ranking, filter_ns = timed_ranking
+    rows = []
+    for label, list_length, match_ratio_threshold in list_selections(ranking, e4_lists):
+        verify_ns = _time_candidate_list(alignment_pair, ranking,
+                                         (list_length, match_ratio_threshold))
+        rows.append({"list": label, "filter_ns": filter_ns, "verify_ns": verify_ns,
+                     "total_ns": filter_ns + verify_ns})
+    return rows
+
+
+def list_selections(ranking, e4_lists):
+    """(label, K, threshold) of each candidate list: each K and, when the
+    filter has match_ratio, the threshold list."""
+    selections = [(prefilter.make_k_label(list_length), list_length, None)
+                  for list_length in e4_lists.list_lengths]
+    if ranking["match_ratio"] is not None:
+        selections.append(("threshold", None, e4_lists.match_ratio_threshold))
+    return selections
+
+
+def _time_candidate_list(alignment_pair, ranking, selection):
+    """verify_ns: the selection of the candidates and the restricted search."""
+    list_length, match_ratio_threshold = selection
+    start_ns = time.perf_counter_ns()
+    anchor_a, anchor_b = ranking["anchor_a"], ranking["anchor_b"]
+    if match_ratio_threshold is not None:
+        is_above_threshold = np.asarray(ranking["match_ratio"]) >= match_ratio_threshold
+        anchor_a, anchor_b = (np.asarray(anchor_a)[is_above_threshold],
+                              np.asarray(anchor_b)[is_above_threshold])
+    candidate_i, candidate_j, _ = prefilter.select_candidates(
+        (anchor_a, anchor_b), list_length,
+        (alignment_pair.alignment_map_a, alignment_pair.alignment_map_b))
+    prefilter.search(alignment_pair.make_problem(), (candidate_i, candidate_j))
+    return time.perf_counter_ns() - start_ns
+
+
+# ------------------------------------------------------------ gates
+def check_gates(inputs, measurements):
+    """The identity gate, the bound of the true anchor pairs and the A3 gate
+    of E1: each that fails is a stop."""
     logger.info("gates")
     stops = []
+    identity = measurements.identity
     identity["holds"] = identity["not_exact_and_not_exempt"] == 0 and identity["rank_not_1"] == 0
     if not identity["holds"]:
         stops.append("the identity gate fails")
-    over = sum(r["over_bound"] for r in trials)
-    if over:
-        stops.append("%d true anchor pairs have more correct matches than their bound" % over)
-    gate_a3 = {}
-    for (e, region), v in sorted(a3.items()):
-        med = float(np.median(v)) if v else None
-        gate_a3["%s, %s" % (e, region)] = {"median_deg": med, "values": len(v),
-                                          "tolerance_deg": tol[e][1],
-                                          "holds": med is not None and med < tol[e][1]}
-    if not all(x["holds"] for x in gate_a3.values()):
+    n_over_bound = sum(trial_row["over_bound"] for trial_row in measurements.trials)
+    if n_over_bound:
+        stops.append("%d true anchor pairs have more correct matches than their bound"
+                     % n_over_bound)
+    a3_gate = check_a3_gate(measurements.genuine.a3, inputs.tolerances)
+    if not all(gate_cell["holds"] for gate_cell in a3_gate.values()):
         stops.append("the A3 gate of E1 fails")
+    return Gates(stops, n_over_bound, a3_gate)
 
+
+def check_a3_gate(a3, tolerances):
+    """The A3 gate of E1: the median difference of each extractor and region
+    lies below the direction tolerance."""
+    gate = {}
+    for (extractor, region), a3_values in sorted(a3.items()):
+        median_deg = float(np.median(a3_values)) if a3_values else None
+        gate["%s, %s" % (extractor, region)] = {
+            "median_deg": median_deg, "values": len(a3_values),
+            "tolerance_deg": tolerances[extractor][1],
+            "holds": median_deg is not None and median_deg < tolerances[extractor][1]}
+    return gate
+
+
+# ------------------------------------------------------------ the result
+def build_result(inputs, measurements, gates):
+    """The counts, the gates, the tables and the predictions of step 1."""
     logger.info("statistics")
-    res = {"pairs": len(e0["pairs"]), "pairs_with_ground_truth": len(with_gt),
-           "main_set": len(main), "outside_main_set_with_ground_truth": len(with_gt) - len(main),
-           "without_ground_truth": len(e0["pairs"]) - len(with_gt),
-           "impostor_pairs": len(data["impostors"]), "synthetic_trials": len(trials),
-           "tuned_setting": ch, "identity_gate": identity, "over_bound": over,
-           "a3_gate": gate_a3,
-           "centroid_drift_px": {e: stats.summary([x[e] for x in drift])
-                                 for e in templates.EXTRACTORS}}
-    res["genuine"] = genuine_tables(rows, fingers, idx)
-    res["oracle_gain"] = gains(rows, [method_of(*v) for v in variants] + ["baseline", "place"],
-                               fingers, idx)
-    res["versus"] = {
-        "model_minus_baseline": versus(rows, MODEL_METHOD, False, "baseline", False, fingers, idx),
-        "model_minus_baseline_with_oracle": versus(rows, MODEL_METHOD, True, "baseline", True,
-                                                   fingers, idx),
-        "model_minus_place": versus(rows, MODEL_METHOD, False, "place", False, fingers, idx),
-        "tuned_minus_published": versus(rows, "tuned", False, MODEL_METHOD, False, fingers, idx)}
-    res["mcnemar_p2"] = {e: stats.mcnemar(stats.hits(_main(rows, MODEL_METHOD, False, e), 20),
-                                          stats.hits(_main(rows, "baseline", False, e), 20))
-                         for e in templates.EXTRACTORS}
-    res["holm"] = {"hit20": holm_family(rows, variants, 20, fingers, idx),
-                   "hit1": holm_family(rows, variants, 1, fingers, idx)}
-    res["impostors"] = impostor_tables(rows, imp_rows, variants, fingers, idx)
-    res["mechanism_1"] = mechanism_tables(place, e_top, e_wrong, fingers, idx)
-    res["synthetic"] = synthetic_tables(trials, variants, fingers, idx)
-    e4_cells, e4_by = e4_tables(e4_rows, fingers, idx)
-    res["e4"] = {"cells": e4_cells, "versus": {
-        "published_minus_random": e4_versus(e4_by, "published", "random", "20", fingers, idx),
-        "published_minus_baseline": e4_versus(e4_by, "published", "baseline", "20", fingers,
-                                              idx),
-        "oracle_minus_published": e4_versus(e4_by, "oracle", "published", "20", fingers, idx)}}
-    res["predictions"] = predictions(res, variants)
-    res["stops"] = stops
-    timing = dict(time_tables(times, e4_cells, k_list), cpu=runfiles.cpu_model(),
-                  note="measurements of the machine: a rerun reports them and does not "
-                       "compare them")
-
-    code["modules"] = {m: corpus.sha256_of(os.path.join(repo_root, m)) for m in MODULES}
-    code["descriptor_kernel"] = descriptor.info()
-    code["prefilter_kernel"] = prefilter.info()
-    code["serial_var"] = SERIAL_VAR
-    provisional = (provisional or check or lev["record"]["provisional"]
-                   or e0["record"]["record"]["provisional"]
-                   or any(i["extraction_provisional"] for i in data["inputs"].values()))
-    tag = subset_id.replace("/", "_")
-    out = os.path.join(derived_root, "recs", "e2e3-check" if check else "e2e3", tag)
-    partial = out + ".partial"
-    os.makedirs(partial, exist_ok=True)
-    res["files_sha256"] = {
-        "genuine.csv.gz": runfiles.write_csv_gz(os.path.join(partial, "genuine.csv.gz"),
-                                                GENUINE_FIELDS, rows),
-        "impostors.csv.gz": runfiles.write_csv_gz(os.path.join(partial, "impostors.csv.gz"),
-                                                  IMPOSTOR_FIELDS, imp_rows),
-        "place.csv.gz": runfiles.write_csv_gz(os.path.join(partial, "place.csv.gz"), PLACE_FIELDS,
-                                              place),
-        "synthetic.csv.gz": runfiles.write_csv_gz(os.path.join(partial, "synthetic.csv.gz"),
-                                                  SYNTHETIC_FIELDS, trials),
-        "e4.csv.gz": runfiles.write_csv_gz(os.path.join(partial, "e4.csv.gz"), E4_FIELDS, e4_rows)}
-    timing["file_sha256"] = runfiles.write_csv_gz(os.path.join(partial, "times.csv.gz"),
-                                                  TIME_FIELDS, times)
-    record = {"record": {"kind": "E2E3 step 1" + (" check" if check else ""),
-                         "created": datetime.date.today().isoformat(),
-                         "provisional": provisional},
-              "declaration": decl_ref, "dataset": data["dataset"],
-              "manifests_verified_before_run": data["verified"], "inputs": data["inputs"],
-              "code": code, "sources_sha256": sources,
-              "step0": {"path": os.path.relpath(tuning_path, repo_root),
-                        "sha256": corpus.sha256_of(tuning_path)},
-              "step0b": {"path": os.path.relpath(gate_path, repo_root),
-                         "sha256": corpus.sha256_of(gate_path)},
-              "seed": seed, "parameters": dict(d), "result": res, "times": timing,
-              "wall_seconds": time.time() - started}
-    runfiles.write_json(os.path.join(partial, "record.json"), record)
-    outcome = runfiles.settle(out, partial)
-    tracked = None if check else write_tracked(repo_root, record, len(main),
-                                               len(data["impostors"]))
-    logger.info("%s: %s", outcome, out)
-    return outcome, out, record, tracked
+    parameters, genuine = inputs.parameters, measurements.genuine
+    sample = GenuineSample(genuine.rows, parameters.variants, parameters.bootstrap)
+    result = dict(_count_pairs(inputs, measurements, gates),
+                  **build_arm_tables(sample, measurements.impostor_rows, ["baseline", "place"]))
+    result["versus"].update(
+        model_minus_place=compare_methods(sample, (MODEL_METHOD, False), ("place", False)),
+        tuned_minus_published=compare_methods(sample, ("tuned", False), (MODEL_METHOD, False)))
+    result["mcnemar_p2"] = _compute_mcnemar_p2(genuine.rows)
+    result["mechanism_1"] = build_mechanism_tables(genuine, parameters.bootstrap)
+    result["synthetic"] = build_synthetic_tables(measurements.trials, parameters.variants,
+                                                 parameters.bootstrap)
+    result["e4"] = _build_e4_result(measurements.e4_rows, parameters.bootstrap)
+    result["predictions"] = check_predictions(result, parameters.variants)
+    result["stops"] = gates.stops
+    return result
 
 
-def write_tracked(repo_root, record, n_genuine, n_impostor):
-    code = record["code"]
-    rid = "%s-%s-E2E3-%s" % (datetime.date.today().strftime("%Y%m%d"),
-                             SUBSET.replace("/", "_"), code["revision"][:7])
-    d = os.path.join(repo_root, "runs", rid)
-    path = os.path.join(d, "results.json")
-    res = record["result"]
-    keep = ("pairs", "pairs_with_ground_truth", "main_set", "outside_main_set_with_ground_truth",
-            "without_ground_truth", "impostor_pairs", "synthetic_trials", "tuned_setting",
-            "identity_gate", "over_bound", "a3_gate", "centroid_drift_px", "genuine",
-            "oracle_gain", "versus", "mcnemar_p2", "holm", "impostors", "mechanism_1",
-            "synthetic", "e4", "predictions", "stops", "files_sha256")
-    tracked = {"run_id": rid, "dataset_id": SUBSET, "set": record["dataset"]["set"],
-               "protocol_id": "E2E3-DB1A step 1: E2, E3 and E4",
-               "declaration": record["declaration"], "metric_id": None,
-               "statistics": "hit@K, chance and success as the declaration defines them; the "
-                             "separation is auc@1 of MAN-metrics used as a statistic; not "
-                             "registered metrics",
-               "code_revision": code["revision"], "dirty": code["dirty"],
-               "provisional": record["record"]["provisional"], "seed": record["seed"],
-               "n_genuine": n_genuine, "n_impostor": n_impostor, "tools": record["inputs"],
-               "descriptor_kernel": code["descriptor_kernel"],
-               "prefilter_kernel": code["prefilter_kernel"],
-               "manifests_verified_before_run": record["manifests_verified_before_run"],
-               "sources_sha256": record["sources_sha256"], "step0": record["step0"],
-               "step0b": record["step0b"], "parameters": record["parameters"],
-               "result": {k: res[k] for k in keep}, "times": record["times"],
-               "wall_seconds": record["wall_seconds"]}
-    if os.path.exists(path):
-        return path + " (kept; not replaced)"
-    os.makedirs(d, exist_ok=True)
-    runfiles.write_json(path, tracked)
-    return path
+def _count_pairs(inputs, measurements, gates):
+    loaded_subset = inputs.loaded_subset
+    n_pairs, n_with_ground_truth, n_main_set = (len(loaded_subset["e0"]["pairs"]),
+                                                len(inputs.with_ground_truth),
+                                                len(loaded_subset["main"]))
+    return {"pairs": n_pairs, "pairs_with_ground_truth": n_with_ground_truth,
+            "main_set": n_main_set,
+            "outside_main_set_with_ground_truth": n_with_ground_truth - n_main_set,
+            "without_ground_truth": n_pairs - n_with_ground_truth,
+            "impostor_pairs": len(loaded_subset["impostors"]),
+            "synthetic_trials": len(measurements.trials), "tuned_setting": inputs.chosen,
+            "identity_gate": measurements.identity, "over_bound": gates.n_over_bound,
+            "a3_gate": gates.a3_gate,
+            "centroid_drift_px": summarise_drift(measurements.genuine.drift)}
+
+
+def summarise_drift(drift):
+    return {extractor: stats.summarise([pair_drift[extractor] for pair_drift in drift])
+            for extractor in templates.EXTRACTORS}
+
+
+def build_arm_tables(sample, impostor_rows, other_methods):
+    """The tables of the arms that step 1 of both declarations shares; the
+    oracle gains of the variants and of `other_methods`."""
+    return {"genuine": build_genuine_tables(sample), "oracle_gain": compute_oracle_gains(
+        sample, [format_method(*variant) for variant in sample.variants] + other_methods),
+            "versus": {"model_minus_baseline": compare_methods(
+                sample, (MODEL_METHOD, False), ("baseline", False)),
+                       "model_minus_baseline_with_oracle": compare_methods(
+                           sample, (MODEL_METHOD, True), ("baseline", True))},
+            "holm": {"hit20": compute_holm_family(sample, e2e3.HIT_RANK_CUTOFF),
+                     "hit1": compute_holm_family(sample, 1)},
+            "impostors": build_impostor_tables(sample, impostor_rows)}
+
+
+def _compute_mcnemar_p2(rows):
+    return {extractor: stats.compute_mcnemar(
+        stats.compute_hits(_select_main_set_rows(rows, ArmKey(MODEL_METHOD, False, extractor)),
+                           e2e3.HIT_RANK_CUTOFF),
+        stats.compute_hits(_select_main_set_rows(rows, ArmKey("baseline", False, extractor)),
+                           e2e3.HIT_RANK_CUTOFF)) for extractor in templates.EXTRACTORS}
+
+
+def _build_e4_result(e4_rows, bootstrap):
+    e4_cells, e4_rows_by_cell = build_e4_tables(e4_rows, bootstrap)
+    return {"cells": e4_cells, "versus": {
+        name: compare_e4_filters(e4_rows_by_cell, comparison, bootstrap)
+        for name, comparison in E4_COMPARISONS}}
+
+
+# ------------------------------------------------------------ tables
+def _sort_by_pair(rows):
+    return sorted(rows, key=lambda row: (row["pair"], row["extractor"]))
+
+
+def build_genuine_tables(sample):
+    """hit@K of each method, centre and extractor: the main set by stratum,
+    and the pairs with a ground truth outside it."""
+    keys = sorted({(row["method"], row["oracle"], row["extractor"]) for row in sample.rows})
+    return [_build_genuine_cell(sample, key) for key in keys]
+
+
+def _build_genuine_cell(sample, key):
+    method, has_oracle, extractor = key
+    cell_rows = [row for row in sample.rows
+                 if (row["method"], row["oracle"], row["extractor"]) == key]
+    cell = {"method": method, "oracle": has_oracle, "extractor": extractor}
+    for name, stratum in STRATA.items():
+        cell[name] = stats.build_hit_cell(
+            _sort_by_pair([row for row in cell_rows if _is_in_stratum(row, stratum)]),
+            sample.bootstrap, RANK_CUTOFFS)
+    return cell
+
+
+def _is_in_stratum(row, stratum):
+    is_main_set, tau, condition = stratum
+    return (bool(row["main_set"]) == is_main_set and row["tau"] == tau
+            and (condition is None or row[condition[0]] == condition[1]))
+
+
+def _select_main_set_rows(rows, key):
+    """The main-set rows at tau = delta of one arm, sorted by pair."""
+    return _sort_by_pair([row for row in rows if _is_main_set_row_of(row, key)])
+
+
+def _is_main_set_row_of(row, key):
+    return (row["method"] == key.method and row["oracle"] == key.has_oracle
+            and row["extractor"] == key.extractor and row["main_set"] and row["tau"] == "delta"
+            and (key.tercile is None or row["tercile"] == key.tercile))
+
+
+def compute_oracle_gains(sample, methods):
+    """The oracle gain of each method in hit@K, the main set and its
+    terciles."""
+    return [_compute_oracle_gain(sample, method, extractor)
+            for method in methods for extractor in templates.EXTRACTORS]
+
+
+def _compute_oracle_gain(sample, method, extractor):
+    cell = {"method": method, "extractor": extractor}
+    for name, tercile in GAIN_STRATA:
+        cell[name] = _compare_hits(
+            _select_main_set_rows(sample.rows, ArmKey(method, True, extractor, tercile)),
+            _select_main_set_rows(sample.rows, ArmKey(method, False, extractor, tercile)),
+            sample.bootstrap)
+    return cell
+
+
+def _compare_hits(first_rows, second_rows, bootstrap):
+    """The first rows minus the second in hit@K, paired by pair."""
+    return {
+        str(rank_cutoff): stats.compute_paired_difference(
+            (first_rows, second_rows), stats.make_hit_scorer(rank_cutoff), bootstrap)
+        for rank_cutoff in RANK_CUTOFFS}
+
+
+def compare_methods(sample, first_arm, second_arm):
+    """One arm, (method, has_oracle), minus another in hit@K on the main set,
+    for each extractor."""
+    return {extractor: _compare_hits(
+        _select_main_set_rows(sample.rows, ArmKey(*first_arm, extractor)),
+        _select_main_set_rows(sample.rows, ArmKey(*second_arm, extractor)), sample.bootstrap)
+            for extractor in templates.EXTRACTORS}
+
+
+def compute_holm_family(sample, rank_cutoff):
+    """Each of the 5 variants that are not Q+A1 minus Q+A1, both extractors,
+    hit@K without the oracle, with Holm over the 10."""
+    cells = []
+    for region, angle in sample.variants:
+        method = format_method(region, angle)
+        if method != MODEL_METHOD:
+            cells.extend(_compare_with_model(sample, method, rank_cutoff))
+    rejected = stats.apply_holm([cell["p"] for cell in cells])
+    for cell, is_rejected in zip(cells, rejected):
+        cell["rejected"] = is_rejected
+    return cells
+
+
+def _compare_with_model(sample, method, rank_cutoff):
+    return [dict(stats.compute_paired_difference(
+        (_select_main_set_rows(sample.rows, ArmKey(method, False, extractor)),
+         _select_main_set_rows(sample.rows, ArmKey(MODEL_METHOD, False, extractor))),
+        stats.make_hit_scorer(rank_cutoff), sample.bootstrap),
+                 method=method, extractor=extractor) for extractor in templates.EXTRACTORS]
+
+
+def build_impostor_tables(sample, impostor_rows):
+    """max match_ratio and the count at the threshold, genuine main-set pairs
+    against impostor pairs, the separation of each method, and P7."""
+    finger_index_of = {finger: finger_index
+                       for finger_index, finger in enumerate(sample.bootstrap.fingers)}
+    out = {"methods": [], "p7": {}}
+    scores = {}
+    for extractor in templates.EXTRACTORS:
+        for method in [format_method(*variant) for variant in sample.variants] + ["baseline"]:
+            method_rows = _select_method_rows(sample.rows, impostor_rows, (method, extractor))
+            scores[(method, extractor)] = _score_method(method_rows, finger_index_of)
+            out["methods"].append(_build_separation_cell(method_rows,
+                                                         scores[(method, extractor)]))
+        out["p7"][extractor] = _compute_p7(scores, extractor, sample.bootstrap)
+    return out
+
+
+def _select_method_rows(genuine_rows, impostor_rows, key):
+    method, extractor = key
+    return MethodRows(
+        method, extractor, _select_main_set_rows(genuine_rows, ArmKey(method, False, extractor)),
+        sorted([row for row in impostor_rows
+                if row["method"] == method and row["extractor"] == extractor],
+               key=lambda row: (row["a"], row["b"])))
+
+
+def _score_method(method_rows, finger_index_of):
+    """The baseline scores by -min_score, a missing one as -inf; a variant by
+    max_R, a missing one as 0."""
+    score = _score_baseline_row if method_rows.method == "baseline" else _score_variant_row
+    return MethodScores([score(row) for row in method_rows.genuine],
+                        [score(row) for row in method_rows.impostor],
+                        [finger_index_of[row["finger"]] for row in method_rows.genuine],
+                        [(finger_index_of[row["finger_a"]], finger_index_of[row["finger_b"]])
+                         for row in method_rows.impostor])
+
+
+def _score_baseline_row(row):
+    return -(math.inf if row["min_score"] is None else row["min_score"])
+
+
+def _score_variant_row(row):
+    return 0.0 if row["max_R"] is None else row["max_R"]
+
+
+def _build_separation_cell(method_rows, method_scores):
+    cell = {"method": method_rows.method, "extractor": method_rows.extractor,
+            "genuine": len(method_rows.genuine), "impostor": len(method_rows.impostor),
+            "separation": stats.matching.compute_auc_at_1(method_scores.genuine,
+                                                          method_scores.impostor)}
+    if method_rows.method == "baseline":
+        cell["min_score"] = _summarise_field(method_rows, "min_score")
+        return cell
+    cell["max_R"] = {"genuine": stats.summarise(method_scores.genuine),
+                     "impostor": stats.summarise(method_scores.impostor)}
+    if all(row["n_R_threshold"] is not None
+           for row in method_rows.genuine + method_rows.impostor):
+        cell["n_R_threshold"] = _summarise_field(method_rows, "n_R_threshold")
+    return cell
+
+
+def _summarise_field(method_rows, field):
+    """`stats.summarise` of a field over the genuine and over the impostor
+    rows that have it."""
+    return {"genuine": stats.summarise([row[field] for row in method_rows.genuine
+                                        if row[field] is not None]),
+            "impostor": stats.summarise([row[field] for row in method_rows.impostor
+                                         if row[field] is not None])}
+
+
+def _compute_p7(scores, extractor, bootstrap):
+    """P7: the separation of Q+A1 minus that of the baseline."""
+    model_scores, baseline_scores = (scores[(MODEL_METHOD, extractor)],
+                                     scores[("baseline", extractor)])
+    if (model_scores.genuine_fingers != baseline_scores.genuine_fingers
+        or model_scores.impostor_fingers != baseline_scores.impostor_fingers):
+        raise ValueError("the methods do not cover the same pairs")
+    return stats.compute_auc_difference(
+        (model_scores.genuine, model_scores.impostor),
+        (baseline_scores.genuine, baseline_scores.impostor),
+        stats.ScoreFingers(model_scores.genuine_fingers, model_scores.impostor_fingers,
+                           bootstrap))
+
+
+def build_mechanism_tables(genuine, bootstrap):
+    """P6: e of the top 20 wrong anchor pairs against all wrong ones, and
+    the Spearman of match_ratio and -e, on the main set."""
+    return [_build_mechanism_cell(genuine, (extractor, has_oracle), bootstrap)
+            for extractor in templates.EXTRACTORS for has_oracle in (False, True)]
+
+
+def _build_mechanism_cell(genuine, key, bootstrap):
+    extractor, has_oracle = key
+    place_rows = sorted([row for row in genuine.place if row["extractor"] == extractor
+                         and row["oracle"] == has_oracle], key=lambda row: row["pair"])
+    keys = [(row["pair"], extractor, has_oracle) for row in place_rows]
+    rows_with_spearman = [row for row in place_rows if row["rho"] is not None]
+    return {"extractor": extractor, "oracle": has_oracle, "pairs": len(place_rows),
+            "e_top_wrong_median_px": _compute_pooled_median(genuine.place_errors_top, keys),
+            "e_wrong_median_px": _compute_pooled_median(genuine.place_errors_wrong, keys),
+            "difference_px": _compute_top_minus_wrong(place_rows, bootstrap),
+            "pairs_with_rho": len(rows_with_spearman),
+            "rho": stats.compute_median_interval(
+                [row["rho"] for row in rows_with_spearman],
+                stats.find_finger_indices(rows_with_spearman, bootstrap.fingers),
+                bootstrap)}
+
+
+def _compute_pooled_median(place_errors, keys):
+    """The median of the place errors of every pair in `keys`, or None."""
+    pooled_place_errors = (np.concatenate([place_errors[key] for key in keys]) if keys
+                           else np.zeros(0))
+    return stats.compute_median_or_none(pooled_place_errors)
+
+
+def _compute_top_minus_wrong(place_rows, bootstrap):
+    """The median e of the top minus that of all wrong anchor pairs, the mean
+    over the pairs and its interval."""
+    rows_with_top = [row for row in place_rows if row["e_top_median"] is not None]
+    differences = [row["e_top_median"] - row["e_wrong_median"] for row in rows_with_top]
+    return stats.compute_interval(
+        float(np.mean(differences)) if differences else None,
+        stats.compute_bootstrap_means(differences,
+                                      stats.find_finger_indices(rows_with_top, bootstrap.fingers),
+                                      bootstrap))
+
+
+def build_synthetic_tables(trials, variants, bootstrap):
+    """hit@1 without and with the oracle centre, and the gain, for each copy
+    condition, variant and extractor."""
+    trial_pairs = trial.pair_oracle_rows(trials, ("crop", "joint"))
+    levels = sorted({(without_oracle["condition"], without_oracle["level"])
+                     for without_oracle, _ in trial_pairs})
+    return [_build_synthetic_cell(trial_pairs,
+                                  SyntheticKey(condition, level, region, angle, extractor),
+                                  bootstrap)
+            for condition, level in levels for region, angle in variants
+            for extractor in templates.EXTRACTORS]
+
+
+def _build_synthetic_cell(trial_pairs, key, bootstrap):
+    cell_pairs = [(without_oracle, with_oracle) for without_oracle, with_oracle in trial_pairs
+                  if _is_in_synthetic_cell(without_oracle, key)]
+    finger_indices = stats.find_finger_indices(
+        [without_oracle for without_oracle, _ in cell_pairs], bootstrap.fingers)
+    hits_without_oracle = np.array(
+        [trial.compute_hit_at_1(without_oracle) for without_oracle, _ in cell_pairs])
+    hits_with_oracle = np.array(
+        [trial.compute_hit_at_1(with_oracle) for _, with_oracle in cell_pairs])
+    return {"condition": key.condition, "level": int(key.level), "region": key.region,
+            "angle": key.angle, "extractor": key.extractor, "copies": len(cell_pairs),
+            "hit1": bootstrap.compute_index_interval(hits_without_oracle, finger_indices),
+            "hit1_oracle": bootstrap.compute_index_interval(hits_with_oracle, finger_indices),
+            "gain": bootstrap.compute_index_interval(hits_with_oracle - hits_without_oracle,
+                                                     finger_indices)}
+
+
+def _is_in_synthetic_cell(row, key):
+    return (row["condition"], row["level"], row["region"], row["angle"],
+            row["extractor"]) == tuple(key)
+
+
+def group_by_cell(rows):
+    """The rows of each (filter, list, extractor), in the order of `rows`."""
+    rows_by_cell = {}
+    for row in rows:
+        rows_by_cell.setdefault((row["filter"], row["list"], row["extractor"]), []).append(row)
+    return rows_by_cell
+
+
+def build_e4_tables(rows, bootstrap):
+    """Success of each filter, list and extractor, and each against the
+    exhaustive search, paired by pair: (cells, rows by cell)."""
+    rows_by_cell = group_by_cell(rows)
+    for key in rows_by_cell:
+        rows_by_cell[key].sort(key=lambda row: row["pair"])
+    cells = [_build_e4_cell(rows_by_cell, key, bootstrap) for key in sorted(rows_by_cell)]
+    return cells, rows_by_cell
+
+
+def _build_e4_cell(rows_by_cell, key, bootstrap):
+    filter_name, label, extractor = key
+    cell_rows = rows_by_cell[key]
+    successes = np.array([1.0 if row["success"] else 0.0 for row in cell_rows])
+    cell = {"filter": filter_name, "list": label, "extractor": extractor,
+            "pairs": len(cell_rows),
+            "success": bootstrap.compute_index_interval(
+                successes, stats.find_finger_indices(cell_rows, bootstrap.fingers)),
+            "skipped": int(sum(row["skipped"] for row in cell_rows)),
+            "hypotheses_median": float(np.median([row["hypotheses"] for row in cell_rows]))}
+    if filter_name != "exhaustive":
+        cell["minus_exhaustive"] = stats.compute_paired_difference(
+            (cell_rows, rows_by_cell[("exhaustive", "all", extractor)]), cascades.score_success,
+            bootstrap)
+    return cell
+
+
+def compare_e4_filters(rows_by_cell, comparison, bootstrap):
+    """Success of one filter minus another at one list, (first, second,
+    label), for each extractor."""
+    first_filter, second_filter, label = comparison
+    return {
+        extractor: stats.compute_paired_difference(
+            (rows_by_cell[(first_filter, label, extractor)],
+             rows_by_cell[(second_filter, label, extractor)]), cascades.score_success, bootstrap)
+        for extractor in templates.EXTRACTORS}
+
+
+def build_time_tables(time_rows, e4_cells, list_lengths):
+    """Median and interquartile range of each time; the pay-off K."""
+    rows_by_cell = group_by_cell(time_rows)
+    cells = [dict({"filter": key[0], "list": key[1], "extractor": key[2],
+                   "pairs": len(rows_by_cell[key])}, **compute_time_quartiles(rows_by_cell[key]))
+             for key in sorted(rows_by_cell)]
+    tables = PayoffTables(
+        {(cell["filter"], cell["list"], cell["extractor"]): cell["total_ns"]["median"]
+         for cell in cells},
+        {(cell["filter"], cell["list"], cell["extractor"]): cell for cell in e4_cells},
+        list_lengths)
+    return {"cells": cells,
+            "payoff": [_find_payoff(tables, filter_name, extractor)
+                       for filter_name in filters.FILTERS for extractor in templates.EXTRACTORS]}
+
+
+def compute_time_quartiles(cell_rows):
+    """The quartiles of filter_ns, verify_ns and total_ns."""
+    return {field: compute_quartiles([row[field] for row in cell_rows])
+            for field in TIME_NS_FIELDS}
+
+
+def compute_quartiles(values):
+    value_array = np.asarray(values, float)
+    return {"median": float(np.median(value_array)),
+            "q25": float(np.percentile(value_array, QUARTILE_LOW_PERCENT)),
+            "q75": float(np.percentile(value_array, QUARTILE_HIGH_PERCENT))}
+
+
+def _find_payoff(tables, filter_name, extractor):
+    exhaustive_median_ns = tables.median_total_ns[("exhaustive", "all", extractor)]
+    return {"filter": filter_name, "extractor": extractor,
+            "K": _find_payoff_label(tables, filter_name, extractor) or "none",
+            "exhaustive_median_ns": exhaustive_median_ns}
+
+
+def _find_payoff_label(tables, filter_name, extractor):
+    """The first K at which the success interval minus the exhaustive one
+    reaches 0 and the median total time is below the exhaustive one."""
+    exhaustive_median_ns = tables.median_total_ns[("exhaustive", "all", extractor)]
+    for list_length in tables.list_lengths:
+        key = (filter_name, prefilter.make_k_label(list_length), extractor)
+        difference = tables.success_cells[key]["minus_exhaustive"]
+        if difference["hi"] >= 0.0 and tables.median_total_ns[key] < exhaustive_median_ns:
+            return key[1]
+    return None
+
+
+# ------------------------------------------------------------ predictions
+def check_predictions(result, variants):
+    """P1 to P11 and E4-1 to E4-3 of the declaration on the tables of
+    `result`."""
+    variant_methods = [format_method(*variant) for variant in variants]
+    variant_gains = [cell for cell in result["oracle_gain"] if cell["method"] in variant_methods]
+    return {"P1": check_p1(result), "P2": _check_p2(result),
+            "P3": _check_p3(result["versus"]["model_minus_baseline"]),
+            "P4": _check_p4(variant_gains), "P5": _check_p5(variant_gains),
+            "P6": _check_p6(result["mechanism_1"]),
+            "P7": _check_below_zero({extractor: entry["difference"] for extractor, entry
+                                     in result["impostors"]["p7"].items()}),
+            "P8": _check_p8(result["holm"]["hit20"]), "P9": _check_p9(result["holm"]["hit1"]),
+            "P10": _check_p10(result["synthetic"]),
+            "P11": _check_above_zero({extractor: cells["20"] for extractor, cells
+                                      in result["versus"]["tuned_minus_published"].items()}),
+            **_check_e4_predictions(result["e4"]["versus"])}
+
+
+def check_p1(result):
+    """P1: Q+A1 without the oracle beats chance at hit@20 on the main set."""
+    genuine_cells = {(cell["method"], cell["oracle"], cell["extractor"]): cell
+                     for cell in result["genuine"]}
+    return _check_above_zero({extractor: genuine_cells[(
+        MODEL_METHOD, False, extractor)]["main_set"]["hit_minus_chance"]["20"]
+                              for extractor in templates.EXTRACTORS})
+
+
+def _check_above_zero(cells):
+    return {"cells": cells, "holds": all(stats.is_above_zero(cell) for cell in cells.values())}
+
+
+def _check_not_above_zero(cells):
+    return {"cells": cells,
+            "holds": all(not stats.is_above_zero(cell) for cell in cells.values())}
+
+
+def _check_below_zero(cells):
+    return {"cells": cells, "holds": all(stats.is_below_zero(cell) for cell in cells.values())}
+
+
+def _check_p2(result):
+    model_minus_baseline = result["versus"]["model_minus_baseline"]
+    return dict(_check_not_above_zero({extractor: model_minus_baseline[extractor]["20"]
+                                       for extractor in model_minus_baseline}),
+                mcnemar=result["mcnemar_p2"])
+
+
+def _check_p3(model_minus_baseline):
+    return {"cells": {extractor: model_minus_baseline[extractor]["1"]
+                      for extractor in model_minus_baseline},
+            "holds": (all(model_minus_baseline[extractor]["1"]["mean"] > 0.0
+                          for extractor in model_minus_baseline)
+                      and stats.is_above_zero(model_minus_baseline["iso-extract"]["1"]))}
+
+
+def _check_p4(variant_gains):
+    return {"holds": all(stats.is_above_zero(cell["main_set"][rank_cutoff])
+                         for cell in variant_gains for rank_cutoff in ("1", "20"))}
+
+
+def _check_p5(variant_gains):
+    cells = []
+    for cell in variant_gains:
+        gains_by_tercile = [cell["tercile_%d" % tercile]["20"]["mean"] for tercile in TERCILES]
+        cells.append({"method": cell["method"], "extractor": cell["extractor"],
+                      "gain20": gains_by_tercile,
+                      "holds": gains_by_tercile[0] > gains_by_tercile[1]
+                      and gains_by_tercile[0] > gains_by_tercile[2]
+                      and gains_by_tercile[2] < gains_by_tercile[1]})
+    return {"cells": cells, "holds": all(cell["holds"] for cell in cells)}
+
+
+def _check_p6(mechanism):
+    return {"holds": all(stats.is_below_zero(cell["difference_px"]) and cell["rho"]["lo"] > 0.0
+                         for cell in mechanism if not cell["oracle"])}
+
+
+def _check_p8(hit20_family):
+    return {"holds": not any(cell["rejected"] and cell["mean"] > 0.0 for cell in hit20_family)}
+
+
+def _check_p9(hit1_family):
+    around_centre = [cell for cell in hit1_family
+                     if cell["method"] in ("square, around_centre", "disk, around_centre")]
+    return {"holds": len(around_centre) == N_P9_CELLS
+            and all(cell["rejected"] and cell["mean"] < 0.0 for cell in around_centre)}
+
+
+def _check_p10(synthetic):
+    is_raised = all(stats.is_above_zero(cell["gain"]) for cell in synthetic)
+    order = [_check_angle_order(synthetic, key) for key in sorted(
+        {(cell["condition"], cell["level"], cell["extractor"], cell["region"])
+         for cell in synthetic})]
+    return {"raises": is_raised, "order": order,
+            "holds": is_raised and all(cell["holds"] for cell in order)}
+
+
+def _check_angle_order(synthetic, key):
+    """Around the centre gains more than from the x axis and than from the
+    minutia direction, in one condition, level, extractor and region."""
+    condition, level, extractor, region = key
+    gains_by_angle = {cell["angle"]: cell["gain"]["mean"] for cell in synthetic
+                      if (cell["condition"], cell["level"], cell["extractor"],
+                          cell["region"]) == key}
+    return {"condition": condition, "level": level, "extractor": extractor, "region": region,
+            "holds": all(gains_by_angle["around_centre"] > gains_by_angle[angle]
+                         for angle in ("from_x_axis", "from_minutia_direction"))}
+
+
+def _check_e4_predictions(e4_comparisons):
+    return {"E4-1": _check_above_zero(e4_comparisons["published_minus_random"]),
+            "E4-2": _check_not_above_zero(e4_comparisons["published_minus_baseline"]),
+            "E4-3": _check_above_zero(e4_comparisons["oracle_minus_published"])}
+
+
+# ------------------------------------------------------------ outputs
+def write_outputs(inputs, outputs, started):
+    """Write the tables, the times and the record; outside the check, the
+    tracked record too."""
+    paths, measurements = inputs.paths, outputs.measurements
+    e2e3.complete_code(inputs.code, paths.repo_root,
+                       runfiles.CodeScope(MODULES, SERIAL_VARIABLE))
+    is_check = paths.subset_id == CHECK_SUBSET
+    output = runfiles.open_output(paths.derived_root, "e2e3-check" if is_check else "e2e3",
+                                  paths.subset_id)
+    outputs.result["files_sha256"] = runfiles.write_tables(output, _list_tables(measurements))
+    outputs.times["file_sha256"] = runfiles.write_gzip_csv(
+        os.path.join(output.partial_dir, "times.csv.gz"), TIME_FIELDS, measurements.time_rows)
+    record = _build_record(inputs, outputs, started)
+    outcome = runfiles.settle_record(output, record)
+    tracked = None if is_check else write_tracked(paths.repo_root, record)
+    logger.info("%s: %s", outcome, output.output_dir)
+    return outcome, output.output_dir, record, tracked
+
+
+def _list_tables(measurements):
+    return {"genuine.csv.gz": (GENUINE_FIELDS, measurements.genuine.rows),
+            "impostors.csv.gz": (IMPOSTOR_FIELDS, measurements.impostor_rows),
+            "place.csv.gz": (PLACE_FIELDS, measurements.genuine.place),
+            "synthetic.csv.gz": (SYNTHETIC_FIELDS, measurements.trials),
+            "e4.csv.gz": (E4_FIELDS, measurements.e4_rows)}
+
+
+def _build_record(inputs, outputs, started):
+    paths = inputs.paths
+    is_check = paths.subset_id == CHECK_SUBSET
+    is_provisional = (inputs.is_provisional or is_check
+                      or inputs.levels_record["record"]["provisional"]
+                      or e2e3.is_subset_provisional(inputs.loaded_subset))
+    record = e2e3.start_record("E2E3 step 1" + (" check" if is_check else ""), is_provisional,
+                               inputs.loaded_subset)
+    record.update(
+        declaration=inputs.declaration_file, code=inputs.code, sources_sha256=inputs.sources,
+        step0=e2e3.describe_record_file(paths.repo_root, inputs.step_records["step0"][0]),
+        step0b=e2e3.describe_record_file(paths.repo_root, inputs.step_records["step0b"][0]),
+        seed=inputs.parameters.seed, parameters=dict(inputs.declaration["descriptor"]),
+        result=outputs.result, times=outputs.times, wall_seconds=time.time() - started)
+    return record
+
+
+def write_tracked(repo_root, record):
+    result = record["result"]
+    tracked = dict(
+        e2e3.start_tracked_record(SUBSET, "E2E3", record),
+        protocol_id="E2E3-DB1A step 1: E2, E3 and E4",
+        statistics="hit@K, chance and success as the declaration defines them; the "
+                   "separation is auc@1 of MAN-metrics used as a statistic; not "
+                   "registered metrics",
+        seed=record["seed"], n_genuine=result["main_set"], n_impostor=result["impostor_pairs"],
+        descriptor_kernel=record["code"]["descriptor_kernel"],
+        prefilter_kernel=record["code"]["prefilter_kernel"], step0=record["step0"],
+        step0b=record["step0b"], parameters=record["parameters"],
+        result={field: result[field] for field in TRACKED_FIELDS}, times=record["times"])
+    return runfiles.write_tracked(repo_root, tracked)

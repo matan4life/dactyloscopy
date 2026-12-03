@@ -3,7 +3,7 @@ subset, against the descriptor variants that runs 1 and 2 recorded.
 
 On fvc2002/DB1_B it is the check that the declaration asks for before it is
 signed: its comparisons give the direction of each prediction, by the rule
-of the earlier runs (`stats.direction`). On fvc2002/DB1_A it runs once,
+of the earlier runs (`stats.find_side_of_zero`). On fvc2002/DB1_A it runs once,
 after approval, from a clean tree, and checks the predictions that the
 committed DB1_B record holds.
 
@@ -19,28 +19,81 @@ committed DB1_B record holds.
 Outputs: `derived/recs/references-step1/<subset>/` and
 `runs/<date>-<subset>-references-step1-<rev7>/results.json`.
 """
-import datetime
 import logging
 import os
 import time
+from typing import NamedTuple
 
 import numpy as np
 
-from implementation.alignment import alignment, cascades, prefilter, transforms
+from implementation.alignment import alignment, cascades, prefilter
 from implementation.common import corpus, declarations, pool, runfiles, stats
-from implementation.descriptor import descriptor, filters, truth
+from implementation.descriptor import descriptor, filters
 from implementation.extraction import extraction, templates
 from implementation.references import references
+from implementation.studies.references import references_run
 
 logger = logging.getLogger(__name__)
+
+
+class DeclaredSources(NamedTuple):
+    """The declaration of step 1 and the roots that its [sources] resolve
+    against."""
+    declaration: dict
+    repo_root: str
+    derived_root: str
+
+    def read(self, name):
+        """The JSON source `name` of the declaration."""
+        return declarations.read_source(
+            self.declaration, declarations.Roots(self.repo_root, self.derived_root), name)
+
+
+class Step1Inputs(NamedTuple):
+    """What step 1 reads: the subset, the loaded subset, the seed and the
+    bootstrap, k_min of E0, the context of the filters, and the ranks of the
+    comparators."""
+    subset_id: str
+    loaded_subset: dict
+    seed: int
+    bootstrap: stats.FingerBootstrap
+    k_min: dict
+    context: dict
+    comparator_rows: dict
+
+
+class Measurements(NamedTuple):
+    """The rank rows, the E4 rows and the times of every main-set pair."""
+    ranks: list
+    rows: list
+    times: list
+
+
+class TimedRows(NamedTuple):
+    """The cascade rows of each stage, and the times of each pair."""
+    stage_rows: list
+    times: list
+
+
+class FilterInputs(NamedTuple):
+    """What the filters of step 1 work on: a PairView and the map of each
+    full list into its alignment set."""
+    view: references_run.PairView
+    alignment_map_a: np.ndarray
+    alignment_map_b: np.ndarray
+
+
+class Step1Report(NamedTuple):
+    """A finished run of step 1: its ReferencesReport and its times block."""
+    report: references_run.ReferencesReport
+    timing: dict
+
 
 DECLARATION = "experiments/REFERENCES-DB1A.toml"
 MODULES = ("implementation/references/references.py",
            "implementation/studies/references/references_step1.py")
 TRACKED = "fvc2002/DB1_A"
 CHECK = "fvc2002/DB1_B"
-SERIAL_VAR = "REFERENCES_SERIAL"
-HIT_K = (1, 5, 20)
 # the comparator -> (its run, its method in genuine.csv.gz)
 COMPARATORS = (("manuscript", "run1", "square, from_x_axis"),
                ("tuned_model", "run2", "square, from_x_axis"),
@@ -55,409 +108,616 @@ RANK_FIELDS = ("pair", "a", "b", "finger", "extractor", "n_a", "n_b", "G", "rank
 E4_FIELDS = ("pair", "a", "b", "finger", "extractor", "filter", "list", "candidates",
              "skipped", "n", "success", "apart_px")
 TIME_FIELDS = ("pair", "extractor", "filter", "list", "filter_ns", "verify_ns", "total_ns")
+KERNELS = ("references_kernel", "descriptor_kernel", "prefilter_kernel")
 _JOB = {}
+N_MISSING_EXAMPLES = 3       # missing ranks named in the error
+LOG_EVERY_PAIRS = 500
+J1_RANK_CUTOFF = 20
+J2_RANK_CUTOFF = 1
+J3_RANK_CUTOFF = 20
+OUTCOME_TIME_INDEX = 3       # the total time in the tuple of `cascades.compute_outcome`
+
+
+# ------------------------------------------------------------ run
+def run(repo_root, derived_root, subset_id):
+    """Step 1 on one subset: on fvc2002/DB1_B the check, on fvc2002/DB1_A
+    the declared run, which checks the predictions of the check."""
+    started = time.time()
+    if subset_id not in (TRACKED, CHECK):
+        raise ValueError("step 1 runs on %s and %s only" % (CHECK, TRACKED))
+    declared_sources, declaration_file, sources = _read_declaration(repo_root, derived_root,
+                                                                    subset_id)
+    inputs = _read_inputs(declared_sources, subset_id)
+    measurements = _measure(inputs)
+    result, timing = _build_blocks(declared_sources, inputs, measurements)
+    code, is_provisional = _read_code(repo_root, inputs.loaded_subset)
+    output = runfiles.open_output(derived_root, "references-step1", subset_id)
+    result["files_sha256"], timing["files_sha256"] = _write_files(output, measurements)
+    report = references_run.ReferencesReport(
+        subset_id, "reference methods, step 1", _label_protocol(subset_id), declaration_file,
+        inputs.loaded_subset, sources, inputs.seed, result, started, code, is_provisional)
+    return _publish(repo_root, output, Step1Report(report, timing))
+
+
+def _read_declaration(repo_root, derived_root, subset_id):
+    """The DeclaredSources of step 1, the declaration file, and the digests
+    of the sources it names; on DB1_A the declaration must be approved and
+    the tree clean."""
+    read_declaration = (declarations.read if subset_id == TRACKED
+                        else declarations.read_without_approval)
+    declaration, declaration_file = read_declaration(repo_root, DECLARATION)
+    sources = declarations.check_sources(declaration, declarations.Roots(repo_root, derived_root),
+                                         _list_source_names(subset_id))
+    if subset_id == TRACKED:
+        _check_clean_tree(subset_id)
+    return DeclaredSources(declaration, repo_root, derived_root), declaration_file, sources
+
+
+def _list_source_names(subset_id):
+    source_names = ["definitions", "step0", "levels_record"] + [
+        source_key for source_key, _ in RUNS[subset_id].values()]
+    return source_names + (["check_DB1_B"] if subset_id == TRACKED else [])
+
+
+def _check_clean_tree(subset_id):
+    code, _ = extraction.read_provenance()
+    if code["dirty"] is not False:
+        raise ValueError("step 1 on %s runs from a clean tree" % subset_id)
+
+
+def _label_protocol(subset_id):
+    return "REFERENCES-DB1A, step 1" + ("" if subset_id == TRACKED else ", check")
 
 
 # ------------------------------------------------------------ settings
-def settings(decl, repo_root, derived_root):
+def _read_inputs(declared_sources, subset_id):
+    """The Step1Inputs of one subset."""
+    settings = read_settings(declared_sources)
+    loaded_subset = templates.load_subset(
+        declarations.Roots(declared_sources.repo_root, declared_sources.derived_root), subset_id,
+        declared_sources.declaration)
+    statistics = declared_sources.declaration["statistics"]
+    e0_record = loaded_subset["e0"]["record"]
+    return Step1Inputs(subset_id, loaded_subset, statistics["seed"],
+                       stats.draw_bootstrap(stats.read_bootstrap_stream(statistics),
+                                            loaded_subset["fingers"]),
+                       read_e0_k_min(e0_record),
+                       _make_context(declared_sources, settings, e0_record),
+                       read_comparator_ranks(declared_sources, subset_id, loaded_subset["main"]))
+
+
+def read_settings(declared_sources):
     """c and m of the committed step 0 record, checked against [methods]."""
-    rec = declarations.read_source(decl, repo_root, derived_root, "step0")
-    if rec["provisional"] or rec["dirty"]:
+    step0_record = declared_sources.read("step0")
+    if step0_record["provisional"] or step0_record["dirty"]:
         raise ValueError("the step 0 record is provisional or from a dirty tree")
-    chosen = rec["result"]["chosen"]
-    c, m = float(chosen["c"]["c"]), float(chosen["m"]["m"])
-    want = (float(decl["methods"]["jiang_yau"]["c"]), float(decl["methods"]["hough"]["m"]))
-    if (c, m) != want:
-        raise ValueError("step 0 chose c = %g and m = %g; [methods] says %s" % (c, m, want))
-    return c, m
+    chosen = step0_record["result"]["chosen"]
+    angle_weight_factor, bin_factor = float(chosen["c"]["c"]), float(chosen["m"]["m"])
+    methods = declared_sources.declaration["methods"]
+    declared = (float(methods["jiang_yau"]["c"]), float(methods["hough"]["m"]))
+    if (angle_weight_factor, bin_factor) != declared:
+        raise ValueError("step 0 chose c = %g and m = %g; [methods] says %s"
+                         % (angle_weight_factor, bin_factor, declared))
+    return angle_weight_factor, bin_factor
 
 
-def k_min(e0_record):
-    res = e0_record["result"]
-    key = "k=%g alpha=%g" % (res["k"], res["alpha"])
-    return {e: int(res["grid"][key]["k_min"][e]) for e in templates.EXTRACTORS}
+def read_e0_k_min(e0_record):
+    result = e0_record["result"]
+    key = "k=%g alpha=%g" % (result["k"], result["alpha"])
+    return {extractor: int(result["grid"][key]["k_min"][extractor])
+            for extractor in templates.EXTRACTORS}
 
 
-def tolerances(e0_record):
-    got = e0_record["result"]["tolerance"]
-    return {e: (float(got[e]["position_px"]), float(got[e]["direction_deg"]))
-            for e in templates.EXTRACTORS}
+def _make_context(declared_sources, settings, e0_record):
+    """The context of the filters: c, m, the levels, the E0 tolerances, the
+    manuscript setting, the K of the declaration and the K of Hough."""
+    declaration = declared_sources.declaration
+    angle_weight_factor, bin_factor = settings
+    return {"c": angle_weight_factor, "m": bin_factor,
+            "levels": declared_sources.read("levels_record")["levels"],
+            "tol": read_e0_tolerances(e0_record), "manuscript": tuple(
+                float(value) for value in declaration["methods"]["manuscript_setting"]),
+            "k_list": prefilter.parse_k_values({"K": declaration["step1"]["K"]}),
+            "hough_k": [int(list_length) for list_length in declaration["step1"]["hough_K"]]}
 
 
-def comparator_ranks(decl, repo_root, derived_root, subset_id, main):
+def read_e0_tolerances(e0_record):
+    tolerance = e0_record["result"]["tolerance"]
+    return {extractor: (float(tolerance[extractor]["position_px"]), float(
+        tolerance[extractor]["direction_deg"])) for extractor in templates.EXTRACTORS}
+
+
+def read_comparator_ranks(declared_sources, subset_id, main):
     """{(name, pair, extractor): row} of the comparators, from the recorded
     genuine.csv.gz of runs 1 and 2: main set, tau delta, no oracle."""
-    tag = subset_id.replace("/", "_")
-    want = set(main)
+    main_pairs = set(main)
     out = {}
-    for run, (key, kind) in RUNS[subset_id].items():
-        record = declarations.read_source(decl, repo_root, derived_root, key)
-        sha = record["result"]["files_sha256"]["genuine.csv.gz"]
-        rows = runfiles.read_csv_gz(os.path.join(derived_root, "recs", kind, tag,
-                                                 "genuine.csv.gz"),
-                                    sha)
-        methods = {m: n for n, r, m in COMPARATORS if r == run}
-        for r in rows:
-            name = methods.get(r["method"])
-            k = int(r["pair"])
-            if name is None or r["tau"] != "delta" or r["oracle"] != "False" or k not in want:
-                continue
-            out[(name, k, r["extractor"])] = {
-                "pair": k, "finger": r["finger"], "extractor": r["extractor"],
-                "n_a": int(r["n_a"]), "n_b": int(r["n_b"]), "G": int(r["G"]),
-                "rank": None if r["rank"] == "" else int(r["rank"])}
-    missing = [(n, k, e) for n, _, _ in COMPARATORS for k in main for e in templates.EXTRACTORS
-               if (n, k, e) not in out]
+    for run_name, run_source in RUNS[subset_id].items():
+        rows = _read_genuine_rows(declared_sources, subset_id, run_source)
+        out.update(_select_comparator_rows(rows, run_name, main_pairs))
+    missing = [(comparator, pair_index, extractor) for comparator, _, _ in COMPARATORS
+               for pair_index in main for extractor in templates.EXTRACTORS
+               if (comparator, pair_index, extractor) not in out]
     if missing:
         raise ValueError("the recorded ranks lack %d rows, for example %s"
-                         % (len(missing), missing[:3]))
+                         % (len(missing), missing[:N_MISSING_EXAMPLES]))
     return out
 
 
+def _read_genuine_rows(declared_sources, subset_id, run_source):
+    source_key, kind = run_source
+    content_sha256 = declared_sources.read(source_key)["result"]["files_sha256"][
+        "genuine.csv.gz"]
+    directory = runfiles.locate_output_dir(declared_sources.derived_root, kind, subset_id)
+    return runfiles.read_gzip_csv(os.path.join(directory, "genuine.csv.gz"), content_sha256)
+
+
+def _select_comparator_rows(rows, run_name, main_pairs):
+    """{(name, pair, extractor): row} of the comparators of one run."""
+    methods = {method: comparator for comparator, comparator_run, method in COMPARATORS
+               if comparator_run == run_name}
+    out = {}
+    for row in rows:
+        name = methods.get(row["method"])
+        if name is None or not _is_main_delta_row(row, main_pairs):
+            continue
+        out[(name, int(row["pair"]), row["extractor"])] = {
+            "pair": int(row["pair"]), "finger": row["finger"], "extractor": row["extractor"],
+            "n_a": int(row["n_a"]), "n_b": int(row["n_b"]), "G": int(row["G"]),
+            "rank": None if row["rank"] == "" else int(row["rank"])}
+    return out
+
+
+def _is_main_delta_row(row, main_pairs):
+    return (row["tau"] == "delta" and row["oracle"] == "False"
+            and int(row["pair"]) in main_pairs)
+
+
 # ------------------------------------------------------------ per pair
-def _lists(name, ctx, e, A, B, Aal, Bal, ma, mb, k_list):
-    """[(label, kind, payload)]: the candidate pairs or the peak hypotheses
-    of one filter for each K."""
-    if name == "hough":
-        tol = ctx["tol"][e]
-        pk = references.hough(Aal, Bal, ctx["m"] * tol[1], ctx["m"] * tol[0],
-                              max(ctx["hough_k"]))
-        return [(str(K), "peaks", (pk["phi"][:K], pk["tx"][:K], pk["ty"][:K]))
-                for K in ctx["hough_k"]]
-    if name == "jiang_yau":
-        order = references.jy_rank(A, B, *references.weights(ctx["levels"], e, ctx["c"]))
-    else:
-        order = filters.ranked("published", A, B, {"published": ctx["manuscript"]})
-    return [(prefilter.k_label(K), "pairs", prefilter.candidates(order["anchor_a"],
-                                                                 order["anchor_b"], K,
-                                                                 ma, mb)) for K in k_list]
-
-
-def _verify(kind, payload, Aal, Bal, tol):
-    if kind == "peaks":
-        return references.hyp_search(Aal, Bal, *tol, *payload), len(payload[0]), 0
-    ci, cj, skipped = payload
-    return prefilter.search(Aal, Bal, *tol, ci, cj), len(ci) + skipped, skipped
-
-
-def _task(k):
-    rec = _JOB["records"][k]
-    a, b = rec["a"], rec["b"]
-    images, ctx = _JOB["images"], _JOB["ctx"]
-    head = {"pair": k, "a": a, "b": b, "finger": corpus.finger_of(a)}
+def _measure(inputs):
+    """The Measurements of every main-set pair: ranks and E4 in the pool,
+    then the timing pass in this process."""
+    main = inputs.loaded_subset["main"]
+    logger.info("ranks and E4 on %d main-set pairs", len(main))
+    _JOB.clear()
+    _JOB.update(records=inputs.loaded_subset["e0"]["pairs"],
+                lists=inputs.loaded_subset["e0"]["true_pairs"],
+                images=inputs.loaded_subset["images"], ctx=inputs.context)
     ranks, rows = [], []
-    for e in templates.EXTRACTORS:
-        A, B = images[a][e]["all"], images[b][e]["all"]
-        Aal, Bal = images[a][e]["align"], images[b][e]["align"]
-        ma, mb = prefilter.align_map(images, a, e), prefilter.align_map(images, b, e)
-        tol = ctx["tol"][e]
-        true = truth.true_anchors(_JOB["lists"][str(k)][e]["delta"], range(len(A.t)),
-                                  range(len(B.t)))
-        order = references.jy_rank(A, B, *references.weights(ctx["levels"], e, ctx["c"]))
-        ranks.append(dict(head, extractor=e, n_a=len(A.t), n_b=len(B.t), G=len(true),
-                          rank=truth.rank_in(order, true)))
-        ex = alignment.search(Aal, Bal, *tol)
-        ok, d = transforms.success(images, a, b, ex["T"], rec["transform"], tol[0])
-        rows.append(dict(head, extractor=e, filter="exhaustive", list="all",
-                         candidates=ex["hypotheses"], skipped=0, n=ex["n"], success=ok,
-                         apart_px=d))
-        for name in FILTERS:
-            for label, kind, payload in _lists(name, ctx, e, A, B, Aal, Bal, ma, mb,
-                                               ctx["k_list"]):
-                out, n_list, skipped = _verify(kind, payload, Aal, Bal, tol)
-                ok, d = transforms.success(images, a, b, out["T"], rec["transform"], tol[0])
-                rows.append(dict(head, extractor=e, filter=name, list=label, candidates=n_list,
-                                 skipped=skipped, n=out["n"], success=ok, apart_px=d))
+    try:
+        for task_ranks, task_rows in pool.run(main, _measure_pair,
+                                              references_run.SERIAL_VARIABLE):
+            ranks.extend(task_ranks)
+            rows.extend(task_rows)
+        logger.info("the timing pass")
+        times = run_timing_pass(main)
+    finally:
+        _JOB.clear()
+    return Measurements(ranks, rows, times)
+
+
+def _measure_pair(pair_index):
+    pair_record = _JOB["records"][pair_index]
+    head = corpus.make_pair_head(pair_index, pair_record)
+    ranks, rows = [], []
+    for extractor in templates.EXTRACTORS:
+        filter_inputs = _make_filter_inputs(pair_record, extractor)
+        ranks.append(dict(head, extractor=extractor,
+                          **_rank_by_jiang_yau(pair_index, filter_inputs.view)))
+        rows.extend(dict(head, extractor=extractor, **row) for row in _search_e4(filter_inputs))
     return ranks, rows
 
 
-def _timed_pair(k, keep):
-    rec = _JOB["records"][k]
-    a, b = rec["a"], rec["b"]
-    images, ctx = _JOB["images"], _JOB["ctx"]
-    clock = time.perf_counter_ns
-    for e in templates.EXTRACTORS:
-        A, B = images[a][e]["all"], images[b][e]["all"]
-        Aal, Bal = images[a][e]["align"], images[b][e]["align"]
-        ma, mb = prefilter.align_map(images, a, e), prefilter.align_map(images, b, e)
-        tol = ctx["tol"][e]
-        t0 = clock()
-        alignment.search(Aal, Bal, *tol)
-        t_ex = clock() - t0
-        keep.append({"pair": k, "extractor": e, "filter": "exhaustive", "list": "all",
-                     "filter_ns": 0, "verify_ns": t_ex, "total_ns": t_ex})
+def _rank_by_jiang_yau(pair_index, view):
+    """The rank of the first true anchor pair of Jiang-Yau at the chosen c."""
+    true_pairs = references_run.find_full_true_pairs(
+        _JOB["lists"][str(pair_index)][view.extractor]["delta"], view.minutiae)
+    order = _rank_anchor_pairs("jiang_yau", view, _JOB["ctx"])
+    return references_run.describe_rank(view.minutiae, true_pairs, order)
+
+
+def _search_e4(filter_inputs):
+    """The E4 rows of one pair and extractor: the exhaustive search, then
+    each filter and K."""
+    view = filter_inputs.view
+    exhaustive = alignment.search(view.make_problem())
+    rows = [dict(filter="exhaustive", list="all", candidates=exhaustive["hypotheses"], skipped=0,
+                 n=exhaustive["n"], **_check_success(view, exhaustive["T"]))]
+    for name in FILTERS:
+        rows.extend(_search_filter(filter_inputs, name))
+    return rows
+
+
+def _search_filter(filter_inputs, name):
+    rows = []
+    for label, kind, payload in _build_candidate_lists(name, filter_inputs, _JOB["ctx"]):
+        verification, n_candidates, skipped = _verify(kind, payload, filter_inputs.view)
+        rows.append(dict(filter=name, list=label, candidates=n_candidates, skipped=skipped,
+                         n=verification["n"],
+                         **_check_success(filter_inputs.view, verification["T"])))
+    return rows
+
+
+def _check_success(view, transform):
+    has_succeeded, apart_px = references_run.check_pair_success(view, transform)
+    return {"success": has_succeeded, "apart_px": apart_px}
+
+
+def _build_candidate_lists(name, filter_inputs, context):
+    """[(label, kind, payload)]: the candidate pairs or the peak hypotheses
+    of one filter for each K."""
+    view = filter_inputs.view
+    if name == "hough":
+        peaks = references_run.find_pair_hough_peaks(
+            view, references_run.HoughLists(context["m"], context["hough_k"]))
+        return [(str(list_length), "peaks", references_run.cut_peaks(peaks, list_length))
+                for list_length in context["hough_k"]]
+    order = _rank_anchor_pairs(name, view, context)
+    anchor_pairs = (order["anchor_a"], order["anchor_b"])
+    alignment_maps = (filter_inputs.alignment_map_a, filter_inputs.alignment_map_b)
+    return [(prefilter.make_k_label(list_length), "pairs",
+             prefilter.select_candidates(anchor_pairs, list_length, alignment_maps))
+            for list_length in context["k_list"]]
+
+
+def _verify(kind, payload, view):
+    """The verification of the peak hypotheses or of the candidate pairs;
+    with the number of candidates and of the skipped ones."""
+    if kind == "peaks":
+        return references_run.verify_peaks(view, payload), len(payload[0]), 0
+    candidate_i, candidate_j, skipped = payload
+    return (prefilter.search(view.make_problem(), (candidate_i, candidate_j)),
+            len(candidate_i) + skipped, skipped)
+
+
+def run_timing_pass(main):
+    _time_pair(main[0])
+    times = []
+    for position, pair_index in enumerate(main):
+        times.extend(_time_pair(pair_index))
+        if (position + 1) % LOG_EVERY_PAIRS == 0:
+            logger.info("timing: %d of %d pairs", position + 1, len(main))
+    return times
+
+
+def _time_pair(pair_index):
+    """The times of one pair: the exhaustive search, then each filter and K."""
+    pair_record = _JOB["records"][pair_index]
+    times = []
+    for extractor in templates.EXTRACTORS:
+        filter_inputs = _make_filter_inputs(pair_record, extractor)
+        head = {"pair": pair_index, "extractor": extractor}
+        times.append(dict(head, **_time_exhaustive(filter_inputs.view)))
         for name in FILTERS:
-            if name == "hough":
-                t0 = clock()
-                pk = references.hough(Aal, Bal, ctx["m"] * tol[1], ctx["m"] * tol[0],
-                                      max(ctx["hough_k"]))
-                t_f = clock() - t0
-                for K in ctx["hough_k"]:
-                    t0 = clock()
-                    references.hyp_search(Aal, Bal, *tol, pk["phi"][:K], pk["tx"][:K],
-                                          pk["ty"][:K])
-                    t_v = clock() - t0
-                    keep.append({"pair": k, "extractor": e, "filter": name, "list": str(K),
-                                 "filter_ns": t_f, "verify_ns": t_v, "total_ns": t_f + t_v})
-                continue
-            t0 = clock()
-            if name == "jiang_yau":
-                order = references.jy_rank(A, B, *references.weights(ctx["levels"], e,
-                                                                     ctx["c"]))
-            else:
-                order = filters.ranked("published", A, B, {"published": ctx["manuscript"]})
-            t_f = clock() - t0
-            for K in ctx["k_list"]:
-                t0 = clock()
-                ci, cj, _ = prefilter.candidates(order["anchor_a"], order["anchor_b"], K, ma, mb)
-                prefilter.search(Aal, Bal, *tol, ci, cj)
-                t_v = clock() - t0
-                keep.append({"pair": k, "extractor": e, "filter": name,
-                             "list": prefilter.k_label(K),
-                             "filter_ns": t_f, "verify_ns": t_v, "total_ns": t_f + t_v})
+            times.extend(dict(head, filter=name, **timing)
+                         for timing in _time_filter(name, filter_inputs))
+    return times
 
 
-def timing_pass(main):
-    _timed_pair(main[0], [])
-    keep = []
-    for n, k in enumerate(main):
-        _timed_pair(k, keep)
-        if (n + 1) % 500 == 0:
-            logger.info("timing: %d of %d pairs", n + 1, len(main))
-    return keep
+def _make_filter_inputs(pair_record, extractor):
+    images = _JOB["images"]
+    view = references_run.PairView(
+        images, pair_record, extractor, _JOB["ctx"]["tol"][extractor],
+        references_run.read_pair_minutiae(images, pair_record, extractor))
+    return FilterInputs(view, prefilter.map_alignment_indices(images, pair_record["a"], extractor),
+                        prefilter.map_alignment_indices(images, pair_record["b"], extractor))
+
+
+def _time_exhaustive(view):
+    start_ns = time.perf_counter_ns()
+    alignment.search(view.make_problem())
+    exhaustive_ns = time.perf_counter_ns() - start_ns
+    return {"filter": "exhaustive", "list": "all", "filter_ns": 0, "verify_ns": exhaustive_ns,
+            "total_ns": exhaustive_ns}
+
+
+def _time_filter(name, filter_inputs):
+    if name == "hough":
+        return _time_hough(filter_inputs.view)
+    return _time_ranking(name, filter_inputs)
+
+
+def _time_hough(view):
+    """The time of the peaks of Hough, then of the verification of each K."""
+    context = _JOB["ctx"]
+    start_ns = time.perf_counter_ns()
+    peaks = references_run.find_pair_hough_peaks(
+        view, references_run.HoughLists(context["m"], context["hough_k"]))
+    filter_ns = time.perf_counter_ns() - start_ns
+    timings = []
+    for list_length in context["hough_k"]:
+        start_ns = time.perf_counter_ns()
+        references_run.verify_peaks(view, references_run.cut_peaks(peaks, list_length))
+        timings.append(_make_timing(str(list_length), filter_ns,
+                                    time.perf_counter_ns() - start_ns))
+    return timings
+
+
+def _time_ranking(name, filter_inputs):
+    """The time of the ranking of a filter, then of the search of each K."""
+    view, context = filter_inputs.view, _JOB["ctx"]
+    start_ns = time.perf_counter_ns()
+    order = _rank_anchor_pairs(name, view, context)
+    filter_ns = time.perf_counter_ns() - start_ns
+    timings = []
+    for list_length in context["k_list"]:
+        start_ns = time.perf_counter_ns()
+        candidate_i, candidate_j, _ = prefilter.select_candidates(
+            (order["anchor_a"], order["anchor_b"]), list_length,
+            (filter_inputs.alignment_map_a, filter_inputs.alignment_map_b))
+        prefilter.search(view.make_problem(), (candidate_i, candidate_j))
+        timings.append(_make_timing(prefilter.make_k_label(list_length), filter_ns,
+                                    time.perf_counter_ns() - start_ns))
+    return timings
+
+
+def _rank_anchor_pairs(name, view, context):
+    """The anchor pairs of the full lists ranked by Jiang-Yau or by the
+    manuscript filter."""
+    if name == "jiang_yau":
+        return references_run.rank_pair_by_jiang_yau(view.minutiae, references.compute_weights(
+            context["levels"], view.extractor, context["c"]))
+    return filters.rank_anchor_pairs("published",
+                                     (view.minutiae.minutiae_a, view.minutiae.minutiae_b),
+                                     {"published": context["manuscript"]})
+
+
+def _make_timing(label, filter_ns, verify_ns):
+    return {"list": label, "filter_ns": filter_ns, "verify_ns": verify_ns,
+            "total_ns": filter_ns + verify_ns}
 
 
 # ------------------------------------------------------------ tables
-def _by(rows):
-    return sorted(rows, key=lambda r: (r["extractor"], r["pair"]))
+def _build_blocks(declared_sources, inputs, measurements):
+    """The result and the times blocks, with the predictions checked on
+    DB1_A or the directions recorded on DB1_B."""
+    result, timing = _build_result(inputs, measurements), _build_timing(inputs, measurements)
+    if inputs.subset_id == TRACKED:
+        _check_predictions(result, timing, read_committed_check(declared_sources))
+    else:
+        _record_directions(result, timing)
+    timing["cpu"] = runfiles.read_cpu_model()
+    return result, timing
 
 
-def _comparison(name, e, d, rows, fingers, idx):
-    boot = stats.boot_mean(d, stats.fid(rows, fingers), len(fingers), idx)
-    m = float(np.mean(d))
-    return dict(stats.interval(m, boot), name=name, extractor=e, holm=False,
-                p=stats.p_value(m, boot), pairs=len(d))
+def read_committed_check(declared_sources):
+    check_record = declared_sources.read("check_DB1_B")
+    if check_record["provisional"] or check_record["dirty"]:
+        raise ValueError("the DB1_B check record is provisional or from a dirty tree")
+    return check_record
 
 
-def ranking_tables(jy, comp, fingers, idx):
+def _build_result(inputs, measurements):
+    """The result block: the settings, the ranking, its comparisons, and E4."""
+    tables, comparisons = build_ranking_tables(measurements.ranks, inputs.comparator_rows,
+                                               inputs.bootstrap)
+    e4_cells, _ = cascades.build_success_cells(measurements.rows, inputs.bootstrap)
+    context = inputs.context
+    return {"label": "step 1 of experiments/REFERENCES-DB1A.toml" + (
+        "" if inputs.subset_id == TRACKED else ", the check on fvc2002/DB1_B"),
+            "settings": {"c": context["c"], "m": context["m"], "k_min": inputs.k_min,
+                         "tolerances": {extractor: list(tolerances)
+                                        for extractor, tolerances in context["tol"].items()}},
+            "ranking": tables, "comparisons": comparisons,
+            "e4": [dict(cell, filter=filter_name, list=list_label, extractor=extractor) for (
+                filter_name, list_label, extractor), cell in sorted(e4_cells.items())]}
+
+
+def _build_timing(inputs, measurements):
+    """The times block: the time tables, the cascade and its comparisons."""
+    stage_rows = build_cascade_rows(measurements.rows, measurements.times)
+    cascade_cells = cascades.build_cells(stage_rows, {"main": inputs.k_min},
+                                         cascades.CascadeSetting({}, inputs.bootstrap))
+    return {"cpu": None, "pass": "one process, one warm-up pair, after all other work",
+            "tables": build_time_tables(measurements.times), "cascade": cascade_cells,
+            "pays_off": cascades.list_payoffs(cascade_cells, "main"),
+            "comparisons": compare_times(TimedRows(stage_rows, measurements.times),
+                                         inputs.k_min, inputs.bootstrap)}
+
+
+def build_ranking_tables(jiang_yau_rows, comparator_rows, bootstrap):
     """hit@K and chance of Jiang-Yau and each comparator, the paired
-    differences, and the comparisons J1, J2 and J3."""
-    tables, comps = [], []
-    for e in templates.EXTRACTORS:
-        x = _by([r for r in jy if r["extractor"] == e])
-        methods = [("jiang_yau", x)] + [
-            (n, [comp[(n, r["pair"], e)] for r in x]) for n, _, _ in COMPARATORS]
-        for name, rs in methods:
-            cell = {"method": name, "extractor": e, "pairs": len(rs),
-                    "share_G0": float(np.mean([r["G"] == 0 for r in rs]))}
-            for K in HIT_K:
-                cell["hit@%d" % K] = stats.interval(
-                    float(np.mean([stats.hit(K)(r) for r in rs])),
-                    stats.boot_mean([stats.hit(K)(r) for r in rs], stats.fid(rs, fingers),
-                                    len(fingers),
-                                    idx))
-                cell["chance@%d" % K] = float(np.mean(stats.chances(rs, K)))
-            if name != "jiang_yau":
-                cell["jiang_yau_minus"] = {"hit@%d" % K: stats.paired(x, rs, stats.hit(K), fingers,
-                                                                      idx)
-                                           for K in HIT_K}
-            tables.append(cell)
-        d = np.array([stats.hit(20)(r) for r in x]) - stats.chances(x, 20)
-        comps.append(_comparison("J1: hit@20 of Jiang-Yau minus chance", e, d, x, fingers, idx))
-        for pname, other, K in (("J2: hit@1 of Jiang-Yau minus the manuscript", "manuscript", 1),
-                                ("J3: hit@20 of Jiang-Yau minus A3", "A3", 20)):
-            y = [comp[(other, r["pair"], e)] for r in x]
-            d = np.array([stats.hit(K)(r) for r in x]) - np.array([stats.hit(K)(r) for r in y])
-            comps.append(_comparison(pname, e, d, x, fingers, idx))
-    return tables, comps
+    differences, and the comparisons J1, J2 and J3, with intervals of the
+    stats.FingerBootstrap `bootstrap`."""
+    tables, comparisons = [], []
+    for extractor in templates.EXTRACTORS:
+        extractor_rows = _sort_by_extractor_and_pair(
+            [row for row in jiang_yau_rows if row["extractor"] == extractor])
+        methods = [("jiang_yau", extractor_rows)] + [
+            (comparator, [comparator_rows[(comparator, row["pair"], extractor)]
+                          for row in extractor_rows]) for comparator, _, _ in COMPARATORS]
+        tables.extend(dict(_build_ranking_cell(extractor_rows, method, bootstrap),
+                           extractor=extractor) for method in methods)
+        comparisons.extend(dict(comparison, extractor=extractor) for comparison
+                           in _compare_rankings(extractor_rows, dict(methods), bootstrap))
+    return tables, comparisons
 
 
-def cascade_rows(rows, times):
-    """The rows of `cascades.cells`: stage 1 of each filter and K, with the
+def _sort_by_extractor_and_pair(rows):
+    return sorted(rows, key=lambda row: (row["extractor"], row["pair"]))
+
+
+def _build_ranking_cell(extractor_rows, method, bootstrap):
+    """hit@K and chance@K of one method, and for a comparator the paired
+    differences of Jiang-Yau minus it."""
+    name, method_rows = method
+    cell = {"method": name, "pairs": len(method_rows),
+            "share_G0": float(np.mean([row["G"] == 0 for row in method_rows]))}
+    for rank_cutoff in references_run.HIT_K:
+        cell["hit@%d" % rank_cutoff] = bootstrap.compute_row_interval(
+            method_rows, stats.make_hit_scorer(rank_cutoff))
+        cell["chance@%d" % rank_cutoff] = float(
+            np.mean(stats.compute_chances(method_rows, rank_cutoff)))
+    if name != "jiang_yau":
+        cell["jiang_yau_minus"] = {
+            "hit@%d" % rank_cutoff: stats.compute_paired_difference(
+                (extractor_rows, method_rows), stats.make_hit_scorer(rank_cutoff), bootstrap)
+            for rank_cutoff in references_run.HIT_K}
+    return cell
+
+
+def _compare_rankings(extractor_rows, method_rows, bootstrap):
+    """J1, J2 and J3 of one extractor."""
+    differences = (stats.compute_hits(extractor_rows, J1_RANK_CUTOFF)
+                   - stats.compute_chances(extractor_rows, J1_RANK_CUTOFF))
+    comparisons = [dict(_compare_differences(differences, extractor_rows, bootstrap),
+                        name="J1: hit@20 of Jiang-Yau minus chance")]
+    for comparison_name, other, rank_cutoff in (
+        ("J2: hit@1 of Jiang-Yau minus the manuscript", "manuscript", J2_RANK_CUTOFF),
+        ("J3: hit@20 of Jiang-Yau minus A3", "A3", J3_RANK_CUTOFF)):
+        differences = (stats.compute_hits(extractor_rows, rank_cutoff)
+                       - stats.compute_hits(method_rows[other], rank_cutoff))
+        comparisons.append(dict(_compare_differences(differences, extractor_rows, bootstrap),
+                                name=comparison_name))
+    return comparisons
+
+
+def build_cascade_rows(rows, times):
+    """The rows of `cascades.build_cells`: stage 1 of each filter and K, with the
     exhaustive row of the pair and the three times."""
-    ex = {(r["pair"], r["extractor"]): r for r in rows if r["filter"] == "exhaustive"}
-    tx = {(t["pair"], t["extractor"]): t for t in times if t["filter"] == "exhaustive"}
-    ti = {(t["pair"], t["extractor"], t["filter"], t["list"]): t for t in times}
+    exhaustive = {(row["pair"], row["extractor"]): row for row in rows
+                  if row["filter"] == "exhaustive"}
+    exhaustive_times = {(timing["pair"], timing["extractor"]): timing for timing in times
+                        if timing["filter"] == "exhaustive"}
+    times_by_key = {(timing["pair"], timing["extractor"], timing["filter"], timing["list"]): timing
+                    for timing in times}
     out = []
-    for r in rows:
-        if r["filter"] == "exhaustive":
+    for row in rows:
+        if row["filter"] == "exhaustive":
             continue
-        key = (r["pair"], r["extractor"])
-        t = ti[key + (r["filter"], r["list"])]
-        out.append({"pair": r["pair"], "finger": r["finger"], "extractor": r["extractor"],
-                    "filter": r["filter"], "list": r["list"], "n": r["n"],
-                    "stage1_success": bool(r["success"]), "apart_px": r["apart_px"],
-                    "exhaustive_success": bool(ex[key]["success"]),
-                    "filter_ns": t["filter_ns"], "verify_ns": t["verify_ns"],
-                    "exhaustive_ns": tx[key]["total_ns"]})
-    return sorted(out, key=lambda r: (r["filter"], r["list"], r["extractor"], r["pair"]))
+        key = (row["pair"], row["extractor"])
+        timing = times_by_key[key + (row["filter"], row["list"])]
+        out.append({"pair": row["pair"], "finger": row["finger"], "extractor": row["extractor"],
+                    "filter": row["filter"], "list": row["list"], "n": row["n"],
+                    "stage1_success": bool(row["success"]), "apart_px": row["apart_px"],
+                    "exhaustive_success": bool(exhaustive[key]["success"]),
+                    "filter_ns": timing["filter_ns"], "verify_ns": timing["verify_ns"],
+                    "exhaustive_ns": exhaustive_times[key]["total_ns"]})
+    return sorted(out, key=lambda row: (row["filter"], row["list"], row["extractor"], row["pair"]))
 
 
-def time_comparisons(crows, times, kmin, fingers, idx):
+def compare_times(timed_rows, k_min, bootstrap):
     """J4: the cascade time per pair at K = 20, Jiang-Yau minus the
     manuscript filter. H1: Hough with the top peak minus the exhaustive
-    search."""
-    comps = []
-    by = {(r["filter"], r["list"], r["extractor"], r["pair"]): r for r in crows}
-    tx = {(t["pair"], t["extractor"]): t["total_ns"] for t in times if t["filter"] == "exhaustive"}
-    for e in templates.EXTRACTORS:
-        pairs = sorted(p for f, l_, x, p in by if f == "jiang_yau" and l_ == "20" and x == e)
-        x = [by[("jiang_yau", "20", e, p)] for p in pairs]
-        y = [by[("manuscript", "20", e, p)] for p in pairs]
-        d = np.array([cascades.outcome(a, kmin[e])[3] - cascades.outcome(b, kmin[e])[3]
-                      for a, b in zip(x, y)], float)
-        comps.append(_comparison("J4: cascade time at K = 20, Jiang-Yau minus the manuscript",
-                                 e, d, x, fingers, idx))
-        h = [by[("hough", "1", e, p)] for p in pairs]
-        d = np.array([r["filter_ns"] + r["verify_ns"] - tx[(r["pair"], e)] for r in h], float)
-        comps.append(_comparison("H1: time of Hough with the top peak minus the exhaustive "
-                                 "search", e, d, h, fingers, idx))
-    return comps
+    search. `timed_rows` are TimedRows; the intervals are those of the
+    stats.FingerBootstrap `bootstrap`."""
+    stage_rows, times = timed_rows
+    by_key = {(row["filter"], row["list"], row["extractor"], row["pair"]): row
+              for row in stage_rows}
+    exhaustive_times = {(timing["pair"], timing["extractor"]): timing["total_ns"]
+                        for timing in times if timing["filter"] == "exhaustive"}
+    comparisons = []
+    for extractor in templates.EXTRACTORS:
+        stage_rows_of = _select_stage_rows(by_key, extractor)
+        comparisons.append(dict(
+            _compare_differences(_compute_cascade_differences(stage_rows_of, k_min[extractor]),
+                                 stage_rows_of["jiang_yau"], bootstrap), extractor=extractor,
+            name="J4: cascade time at K = 20, Jiang-Yau minus the manuscript"))
+        comparisons.append(dict(
+            _compare_differences(
+                _compute_hough_differences(stage_rows_of["hough"], exhaustive_times),
+                stage_rows_of["hough"], bootstrap), extractor=extractor,
+            name="H1: time of Hough with the top peak minus the exhaustive search"))
+    return comparisons
 
 
-def time_tables(times):
-    by = {}
-    for t in times:
-        by.setdefault((t["filter"], t["list"], t["extractor"]), []).append(t)
+def _compare_differences(differences, rows, bootstrap):
+    """The mean of the paired differences, its cluster interval by finger,
+    and its p-value."""
+    bootstrap_means = stats.compute_bootstrap_means(
+        differences, stats.find_finger_indices(rows, bootstrap.fingers), bootstrap)
+    mean = float(np.mean(differences))
+    return dict(stats.compute_interval(mean, bootstrap_means), holm=False,
+                p=stats.compute_p_value(mean, bootstrap_means), pairs=len(differences))
+
+
+def _select_stage_rows(by_key, extractor):
+    """{filter: rows} of Jiang-Yau and the manuscript at K = 20 and of Hough
+    with the top peak, over the pairs of Jiang-Yau at K = 20."""
+    pair_indices = sorted(
+        pair_index for filter_name, list_label, row_extractor, pair_index in by_key
+        if filter_name == "jiang_yau" and list_label == "20" and row_extractor == extractor)
+    return {filter_name: [by_key[(filter_name, list_label, extractor, pair_index)]
+                          for pair_index in pair_indices]
+            for filter_name, list_label in (("jiang_yau", "20"), ("manuscript", "20"),
+                                            ("hough", "1"))}
+
+
+def _compute_cascade_differences(stage_rows_of, k_min):
+    return np.array(
+        [cascades.compute_outcome(jiang_yau_row, k_min)[OUTCOME_TIME_INDEX]
+         - cascades.compute_outcome(manuscript_row, k_min)[OUTCOME_TIME_INDEX]
+         for jiang_yau_row, manuscript_row in zip(stage_rows_of["jiang_yau"],
+                                                  stage_rows_of["manuscript"])], float)
+
+
+def _compute_hough_differences(hough_rows, exhaustive_times):
+    return np.array(
+        [row["filter_ns"] + row["verify_ns"] - exhaustive_times[(row["pair"], row["extractor"])]
+         for row in hough_rows], float)
+
+
+def build_time_tables(times):
+    by_key = {}
+    for timing in times:
+        by_key.setdefault((timing["filter"], timing["list"], timing["extractor"]),
+                          []).append(timing)
     out = []
-    for (f, label, e), ts in sorted(by.items()):
-        cell = {"filter": f, "list": label, "extractor": e, "pairs": len(ts)}
+    for (filter_name, label, extractor), timings in sorted(by_key.items()):
+        cell = {"filter": filter_name, "list": label, "extractor": extractor,
+                "pairs": len(timings)}
         for key in ("filter_ns", "verify_ns", "total_ns"):
-            v = np.array([t[key] for t in ts], float)
-            cell[key] = {"mean": float(v.mean()), "median": float(np.median(v))}
+            values = np.array([timing[key] for timing in timings], float)
+            cell[key] = {"mean": float(values.mean()), "median": float(np.median(values))}
         out.append(cell)
     return out
 
 
-def _keyed(preds):
-    return [{"name": n, "extractor": e, "direction": d} for (n, e), d in sorted(preds.items())]
+# ------------------------------------------------------------ predictions and records
+def _check_predictions(result, timing, check_record):
+    """The predictions of the committed DB1_B check, checked on this run."""
+    result["predictions"] = stats.check_predictions(
+        map_directions(check_record["result"]["directions"]), result["comparisons"])
+    timing["predictions"] = stats.check_predictions(
+        map_directions(check_record["times"]["directions"]), timing["comparisons"])
 
 
-def _unkeyed(items):
-    return {(x["name"], x["extractor"]): x["direction"] for x in items}
+def _record_directions(result, timing):
+    """The direction of each comparison, for the declaration to predict."""
+    result["directions"] = list_directions(stats.make_predictions(result["comparisons"]))
+    timing["directions"] = list_directions(stats.make_predictions(timing["comparisons"]))
 
 
-# ------------------------------------------------------------ run
-def committed_check(decl, repo_root, derived_root):
-    rec = declarations.read_source(decl, repo_root, derived_root, "check_DB1_B")
-    if rec["provisional"] or rec["dirty"]:
-        raise ValueError("the DB1_B check record is provisional or from a dirty tree")
-    return rec
+def list_directions(predictions):
+    return [{"name": name, "extractor": extractor, "direction": direction}
+            for (name, extractor), direction in sorted(predictions.items())]
 
 
-def run(repo_root, derived_root, subset_id):
-    started = time.time()
-    strict = subset_id == TRACKED
-    if subset_id not in (TRACKED, CHECK):
-        raise ValueError("step 1 runs on %s and %s only" % (CHECK, TRACKED))
-    decl, decl_ref = declarations.read(repo_root, DECLARATION, approved=strict)
-    names = ["definitions", "step0", "levels_record"] + [k for k, _ in RUNS[subset_id].values()]
-    if strict:
-        names.append("check_DB1_B")
-    sources = declarations.check_sources(decl, repo_root, derived_root, names)
-    code, provisional = extraction.provenance()
-    if strict and code["dirty"] is not False:
-        raise ValueError("step 1 on %s runs from a clean tree" % subset_id)
-    c, m = settings(decl, repo_root, derived_root)
-    data = templates.load_subset(repo_root, derived_root, subset_id, decl)
-    levels = declarations.read_source(decl, repo_root, derived_root, "levels_record")["levels"]
-    e0rec = data["e0"]["record"]
-    fingers, main = data["fingers"], data["main"]
-    stat = decl["statistics"]
-    idx = stats.draws(stat["seed"], stat["streams"]["bootstrap"], fingers)
-    kmin = k_min(e0rec)
-    ctx = {"c": c, "m": m, "levels": levels, "tol": tolerances(e0rec),
-           "manuscript": tuple(float(v) for v in decl["methods"]["manuscript_setting"]),
-           "k_list": prefilter.k_values({"K": decl["step1"]["K"]}),
-           "hough_k": [int(K) for K in decl["step1"]["hough_K"]]}
-    comp = comparator_ranks(decl, repo_root, derived_root, subset_id, main)
+def map_directions(items):
+    return {(item["name"], item["extractor"]): item["direction"] for item in items}
 
-    logger.info("ranks and E4 on %d main-set pairs", len(main))
-    _JOB.clear()
-    _JOB.update(records=data["e0"]["pairs"], lists=data["e0"]["true_pairs"],
-                images=data["images"], ctx=ctx)
-    ranks, rows = [], []
-    try:
-        for r, x in pool.run(main, _task, SERIAL_VAR):
-            ranks.extend(r)
-            rows.extend(x)
-        logger.info("the timing pass")
-        times = timing_pass(main)
-    finally:
-        _JOB.clear()
 
-    tables, comps = ranking_tables(ranks, comp, fingers, idx)
-    e4_cells, _ = cascades.success_cells(rows, fingers, idx)
-    crows = cascade_rows(rows, times)
-    ccells = cascades.cells(crows, {"main": kmin}, {}, fingers, idx)
-    tcomps = time_comparisons(crows, times, kmin, fingers, idx)
-    result = {"label": "step 1 of experiments/REFERENCES-DB1A.toml"
-                       + ("" if strict else ", the check on fvc2002/DB1_B"),
-              "settings": {"c": c, "m": m, "k_min": kmin,
-                           "tolerances": {e: list(v) for e, v in ctx["tol"].items()}},
-              "ranking": tables, "comparisons": comps,
-              "e4": [dict(cell, filter=f, list=l_, extractor=e)
-                     for (f, l_, e), cell in sorted(e4_cells.items())]}
-    timing = {"cpu": None, "pass": "one process, one warm-up pair, after all other work",
-              "tables": time_tables(times), "cascade": ccells,
-              "pays_off": cascades.payoff_list(ccells, "main"), "comparisons": tcomps}
-    if strict:
-        chk = committed_check(decl, repo_root, derived_root)
-        result["predictions"] = stats.check_predictions(_unkeyed(chk["result"]["directions"]),
-                                                        comps)
-        timing["predictions"] = stats.check_predictions(_unkeyed(chk["times"]["directions"]),
-                                                        tcomps)
-    else:
-        result["directions"] = _keyed(stats.predictions_from(comps))
-        timing["directions"] = _keyed(stats.predictions_from(tcomps))
-    timing["cpu"] = runfiles.cpu_model()
+def _read_code(repo_root, loaded_subset):
+    """The code block with the three kernels, and whether the record is
+    provisional."""
+    code, is_provisional = references_run.read_code(repo_root, MODULES)
+    code["descriptor_kernel"] = descriptor.collect_kernel_provenance()
+    code["prefilter_kernel"] = prefilter.collect_kernel_provenance()
+    return code, bool(is_provisional or loaded_subset["e0"]["record"]["record"]["provisional"])
 
-    code["modules"] = {x: corpus.sha256_of(os.path.join(repo_root, x)) for x in MODULES}
-    code["references_kernel"] = references.info()
-    code["descriptor_kernel"] = descriptor.info()
-    code["prefilter_kernel"] = prefilter.info()
-    provisional = bool(provisional or e0rec["record"]["provisional"])
-    tag = subset_id.replace("/", "_")
-    out = os.path.join(derived_root, "recs", "references-step1", tag)
-    partial = out + ".partial"
-    os.makedirs(partial, exist_ok=True)
-    result["files_sha256"] = {
-        "ranks.csv.gz": runfiles.write_csv_gz(os.path.join(partial, "ranks.csv.gz"), RANK_FIELDS,
-                                              ranks),
-        "e4.csv.gz": runfiles.write_csv_gz(os.path.join(partial, "e4.csv.gz"), E4_FIELDS, rows)}
-    timing["files_sha256"] = {
-        "times.csv.gz": runfiles.write_csv_gz(os.path.join(partial, "times.csv.gz"), TIME_FIELDS,
-                                              times)}
-    record = {"record": {"kind": "reference methods, step 1",
-                         "created": datetime.date.today().isoformat(),
-                         "provisional": provisional},
-              "declaration": decl_ref, "dataset": data["dataset"],
-              "manifests_verified_before_run": data["verified"], "inputs": data["inputs"],
-              "code": code, "sources_sha256": sources, "result": result, "times": timing,
-              "wall_seconds": time.time() - started}
-    runfiles.write_json(os.path.join(partial, "record.json"), record)
-    outcome = runfiles.settle(out, partial)
-    rid = "%s-%s-references-step1-%s" % (datetime.date.today().strftime("%Y%m%d"), tag,
-                                         code["revision"][:7])
-    d = os.path.join(repo_root, "runs", rid)
-    path = os.path.join(d, "results.json")
-    tracked = {"run_id": rid, "dataset_id": subset_id, "set": record["dataset"]["set"],
-               "protocol_id": "REFERENCES-DB1A, step 1" + ("" if strict else ", check"),
-               "declaration": decl_ref, "metric_id": None,
-               "statistics": "hit@K and the E4 success as the declarations define them; "
-                             "not a registered metric",
-               "code_revision": code["revision"], "dirty": code["dirty"],
-               "provisional": provisional, "seed": stat["seed"],
-               "n_genuine": len(main), "n_impostor": 0, "tools": data["inputs"],
-               "kernels": {k: code[k] for k in ("references_kernel", "descriptor_kernel",
-                                                "prefilter_kernel")},
-               "manifests_verified_before_run": data["verified"],
-               "sources_sha256": sources, "result": result, "times": timing,
-               "wall_seconds": record["wall_seconds"]}
-    if os.path.exists(path):
-        path += " (kept; not replaced)"
-    else:
-        os.makedirs(d, exist_ok=True)
-        runfiles.write_json(path, tracked)
-    logger.info("%s: %s", outcome, out)
-    return outcome, out, record, path
+
+def _write_files(output, measurements):
+    """The sha256 of the files of the result block and of the times block."""
+    result_files = runfiles.write_tables(
+        output, {"ranks.csv.gz": (RANK_FIELDS, measurements.ranks),
+                 "e4.csv.gz": (E4_FIELDS, measurements.rows)})
+    return result_files, runfiles.write_tables(
+        output, {"times.csv.gz": (TIME_FIELDS, measurements.times)})
+
+
+def _publish(repo_root, output, step1_report):
+    report, timing = step1_report
+    record = dict(references_run.make_record(report), times=timing)
+    tracked = dict(references_run.make_tracked(report, record), times=timing,
+                   kernels={kernel: report.code[kernel] for kernel in KERNELS})
+    return runfiles.publish(repo_root, output, runfiles.RunRecords(record, tracked))
