@@ -11,6 +11,7 @@ that differ from those of the E0 run.
 """
 import hashlib
 import json
+import logging
 import os
 import re
 
@@ -18,6 +19,8 @@ import numpy as np
 
 from implementation.common import corpus, matching, rigid, runfiles
 from implementation.extraction import extraction, iso_xyt
+
+logger = logging.getLogger(__name__)
 
 EXTRACTORS = ("mindtct", "iso-extract")
 MINDTCT_TYPE = {"RIG": "ending", "BIF": "bifurcation"}
@@ -170,10 +173,10 @@ def load_images(dirs, names):
     return images
 
 
-def load_subset(repo_root, derived_root, subset_id, decl, log=print):
+def load_subset(repo_root, derived_root, subset_id, decl):
     """The manifests, the E0 run, the templates and the pairs of a subset."""
     res = matching.resolve(repo_root, subset_id)
-    log("verifying the manifests")
+    logger.info("verifying the manifests")
     verified = matching.verify_manifests_first(
         repo_root, os.path.dirname(os.path.dirname(res["subset_dir"])))
     expected = res["checksum_list"].pop("expected")

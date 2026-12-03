@@ -48,7 +48,7 @@ def world():
                  if corpus.finger_of(a) != corpus.finger_of(b)]
     decl = declarations.read(REPO, gt.DECLARATION, approved=False)[0]
     result, records, lists = gt.build(images, pairs, impostors, decl,
-                                      decl["random"]["seed"], log=lambda s: None)
+                                      decl["random"]["seed"])
     return {"images": images, "poses": poses, "index": master_index,
             "pairs": pairs, "impostors": impostors, "decl": decl,
             "result": result, "records": records, "lists": lists}

@@ -16,6 +16,7 @@ Outputs: `derived/recs/drift-checks/fvc2002_DB1_B/record.json` and
 """
 import datetime
 import json
+import logging
 import math
 import os
 import time
@@ -25,6 +26,8 @@ import numpy as np
 from implementation.common import corpus, declarations, matching, runfiles, stats
 from implementation.extraction import extraction, templates
 from implementation.studies.drift import drift
+
+logger = logging.getLogger(__name__)
 
 MODULE = "implementation/studies/drift/drift_checks.py"
 NO_DECLARATION = ("none: a check on recorded values before the declaration file; the "
@@ -97,11 +100,11 @@ def p12(rows):
     return out
 
 
-def run(repo_root, derived_root, log=print):
+def run(repo_root, derived_root):
     started = time.time()
     decl, decl_ref = declarations.read(repo_root, drift.TUNED_DECLARATION)
     res = matching.resolve(repo_root, SUBSET)
-    log("verifying the manifests")
+    logger.info("verifying the manifests")
     verified = matching.verify_manifests_first(
         repo_root, os.path.dirname(os.path.dirname(res["subset_dir"])))
     record_path = os.path.join(repo_root, SOURCE[0])
@@ -112,7 +115,7 @@ def run(repo_root, derived_root, log=print):
     sha = src["result"]["files_sha256"][SOURCE[2]]
     tag = SUBSET.replace("/", "_")
     rows = runfiles.read_csv_gz(os.path.join(derived_root, "recs", SOURCE[1], tag, SOURCE[2]), sha)
-    log("%d comparisons" % len(rows))
+    logger.info("%d comparisons", len(rows))
     result = {"label": "the mechanical checks of Brief RECS-7B on fvc2002/DB1_B",
               "p14": p14(rows), "p12": p12(rows),
               "formula": {"square_side_px": SIDE,
@@ -151,5 +154,5 @@ def run(repo_root, derived_root, log=print):
     else:
         os.makedirs(d, exist_ok=True)
         runfiles.write_json(path, tracked)
-    log("%s: %s" % (outcome, out))
+    logger.info("%s: %s", outcome, out)
     return outcome, out, record, path

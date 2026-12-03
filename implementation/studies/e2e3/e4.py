@@ -17,6 +17,7 @@ Step 0b: on the main-set pairs of fvc2002/DB1_B, the exhaustive list must
 give the E0 best transform bit for bit and its match count. Otherwise stop.
 """
 import datetime
+import logging
 import os
 import time
 
@@ -26,6 +27,8 @@ from implementation.alignment import prefilter
 from implementation.common import corpus, declarations, pool, runfiles
 from implementation.extraction import extraction, templates
 from implementation.studies.e2e3 import e2e3
+
+logger = logging.getLogger(__name__)
 
 MODULE = "implementation/studies/e2e3/e4.py"
 MODULES = ("implementation/alignment/alignment.py", "implementation/alignment/prefilter.py",
@@ -55,13 +58,13 @@ def _gate_task(k):
     return out
 
 
-def run_gate(repo_root, derived_root, log=print):
+def run_gate(repo_root, derived_root):
     started = time.time()
     decl, decl_ref = declarations.read(repo_root, e2e3.DECLARATION)
     if decl["step0b"]["subset"] != GATE_SUBSET:
         raise ValueError("step 0b runs on %s" % GATE_SUBSET)
     sources = declarations.check_sources(decl, repo_root, derived_root, GATE_SOURCES)
-    data = templates.load_subset(repo_root, derived_root, GATE_SUBSET, decl, log)
+    data = templates.load_subset(repo_root, derived_root, GATE_SUBSET, decl)
     e0 = data["e0"]
     tol = prefilter.gate_tolerances(decl, e0["record"], "tolerance_DB1_B")
     main = data["main"]
@@ -69,7 +72,7 @@ def run_gate(repo_root, derived_root, log=print):
     _JOB.update(records=e0["pairs"], images=data["images"], tol=tol)
     rows = []
     try:
-        log("%d main-set pairs, both extractors, the exhaustive list" % len(main))
+        logger.info("%d main-set pairs, both extractors, the exhaustive list", len(main))
         for out in pool.run(main, _gate_task, GATE_SERIAL_VAR):
             rows.extend(out)
     finally:
@@ -101,7 +104,7 @@ def run_gate(repo_root, derived_root, log=print):
     runfiles.write_json(os.path.join(partial, "record.json"), record)
     outcome = runfiles.settle(out, partial)
     tracked = write_gate(repo_root, record, len(main))
-    log("%s: %s" % (outcome, out))
+    logger.info("%s: %s", outcome, out)
     return outcome, out, record, tracked
 
 

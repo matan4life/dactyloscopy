@@ -10,12 +10,15 @@ candidate, every float bit for bit (by `repr`).
 
 The output goes to `derived/recs/backends/<subset>/record.json`.
 """
+import logging
 import os
 import time
 
 from implementation.alignment import alignment, kernels, transforms
 from implementation.common import corpus, matching, pool, runfiles
 from implementation.extraction import extraction, templates
+
+logger = logging.getLogger(__name__)
 
 MODULE = "implementation/alignment/gt_backends.py"
 MODULES = (
@@ -74,7 +77,7 @@ def _passes(result):
     return out
 
 
-def run(repo_root, subset_id, derived_root, log=print):
+def run(repo_root, subset_id, derived_root):
     started = time.time()
     data = runfiles.read_ground_truth(derived_root, subset_id)
     res = matching.resolve(repo_root, subset_id)
@@ -115,8 +118,8 @@ def run(repo_root, subset_id, derived_root, log=print):
                            "searches": len(tasks), "differ": len(differ),
                            "examples": differ[:EXAMPLES],
                            "seconds": time.time() - t0})
-            log("%s, %s pairs: %d searches, %d differ" % (label, kind, len(tasks),
-                                                          len(differ)))
+            logger.info("%s, %s pairs: %d searches, %d differ", label, kind, len(tasks),
+                        len(differ))
     code, provisional = extraction.provenance()
     code["modules"] = {m: corpus.sha256_of(os.path.join(repo_root, m))
                        for m in MODULES}

@@ -19,6 +19,7 @@ Outputs: `derived/recs/drift-step1/fvc2002_DB1_B/` and
 """
 import datetime
 import json
+import logging
 import math
 import os
 import time
@@ -29,6 +30,8 @@ from implementation.common import corpus, declarations, matching, runfiles
 from implementation.extraction import extraction, templates
 from implementation.studies.drift import drift
 from implementation.studies.drift import drift_decompose as dd
+
+logger = logging.getLogger(__name__)
 
 MODULE = "implementation/studies/drift/drift_step1.py"
 NO_DECLARATION = ("none: a measurement after the result; the sources, the seed and the "
@@ -222,16 +225,16 @@ def direction_range(first):
 
 
 # ------------------------------------------------------------ run
-def run(repo_root, derived_root, log=print):
+def run(repo_root, derived_root):
     started = time.time()
     decl, decl_ref = declarations.read(repo_root, drift.TUNED_DECLARATION)
     res = matching.resolve(repo_root, SUBSET)
-    log("verifying the manifests")
+    logger.info("verifying the manifests")
     verified = matching.verify_manifests_first(
         repo_root, os.path.dirname(os.path.dirname(res["subset_dir"])))
     ext, ext_src = _read(repo_root, derived_root, extended_record(repo_root), EXT_KIND)
     first, first_src = _read(repo_root, derived_root, *FIRST)
-    log("%d comparisons in the extended recording, %d in the first" % (len(ext), len(first)))
+    logger.info("%d comparisons in the extended recording, %d in the first", len(ext), len(first))
     side_rows = [sides(r) for r in ext]
     result = {"label": "Step 1 of Brief RECS-7B on fvc2002/DB1_B, after the result; nothing "
                        "fitted",
@@ -281,5 +284,5 @@ def run(repo_root, derived_root, log=print):
     else:
         os.makedirs(d, exist_ok=True)
         runfiles.write_json(path, tracked)
-    log("%s: %s" % (outcome, out))
+    logger.info("%s: %s", outcome, out)
     return outcome, out, record, path

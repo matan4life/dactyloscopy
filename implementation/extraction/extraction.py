@@ -20,6 +20,7 @@ kept ones byte for byte and replaces nothing.
 import datetime
 import hashlib
 import json
+import logging
 import os
 import shutil
 import subprocess
@@ -28,6 +29,8 @@ from PIL import Image
 
 from implementation.common import corpus, matching, pool
 from implementation.extraction import iso_xyt
+
+logger = logging.getLogger(__name__)
 
 WORK = os.environ.get("EXTRACT_WORK", "/tmp/extract")
 SERIAL_VAR = "EXTRACT_SERIAL"
@@ -240,8 +243,8 @@ def run(repo_root, subset_id, extractor, derived_root, work=None):
     digests = matching.check_binaries(res["tools"])
     corpus.verify_images(res)
     names = sorted(res["checksum_list"].pop("expected"))
-    print("%s: %d images verified against %s"
-          % (subset_id, len(names), res["checksum_list"]["path"]), flush=True)
+    logger.info("%s: %d images verified against %s", subset_id, len(names),
+                res["checksum_list"]["path"])
     ref = reference(repo_root, subset_id, extractor)
 
     out = output_dir(derived_root, subset_id, extractor)
@@ -261,8 +264,7 @@ def run(repo_root, subset_id, extractor, derived_root, work=None):
             refusals[o["name"]] = o["refused"]
         if o["stderr"]:
             stderr[o["name"]] = o["stderr"]
-    print("  extracted %d images with %s, %d refused"
-          % (len(counts), extractor, len(refusals)), flush=True)
+    logger.info("  extracted %d images with %s, %d refused", len(counts), extractor, len(refusals))
 
     failures = compare_counts(counts, refusals, ref) if ref else []
     sums = checksum_lines(partial)

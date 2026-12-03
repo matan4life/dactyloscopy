@@ -18,6 +18,7 @@ the parameters of the manuscript.
 
 The output goes to `derived/recs/descriptor-pilot/<subset>/record.json`.
 """
+import logging
 import os
 import time
 
@@ -26,6 +27,8 @@ import numpy as np
 from implementation.common import corpus, matching, pool, runfiles
 from implementation.descriptor import descriptor
 from implementation.extraction import extraction, templates
+
+logger = logging.getLogger(__name__)
 
 MODULE = "implementation/studies/development/descriptor_pilot.py"
 MODULES = ("implementation/descriptor/descriptor.py", MODULE)
@@ -85,7 +88,7 @@ def _one(task):
     return _compare(_JOB["images"][a][e]["all"], _JOB["images"][b][e]["all"], *VARIANTS[v])
 
 
-def run(repo_root, subset_id, derived_root, log=print):
+def run(repo_root, subset_id, derived_root):
     if subset_id not in SUBSETS:
         raise ValueError("%s: the pilot runs on %s only (owner decision of 2026-12-01)"
                          % (subset_id, ", ".join(SUBSETS)))
@@ -103,7 +106,7 @@ def run(repo_root, subset_id, derived_root, log=print):
     pairs += [("impostor", p) for p in matching.read_index(res["index"]["MFA"]["path"])]
     tasks = [(k, e, v) for k in range(len(pairs)) for e in templates.EXTRACTORS
              for v in range(len(VARIANTS))]
-    log("%s: %d pairs, %d comparisons" % (subset_id, len(pairs), len(tasks)))
+    logger.info("%s: %d pairs, %d comparisons", subset_id, len(pairs), len(tasks))
 
     rows = []
     for k, e, v in tasks:
@@ -116,7 +119,7 @@ def run(repo_root, subset_id, derived_root, log=print):
                      "region_minutiae": sizes, "anchor_pairs": anchors,
                      "seconds": time.perf_counter() - t0})
     one = sum(r["seconds"] for r in rows) / len(rows)
-    log("one thread: %.4f s per comparison" % one)
+    logger.info("one thread: %.4f s per comparison", one)
 
     _JOB.clear()
     _JOB.update(images=images, pairs=[p for _, p in pairs])
@@ -129,7 +132,7 @@ def run(repo_root, subset_id, derived_root, log=print):
     if not same_counts(again, rows):
         raise RuntimeError("the pool gave other region sizes or anchor counts")
     every = pool_wall / len(tasks)
-    log("all threads: %.4f s per comparison, %d workers" % (every, pool.cpus()))
+    logger.info("all threads: %.4f s per comparison, %d workers", every, pool.cpus())
 
     summary = {}
     for e in templates.EXTRACTORS:

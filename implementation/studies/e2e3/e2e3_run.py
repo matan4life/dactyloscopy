@@ -23,6 +23,7 @@ is written.
 """
 import datetime
 import json
+import logging
 import math
 import os
 import time
@@ -34,6 +35,8 @@ from implementation.common import corpus, declarations, pool, rigid, runfiles, s
 from implementation.descriptor import baseline, descriptor, filters, perturb, trial, truth
 from implementation.extraction import extraction, templates
 from implementation.studies.e2e3 import e2e3
+
+logger = logging.getLogger(__name__)
 
 MODULE = "implementation/studies/e2e3/e2e3_run.py"
 MODULES = ("implementation/descriptor/baseline.py", "implementation/descriptor/descriptor.py",
@@ -346,7 +349,7 @@ def _timed_pair(k, keep):
                              "total_ns": t_f + t_v})
 
 
-def timing_pass(main, log):
+def timing_pass(main):
     """Alone, in this process, after all other work: one warm-up pair, then
     every main-set pair."""
     _timed_pair(main[0], [])
@@ -354,7 +357,7 @@ def timing_pass(main, log):
     for n, k in enumerate(main):
         _timed_pair(k, keep)
         if (n + 1) % 500 == 0:
-            log("timing: %d of %d pairs" % (n + 1, len(main)))
+            logger.info("timing: %d of %d pairs", n + 1, len(main))
     return keep
 
 
@@ -661,7 +664,7 @@ def predictions(res, variants):
 
 
 # ------------------------------------------------------------ the run
-def run(repo_root, derived_root, subset_id=SUBSET, log=print):
+def run(repo_root, derived_root, subset_id=SUBSET):
     started = time.time()
     if subset_id not in (SUBSET, CHECK_SUBSET):
         raise ValueError("step 1 runs on %s; the check runs on %s" % (SUBSET, CHECK_SUBSET))
@@ -680,7 +683,7 @@ def run(repo_root, derived_root, subset_id=SUBSET, log=print):
                                             "record.json"))
     trial.check_levels(decl_e1, lev, lev_sha)
     decl_e1["levels"] = dict(decl_e1["levels"], joint_rows=lev["pairs"])
-    data = templates.load_subset(repo_root, derived_root, subset_id, decl, log)
+    data = templates.load_subset(repo_root, derived_root, subset_id, decl)
     e0, images, names, fingers = data["e0"], data["images"], data["names"], data["fingers"]
     tol = prefilter.gate_tolerances(decl, e0["record"], TOLERANCE_KEY[subset_id])
     d = decl["descriptor"]
@@ -697,8 +700,8 @@ def run(repo_root, derived_root, subset_id=SUBSET, log=print):
     k_list = prefilter.k_values(decl["e4"])
     with_gt = [k for k, r in enumerate(e0["pairs"]) if r.get("provenance")]
     main = data["main"]
-    log("%d pairs, %d with a ground truth, %d in the main set, %d impostor pairs"
-        % (len(e0["pairs"]), len(with_gt), len(main), len(data["impostors"])))
+    logger.info("%d pairs, %d with a ground truth, %d in the main set, %d impostor pairs",
+                len(e0["pairs"]), len(with_gt), len(main), len(data["impostors"]))
 
     _JOB.clear()
     _JOB.update(records=e0["pairs"], lists=e0["true_pairs"], images=images, variants=variants,
@@ -708,7 +711,7 @@ def run(repo_root, derived_root, subset_id=SUBSET, log=print):
     rows, place, drift, imp_rows, e4_rows = [], [], [], [], []
     a3, e_top, e_wrong = {}, {}, {}
     try:
-        log("genuine pairs")
+        logger.info("genuine pairs")
         for k, out in zip(with_gt, pool.run(with_gt, _genuine_task, SERIAL_VAR)):
             rows.extend(out["rows"])
             if e0["pairs"][k].get("main_set"):
@@ -720,16 +723,16 @@ def run(repo_root, derived_root, subset_id=SUBSET, log=print):
                     e_top[(k, e, oracle)] = v
                 for (e, oracle), v in out["e_wrong"].items():
                     e_wrong[(k, e, oracle)] = v
-        log("impostor pairs")
+        logger.info("impostor pairs")
         for out in pool.run(list(range(len(data["impostors"]))), _impostor_task, SERIAL_VAR):
             imp_rows.extend(out)
-        log("E4")
+        logger.info("E4")
         for out in pool.run(main, _e4_task, SERIAL_VAR):
             e4_rows.extend(out)
     finally:
         _JOB.clear()
 
-    log("synthetic copies")
+    logger.info("synthetic copies")
     describe_a, centres = {}, {}
     for name in names:
         for e in templates.EXTRACTORS:
@@ -753,18 +756,18 @@ def run(repo_root, derived_root, subset_id=SUBSET, log=print):
     finally:
         trial.JOB.clear()
     del copies
-    log("%d synthetic trials" % len(trials))
+    logger.info("%d synthetic trials", len(trials))
 
-    log("timing pass")
+    logger.info("timing pass")
     _JOB.update(records=e0["pairs"], images=images, published=published, tuned=tuned,
                 threshold=thr, baseline_k=int(decl["baseline"]["k"]), tol=tol, k_list=k_list,
                 seed=seed, e4_stream=stat["streams"]["e4_random"])
     try:
-        times = timing_pass(main, log)
+        times = timing_pass(main)
     finally:
         _JOB.clear()
 
-    log("gates")
+    logger.info("gates")
     stops = []
     identity["holds"] = identity["not_exact_and_not_exempt"] == 0 and identity["rank_not_1"] == 0
     if not identity["holds"]:
@@ -781,7 +784,7 @@ def run(repo_root, derived_root, subset_id=SUBSET, log=print):
     if not all(x["holds"] for x in gate_a3.values()):
         stops.append("the A3 gate of E1 fails")
 
-    log("statistics")
+    logger.info("statistics")
     res = {"pairs": len(e0["pairs"]), "pairs_with_ground_truth": len(with_gt),
            "main_set": len(main), "outside_main_set_with_ground_truth": len(with_gt) - len(main),
            "without_ground_truth": len(e0["pairs"]) - len(with_gt),
@@ -858,7 +861,7 @@ def run(repo_root, derived_root, subset_id=SUBSET, log=print):
     outcome = runfiles.settle(out, partial)
     tracked = None if check else write_tracked(repo_root, record, len(main),
                                                len(data["impostors"]))
-    log("%s: %s" % (outcome, out))
+    logger.info("%s: %s", outcome, out)
     return outcome, out, record, tracked
 
 

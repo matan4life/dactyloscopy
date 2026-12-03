@@ -26,6 +26,7 @@ audit. A draw happens in the parent process, in pair order.
 """
 import datetime
 import json
+import logging
 import os
 import shutil
 import time
@@ -36,6 +37,8 @@ from implementation.alignment import alignment, kernels, transforms
 from implementation.common import corpus, declarations, matching, pool, rigid, runfiles
 from implementation.extraction import extraction, templates
 from implementation.studies.ground_truth import finger_map
+
+logger = logging.getLogger(__name__)
 
 DECLARATION = "experiments/E0-ground-truth.toml"
 SERIAL_VAR = "GT_SERIAL"
@@ -616,7 +619,7 @@ def _run_key(k, alpha):
     return "k=%g alpha=%g" % (k, alpha)
 
 
-def build(images, pairs, impostors, decl, seed, log=print):
+def build(images, pairs, impostors, decl, seed):
     """Every step on in-memory inputs. Returns the result block, the
     per-pair records and the true-pair lists of the main run."""
     t = decl["tolerances"]
@@ -625,11 +628,11 @@ def build(images, pairs, impostors, decl, seed, log=print):
     # the measuring pass
     tol0 = (float(t["measuring_position_px"]), float(t["measuring_direction_deg"]))
     alpha = decl["chance"]["alpha"]
-    log("  measuring pass at %g px / %g deg" % tol0)
+    logger.info("  measuring pass at %g px / %g deg", *tol0)
     gen0 = search_all(images, pairs, tol0)
-    log("    genuine searches done")
+    logger.info("    genuine searches done")
     imp0 = search_all(images, impostors, tol0, full=False)
-    log("    impostor searches done")
+    logger.info("    impostor searches done")
     kmin0 = {e: alignment.k_min([imp0[(k, e)]["n"] for k in range(len(impostors))],
                                 alpha) for e in templates.EXTRACTORS}
     w = widths(images, pairs, gen0, kmin0)
@@ -646,18 +649,18 @@ def build(images, pairs, impostors, decl, seed, log=print):
     for k in ks:
         tol = {e: (k * w["position_sigma_px"], k * w["direction"][e]["sigma_deg"])
                for e in templates.EXTRACTORS}
-        log("  k %g: %s" % (k, {e: tuple(round(v, 3) for v in tol[e])
-                                for e in templates.EXTRACTORS}))
+        logger.info("  k %g: %s", k,
+                    {e: tuple(round(v, 3) for v in tol[e]) for e in templates.EXTRACTORS})
         gen = search_all(images, pairs, tol, keep=alignment.KEEP)
-        log("    genuine searches done")
+        logger.info("    genuine searches done")
         imp = search_all(images, impostors, tol, full=False)
-        log("    impostor searches done")
+        logger.info("    impostor searches done")
         counts = {e: [imp[(i, e)]["n"] for i in range(len(impostors))]
                   for e in templates.EXTRACTORS}
         for a in alphas:
             kmin = {e: alignment.k_min(counts[e], a) for e in templates.EXTRACTORS}
             key = _run_key(k, a)
-            log("    alpha %g, k_min %s" % (a, kmin))
+            logger.info("    alpha %g, k_min %s", a, kmin)
             records, lists, summary = evaluate(images, pairs, gen, kmin, tol, decl, seed)
             runs[key] = records
             grid_pairs[key] = [{f: r[f] for f in ("a", "b", "edge_status", "provenance",
@@ -699,9 +702,9 @@ def build(images, pairs, impostors, decl, seed, log=print):
     result["summary"] = main["summary"]
     result["grid"] = grid
     limit = position_of(tol)
-    log("  stability")
+    logger.info("  stability")
     pair_st, imp_st = stability(images, runs, main_key, limit)
-    log("  stability done")
+    logger.info("  stability done")
     records = main["records"]
     in_main = []
     for k, r in enumerate(records):
@@ -765,19 +768,15 @@ def build(images, pairs, impostors, decl, seed, log=print):
 
 def run(repo_root, subset_id, derived_root):
     started = time.time()
-
-    def log(text):
-        print("[%6.0f s] %s" % (time.time() - started, text), flush=True)
-
     decl, decl_ref = declarations.read(repo_root, DECLARATION)
     if subset_id not in decl["scope"]["subsets"]:
         raise ValueError("%s is not in the declaration" % subset_id)
     res = matching.resolve(repo_root, subset_id)
-    log("verifying the manifests")
+    logger.info("verifying the manifests")
     verified = matching.verify_manifests_first(
         repo_root, os.path.dirname(os.path.dirname(res["subset_dir"])))
     expected = res["checksum_list"].pop("expected")
-    log("loading the templates")
+    logger.info("loading the templates")
     loaded = {e: templates.load_input(derived_root, subset_id, e)
               for e in templates.EXTRACTORS}
     names = sorted(expected)
@@ -788,8 +787,8 @@ def run(repo_root, subset_id, derived_root):
     impostors = [(a, b) for k, a in enumerate(names) for b in names[k + 1:]
                  if corpus.finger_of(a) != corpus.finger_of(b)]
     seed = decl["random"]["seed"]
-    log("%s: %d genuine pairs (%d duplicates excluded), %d impostor pairs"
-        % (subset_id, len(pairs), len(duplicates), len(impostors)))
+    logger.info("%s: %d genuine pairs (%d duplicates excluded), %d impostor pairs", subset_id,
+                len(pairs), len(duplicates), len(impostors))
     imp_used = {"set": "all", "count": len(impostors)}
     if len(impostors) > decl["chance"]["impostor_sample"]:
         t0 = time.time()
@@ -808,7 +807,7 @@ def run(repo_root, subset_id, derived_root):
             imp_used = {"set": "sample", "count": len(impostors),
                         "estimate_hours_for_all": hours}
 
-    result, records, lists = build(images, pairs, impostors, decl, seed, log=log)
+    result, records, lists = build(images, pairs, impostors, decl, seed)
     grid_pairs = result.pop("_grid_pairs")
     result["duplicates_excluded"] = [list(p) for p in duplicates]
     result["impostors_used"] = imp_used
@@ -836,9 +835,9 @@ def run(repo_root, subset_id, derived_root):
     }
     timing = {"wall_seconds": time.time() - started, "workers": pool.cpus()}
     out = runfiles.recs_dir(derived_root, "gt", subset_id)
-    log("writing")
+    logger.info("writing")
     outcome = settle(out, record, records, lists, timing, grid_pairs)
-    log("done")
+    logger.info("done")
     return {"outcome": outcome, "out": out, "record": record}
 
 

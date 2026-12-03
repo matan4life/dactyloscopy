@@ -17,6 +17,7 @@ Outputs: `derived/recs/references/<subset>/` and
 `runs/<date>-<subset>-references-<rev7>/results.json`.
 """
 import datetime
+import logging
 import math
 import os
 import time
@@ -29,6 +30,8 @@ from implementation.common import corpus, declarations, pool, runfiles, stats
 from implementation.descriptor import truth
 from implementation.extraction import extraction, templates
 from implementation.references import references
+
+logger = logging.getLogger(__name__)
 
 MODULES = (
     "implementation/references/references.py",
@@ -140,18 +143,18 @@ def choose_m(cells):
             "edge": "lowest" if m == grid[0] else "highest" if m == grid[-1] else None}
 
 
-def run_step0(repo_root, derived_root, log=print):
+def run_step0(repo_root, derived_root):
     started = time.time()
     decl, decl_ref = declarations.read(repo_root, TUNED_DECLARATION)
     sources = declarations.check_sources(decl, repo_root, derived_root, ("levels_record",
                                                                   "e0_record_DB1_B"))
-    data = templates.load_subset(repo_root, derived_root, SUBSET, decl, log)
+    data = templates.load_subset(repo_root, derived_root, SUBSET, decl)
     levels = declarations.read_source(decl, repo_root, derived_root, "levels_record")["levels"]
     tol = prefilter.gate_tolerances(decl, data["e0"]["record"], "tolerance_DB1_B")
     fingers = data["fingers"]
     stat = decl["statistics"]
     idx = stats.draws(stat["seed"], stat["streams"]["bootstrap"], fingers)
-    log("the rankings and the peaks of %d main-set pairs" % len(data["main"]))
+    logger.info("the rankings and the peaks of %d main-set pairs", len(data["main"]))
     _JOB.clear()
     _JOB.update(records=data["e0"]["pairs"], lists=data["e0"]["true_pairs"],
                 images=data["images"], levels=levels, tol=tol)
@@ -222,5 +225,5 @@ def run_step0(repo_root, derived_root, log=print):
     else:
         os.makedirs(d, exist_ok=True)
         runfiles.write_json(path, tracked)
-    log("%s: %s" % (outcome, out))
+    logger.info("%s: %s", outcome, out)
     return outcome, out, record, path

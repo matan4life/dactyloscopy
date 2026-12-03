@@ -20,6 +20,7 @@ Outputs: `derived/recs/drift-verdicts/<subset>/` and
 """
 import datetime
 import json
+import logging
 import math
 import os
 import time
@@ -34,6 +35,8 @@ from implementation.studies.drift import drift_checks as dk
 from implementation.studies.drift import drift_collapse as dc
 from implementation.studies.drift import drift_decompose as dd
 from implementation.studies.drift import drift_step1 as s1
+
+logger = logging.getLogger(__name__)
 
 MODULE = "implementation/studies/drift/drift_verdicts.py"
 SUBSETS = ("fvc2002/DB1_B", "fvc2002/DB1_A")
@@ -111,7 +114,7 @@ def _chunk_task(span):
     return [per_row(r) for r in _JOB["rows"][lo:hi]]
 
 
-def model_columns(rows, log):
+def model_columns(rows):
     spans = [(q, min(q + 2000, len(rows))) for q in range(0, len(rows), 2000)]
     _JOB.clear()
     _JOB["rows"] = rows
@@ -120,7 +123,7 @@ def model_columns(rows, log):
         for n, part in enumerate(pool.run(spans, _chunk_task, SERIAL_VAR)):
             out.extend(part)
             if (n + 1) % 100 == 0:
-                log("model: %d of %d chunks" % (n + 1, len(spans)))
+                logger.info("model: %d of %d chunks", n + 1, len(spans))
     finally:
         _JOB.clear()
     names = ("P_lo", "P_hi", "M", "mw_obs", "mw_mean", "mw_pit", "mt_obs", "mt_mean", "mt_pit",
@@ -406,25 +409,25 @@ def reported(rows, col, mc, nf, idx):
 
 
 # ------------------------------------------------------------ run
-def run(repo_root, derived_root, subset_id, log=print):
+def run(repo_root, derived_root, subset_id):
     started = time.time()
     if subset_id not in SUBSETS:
         raise ValueError("the verdicts run on %s only" % ", ".join(SUBSETS))
     decl, decl_ref = declarations.read(repo_root, drift.DECLARATION_7B)
     res = matching.resolve(repo_root, subset_id)
-    log("verifying the manifests")
+    logger.info("verifying the manifests")
     verified = matching.verify_manifests_first(
         repo_root, os.path.dirname(os.path.dirname(res["subset_dir"])))
     path, rec = recording(repo_root, subset_id, decl_ref)
     rows, pairs, sources = read_files(repo_root, derived_root, subset_id, path, rec)
-    log("%d comparisons and %d true-pair rows" % (len(rows), len(pairs)))
+    logger.info("%d comparisons and %d true-pair rows", len(rows), len(pairs))
     fingers = sorted({r["finger"] for r in rows}, key=int)
     stat = decl["statistics"]
     idx = stats.draws(stat["seed"], stat["streams"]["bootstrap"], fingers)
     nf = len(fingers)
     col = columns(rows, fingers)
-    mc = model_columns(rows, log)
-    log("the verdicts")
+    mc = model_columns(rows)
+    logger.info("the verdicts")
     v = {"P1": p1(col, nf, idx), "P2": p2(col, nf, idx)}
     v["P4"], v["P5"], g0 = p4_p5(col, mc, nf, idx)
     v["P6"] = p6(col, mc)
@@ -482,5 +485,5 @@ def run(repo_root, derived_root, subset_id, log=print):
     else:
         os.makedirs(d, exist_ok=True)
         runfiles.write_json(tracked_path, tracked)
-    log("%s: %s" % (outcome, out))
+    logger.info("%s: %s", outcome, out)
     return outcome, out, record, tracked_path

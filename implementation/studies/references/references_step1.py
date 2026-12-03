@@ -20,6 +20,7 @@ Outputs: `derived/recs/references-step1/<subset>/` and
 `runs/<date>-<subset>-references-step1-<rev7>/results.json`.
 """
 import datetime
+import logging
 import os
 import time
 
@@ -30,6 +31,8 @@ from implementation.common import corpus, declarations, pool, runfiles, stats
 from implementation.descriptor import descriptor, filters, truth
 from implementation.extraction import extraction, templates
 from implementation.references import references
+
+logger = logging.getLogger(__name__)
 
 DECLARATION = "experiments/REFERENCES-DB1A.toml"
 MODULES = ("implementation/references/references.py",
@@ -214,13 +217,13 @@ def _timed_pair(k, keep):
                              "filter_ns": t_f, "verify_ns": t_v, "total_ns": t_f + t_v})
 
 
-def timing_pass(main, log):
+def timing_pass(main):
     _timed_pair(main[0], [])
     keep = []
     for n, k in enumerate(main):
         _timed_pair(k, keep)
         if (n + 1) % 500 == 0:
-            log("timing: %d of %d pairs" % (n + 1, len(main)))
+            logger.info("timing: %d of %d pairs", n + 1, len(main))
     return keep
 
 
@@ -342,7 +345,7 @@ def committed_check(decl, repo_root, derived_root):
     return rec
 
 
-def run(repo_root, derived_root, subset_id, log=print):
+def run(repo_root, derived_root, subset_id):
     started = time.time()
     strict = subset_id == TRACKED
     if subset_id not in (TRACKED, CHECK):
@@ -356,7 +359,7 @@ def run(repo_root, derived_root, subset_id, log=print):
     if strict and code["dirty"] is not False:
         raise ValueError("step 1 on %s runs from a clean tree" % subset_id)
     c, m = settings(decl, repo_root, derived_root)
-    data = templates.load_subset(repo_root, derived_root, subset_id, decl, log)
+    data = templates.load_subset(repo_root, derived_root, subset_id, decl)
     levels = declarations.read_source(decl, repo_root, derived_root, "levels_record")["levels"]
     e0rec = data["e0"]["record"]
     fingers, main = data["fingers"], data["main"]
@@ -369,7 +372,7 @@ def run(repo_root, derived_root, subset_id, log=print):
            "hough_k": [int(K) for K in decl["step1"]["hough_K"]]}
     comp = comparator_ranks(decl, repo_root, derived_root, subset_id, main)
 
-    log("ranks and E4 on %d main-set pairs" % len(main))
+    logger.info("ranks and E4 on %d main-set pairs", len(main))
     _JOB.clear()
     _JOB.update(records=data["e0"]["pairs"], lists=data["e0"]["true_pairs"],
                 images=data["images"], ctx=ctx)
@@ -378,8 +381,8 @@ def run(repo_root, derived_root, subset_id, log=print):
         for r, x in pool.run(main, _task, SERIAL_VAR):
             ranks.extend(r)
             rows.extend(x)
-        log("the timing pass")
-        times = timing_pass(main, log)
+        logger.info("the timing pass")
+        times = timing_pass(main)
     finally:
         _JOB.clear()
 
@@ -456,5 +459,5 @@ def run(repo_root, derived_root, subset_id, log=print):
     else:
         os.makedirs(d, exist_ok=True)
         runfiles.write_json(path, tracked)
-    log("%s: %s" % (outcome, out))
+    logger.info("%s: %s", outcome, out)
     return outcome, out, record, path

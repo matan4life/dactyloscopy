@@ -20,6 +20,7 @@ checks the code only and writes no tracked file.
 import collections
 import datetime
 import hashlib
+import logging
 import os
 import time
 
@@ -28,6 +29,8 @@ import numpy as np
 from implementation.alignment import cascades, pixels, prefilter
 from implementation.common import corpus, declarations, pool, runfiles, stats
 from implementation.extraction import extraction, templates
+
+logger = logging.getLogger(__name__)
 
 DECLARATION = "experiments/CASCADE-DB1A.toml"
 MODULE = "implementation/studies/cascade/cascade.py"
@@ -333,7 +336,7 @@ def figure(cs, ex, main, title):
 
 
 # ------------------------------------------------------------ run
-def run(repo_root, derived_root, subset_id, log=print):
+def run(repo_root, derived_root, subset_id):
     started = time.time()
     if subset_id not in RUNS:
         raise ValueError("the cascade runs on %s only" % ", ".join(RUNS))
@@ -344,21 +347,21 @@ def run(repo_root, derived_root, subset_id, log=print):
     strict = subset_id == TRACKED
     if strict and code["dirty"] is not False:
         raise ValueError("the cascade on %s runs from a clean tree" % subset_id)
-    data = templates.load_subset(repo_root, derived_root, subset_id, decl, log)
+    data = templates.load_subset(repo_root, derived_root, subset_id, decl)
     fingers = data["fingers"]
     stat = decl["statistics"]
     idx = stats.draws(stat["seed"], stat["streams"]["bootstrap"], fingers)
     levels, main = k_min_levels(decl, data["e0"]["record"], subset_id)
 
-    log("step 1: the E4 outputs")
+    logger.info("step 1: the E4 outputs")
     runs = load_runs(decl, repo_root, derived_root, subset_id)
     rows = assemble(runs, data["e0"]["pairs"], data["main"], k_labels(decl))
-    log("step 1: %d rows, nothing missing" % len(rows))
+    logger.info("step 1: %d rows, nothing missing", len(rows))
 
     ks = false_accept_pairs(rows, levels)
-    log("the ridge period of %d pairs with a false accept" % len(ks))
+    logger.info("the ridge period of %d pairs with a false accept", len(ks))
     periods = ridge_periods(ks, data["e0"]["pairs"], data["images"], data["res"]["subset_dir"])
-    log("the cells")
+    logger.info("the cells")
     cs = cascades.cells(rows, levels, periods, fingers, idx)
     ex = exhaustive_cells(rows, fingers, idx)
     result = {"label": ("the cascade from the recorded E4 outputs"
@@ -418,5 +421,5 @@ def run(repo_root, derived_root, subset_id, log=print):
         else:
             os.makedirs(d, exist_ok=True)
             runfiles.write_json(path, tracked)
-    log("%s: %s" % (outcome_, out))
+    logger.info("%s: %s", outcome_, out)
     return outcome_, out, record, path

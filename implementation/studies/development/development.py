@@ -26,6 +26,7 @@ import csv
 import datetime
 import gzip
 import json
+import logging
 import math
 import os
 import time
@@ -36,6 +37,8 @@ from implementation.common import corpus, declarations, matching, pool, rigid, r
 from implementation.descriptor import baseline, descriptor, filters, perturb, trial, truth
 from implementation.extraction import extraction, templates
 from implementation.studies.development import diagnosis
+
+logger = logging.getLogger(__name__)
 
 MODULE = "implementation/studies/development/development.py"
 MODULES = (
@@ -539,14 +542,14 @@ def check_grid(grid_rows, rows, published):
 
 
 # ------------------------------------------------------------ the run
-def run(repo_root, subset_id, derived_root, log=print):
+def run(repo_root, subset_id, derived_root):
     if subset_id not in SUBSETS:
         raise ValueError("%s: Part A runs on %s only (Brief RECS-4)"
                          % (subset_id, ", ".join(SUBSETS)))
     started = time.time()
     decl, decl_ref = declarations.read(repo_root, E1_DECLARATION)
     res = matching.resolve(repo_root, subset_id)
-    log("verifying the manifests")
+    logger.info("verifying the manifests")
     verified = matching.verify_manifests_first(
         repo_root, os.path.dirname(os.path.dirname(res["subset_dir"])))
     expected = res["checksum_list"].pop("expected")
@@ -585,7 +588,7 @@ def run(repo_root, subset_id, derived_root, log=print):
     impostor_index = matching.read_index(res["index"]["MFA"]["path"])
     impostors = [tuple(p) for p in impostor_index if expected[p[0]] != expected[p[1]]]
 
-    log("A0")
+    logger.info("A0")
     answers, stops = a0(derived_root, decl, lev_rec)
     prm = trial.params(decl)
     variants = [tuple(v) for v in decl["scope"]["variants"]]
@@ -599,7 +602,7 @@ def run(repo_root, subset_id, derived_root, log=print):
     idx = stats.draws(decl["random"]["seed"], decl["random"]["streams"]["bootstrap"], fingers)
     main = [k for k, rec in enumerate(e0["pairs"]) if rec.get("main_set")]
 
-    log("rebuilding the E1 rotation copies above the angle tolerance")
+    logger.info("rebuilding the E1 rotation copies above the angle tolerance")
     decl_copies = dict(decl, levels=dict(decl["levels"], joint_rows=lev_rec["pairs"]))
     rotations = rotation_copies(images, names, decl_copies, prm[0])
     _JOB.clear()
@@ -610,7 +613,7 @@ def run(repo_root, subset_id, derived_root, log=print):
     e_top, e_wrong = {}, {}
     imp_rows, rot_rows, rot_tops, rot_alls = [], [], [], []
     try:
-        log("%d main-set pairs: A1, A2, A4, A5 e and f" % len(main))
+        logger.info("%d main-set pairs: A1, A2, A4, A5 e and f", len(main))
         for k, out in zip(main, pool.run(main, _genuine_task, SERIAL_VAR)):
             rows.extend(out["rows"])
             place.extend(out["place"])
@@ -621,11 +624,11 @@ def run(repo_root, subset_id, derived_root, log=print):
                 e_top[(k, e, oracle)] = v
             for (e, oracle), v in out["e_wrong"].items():
                 e_wrong[(k, e, oracle)] = v
-        log("%d impostor pairs: A3" % len(impostors))
+        logger.info("%d impostor pairs: A3", len(impostors))
         for out in pool.run(list(range(len(impostors))), _impostor_task, SERIAL_VAR):
             imp_rows.extend(out)
         tasks = [(n, e) for n in names for e in templates.EXTRACTORS]
-        log("%d rotation tasks: A5 a to d" % len(tasks))
+        logger.info("%d rotation tasks: A5 a to d", len(tasks))
         for r, t, a_ in pool.run(tasks, _rotation_task, SERIAL_VAR):
             rot_rows.extend(r)
             rot_tops.extend(t)
@@ -633,7 +636,7 @@ def run(repo_root, subset_id, derived_root, log=print):
     finally:
         _JOB.clear()
 
-    log("checks")
+    logger.info("checks")
     trials = trial.read_trials(os.path.join(e1_dir, "trials.csv.gz"))
     step6 = _read_csv_gz(os.path.join(real_dir, "rows.csv.gz"))
     checks = {"step6_rows_differ": check_step6(rows, step6),
@@ -646,7 +649,7 @@ def run(repo_root, subset_id, derived_root, log=print):
         if n:
             stops.append("%s: %d" % (name, n))
 
-    log("statistics")
+    logger.info("statistics")
     model_rows = [r for r in rows if not r["oracle"] and (r["region"],
                                                           r["angle"]) == filters.MODEL]
     a2 = a2_tables(base_rows, model_rows, fingers, idx)
@@ -718,7 +721,7 @@ def run(repo_root, subset_id, derived_root, log=print):
     runfiles.write_json(os.path.join(partial, "record.json"), record)
     outcome = runfiles.settle(out, partial)
     tracked = write_tracked(repo_root, subset_id, record, decl_ref, len(main), len(impostors))
-    log("%s: %s" % (outcome, out))
+    logger.info("%s: %s", outcome, out)
     return outcome, out, record, tracked
 
 

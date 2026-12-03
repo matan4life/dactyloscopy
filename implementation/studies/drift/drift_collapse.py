@@ -25,6 +25,7 @@ Outputs: `derived/recs/drift-collapse/fvc2002_DB1_B/` and
 """
 import datetime
 import json
+import logging
 import math
 import os
 import time
@@ -35,6 +36,8 @@ import numpy as np
 from implementation.common import corpus, declarations, matching, runfiles
 from implementation.extraction import extraction, templates
 from implementation.studies.drift import drift
+
+logger = logging.getLogger(__name__)
 
 MODULE = "implementation/studies/drift/drift_collapse.py"
 NO_DECLARATION = ("none: a measurement after the result; the sources, the seed and the "
@@ -152,11 +155,11 @@ def spread(cells, key):
     return out
 
 
-def run(repo_root, derived_root, log=print):
+def run(repo_root, derived_root):
     started = time.time()
     decl, decl_ref = declarations.read(repo_root, drift.TUNED_DECLARATION)
     res = matching.resolve(repo_root, SUBSET)
-    log("verifying the manifests")
+    logger.info("verifying the manifests")
     verified = matching.verify_manifests_first(
         repo_root, os.path.dirname(os.path.dirname(res["subset_dir"])))
     record_path = os.path.join(repo_root, SOURCE[0])
@@ -169,7 +172,7 @@ def run(repo_root, derived_root, log=print):
     comps = runfiles.read_csv_gz(os.path.join(derived_root, "recs", SOURCE[1], tag, SOURCE[2]),
                                  sha)
     rows = rows_of(comps)
-    log("%d comparisons" % len(rows))
+    logger.info("%d comparisons", len(rows))
     cells = curves(rows)
     result = {"label": "the collapse check of link 3, after the result, on fvc2002/DB1_B; "
                        "nothing fitted",
@@ -218,5 +221,5 @@ def run(repo_root, derived_root, log=print):
     else:
         os.makedirs(d, exist_ok=True)
         runfiles.write_json(path, tracked)
-    log("%s: %s" % (outcome, out))
+    logger.info("%s: %s", outcome, out)
     return outcome, out, record, path

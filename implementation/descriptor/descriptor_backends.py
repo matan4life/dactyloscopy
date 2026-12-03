@@ -14,6 +14,7 @@ whole, every float bit for bit (by `repr`).
 
 The output goes to `derived/recs/descriptor-backends/<subset>/record.json`.
 """
+import logging
 import os
 import time
 
@@ -22,6 +23,8 @@ import numpy as np
 from implementation.common import corpus, matching, pool, runfiles
 from implementation.descriptor import descriptor, descriptor_numpy
 from implementation.extraction import extraction, templates
+
+logger = logging.getLogger(__name__)
 
 MODULE = "implementation/descriptor/descriptor_backends.py"
 MODULES = tuple("implementation/descriptor/%s.py" % m for m in (
@@ -76,7 +79,7 @@ def _one(task):
     return compare(images[a][e]["all"], images[b][e]["all"], region, angle, PARAMETERS)
 
 
-def run(repo_root, subset_id, derived_root, log=print):
+def run(repo_root, subset_id, derived_root):
     if subset_id not in SUBSETS:
         raise ValueError("%s: the backend check runs on %s only (owner decision "
                          "of 2026-12-01)" % (subset_id, ", ".join(SUBSETS)))
@@ -92,8 +95,8 @@ def run(repo_root, subset_id, derived_root, log=print):
     genuine = [p for p in matching.read_index(res["index"]["MFR"]["path"])
                if expected[p[0]] != expected[p[1]]]
     impostor = matching.read_index(res["index"]["MFA"]["path"])
-    log("%s: %d genuine and %d impostor pairs, %d variants, both extractors"
-        % (subset_id, len(genuine), len(impostor), len(VARIANTS)))
+    logger.info("%s: %d genuine and %d impostor pairs, %d variants, both extractors", subset_id,
+                len(genuine), len(impostor), len(VARIANTS))
     passes = []
     for kind, todo in (("genuine", genuine), ("impostor", impostor)):
         t0 = time.time()
@@ -112,7 +115,7 @@ def run(repo_root, subset_id, derived_root, log=print):
             _JOB.clear()
         passes.append({"pairs": kind, "comparisons": len(tasks), "differ": len(differ),
                        "examples": differ[:EXAMPLES], "seconds": time.time() - t0})
-        log("%s pairs: %d comparisons, %d differ" % (kind, len(tasks), len(differ)))
+        logger.info("%s pairs: %d comparisons, %d differ", kind, len(tasks), len(differ))
     code, provisional = extraction.provenance()
     code["modules"] = {m: corpus.sha256_of(os.path.join(repo_root, m)) for m in MODULES}
     code["descriptor_kernel"] = descriptor.info()

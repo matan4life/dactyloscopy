@@ -15,6 +15,7 @@ Outputs: `derived/recs/e1/<subset>/` and `runs/<date>-<subset>-E1-<rev7>/results
 import csv
 import datetime
 import json
+import logging
 import math
 import os
 import time
@@ -24,6 +25,8 @@ import numpy as np
 from implementation.common import corpus, declarations, matching, pool, runfiles, stats
 from implementation.descriptor import descriptor, perturb, trial
 from implementation.extraction import extraction, templates
+
+logger = logging.getLogger(__name__)
 
 DECLARATION = "experiments/E1-known-transforms.toml"
 MODULE = "implementation/studies/e1/e1.py"
@@ -305,13 +308,13 @@ def run_id(subset_id, revision):
 
 
 # ------------------------------------------------------------ the run
-def run(repo_root, subset_id, derived_root, log=print):
+def run(repo_root, subset_id, derived_root):
     if subset_id not in SUBSETS:
         raise ValueError("%s: E1 runs on %s only (Brief RECS-3)" % (subset_id, ", ".join(SUBSETS)))
     started = time.time()
     decl, decl_ref = declarations.read(repo_root, DECLARATION)
     res = matching.resolve(repo_root, subset_id)
-    log("verifying the manifests")
+    logger.info("verifying the manifests")
     verified = matching.verify_manifests_first(
         repo_root, os.path.dirname(os.path.dirname(res["subset_dir"])))
     expected = res["checksum_list"].pop("expected")
@@ -335,7 +338,7 @@ def run(repo_root, subset_id, derived_root, log=print):
     variants = [tuple(v) for v in decl["scope"]["variants"]]
     thr = float(decl["descriptor"]["match_ratio_threshold"])
 
-    log("drawing the copies")
+    logger.info("drawing the copies")
     describe_a, centres = {}, {}
     for name in names:
         for e in templates.EXTRACTORS:
@@ -354,15 +357,15 @@ def run(repo_root, subset_id, derived_root, log=print):
         t0 = time.time()
         results.append(trial.task(tasks[0]))
         estimate = (time.time() - t0) * len(tasks) / pool.cpus() / 3600.0
-        log("first task: %.1f s; estimate %.2f h on %d workers"
-            % (time.time() - t0, estimate, pool.cpus()))
+        logger.info("first task: %.1f s; estimate %.2f h on %d workers", time.time() - t0,
+                    estimate, pool.cpus())
         if estimate > float(decl["stop"]["hours"]):
             stops.append("the estimate, %.2f h, exceeds %.0f h" % (estimate, decl["stop"]["hours"]))
         else:
             for k, out in enumerate(pool.run(tasks[1:], trial.task, SERIAL_VAR)):
                 results.append(out)
                 if (k + 2) % 20 == 0:
-                    log("%d of %d tasks" % (k + 2, len(tasks)))
+                    logger.info("%d of %d tasks", k + 2, len(tasks))
     finally:
         trial.JOB.clear()
     rows, trues = [], []
@@ -371,7 +374,7 @@ def run(repo_root, subset_id, derived_root, log=print):
             for x in t:
                 trues.append(dict(x, trial=len(rows)))
             rows.append(r)
-    log("%d trials" % len(rows))
+    logger.info("%d trials", len(rows))
 
     # gates
     ident = _sel(rows, condition="identity")
@@ -436,7 +439,7 @@ def run(repo_root, subset_id, derived_root, log=print):
     runfiles.write_json(os.path.join(partial, "record.json"), record)
     outcome = runfiles.settle(out, partial)
     tracked = write_tracked(repo_root, subset_id, record, decl_ref)
-    log("%s: %s" % (outcome, out))
+    logger.info("%s: %s", outcome, out)
     return outcome, out, record, tracked
 
 

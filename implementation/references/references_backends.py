@@ -13,6 +13,7 @@ and the tolerances from the E0 record of the subset.
 The output goes to `derived/recs/reference-backends/<subset>/record.json`.
 """
 import json
+import logging
 import os
 import time
 
@@ -21,6 +22,8 @@ from implementation.common import corpus, matching, pool, runfiles
 from implementation.extraction import extraction, templates
 from implementation.references import references
 from implementation.descriptor.descriptor_backends import _canon
+
+logger = logging.getLogger(__name__)
 
 MODULE = "implementation/references/references_backends.py"
 MODULES = tuple("implementation/references/%s.py" % m for m in (
@@ -64,7 +67,7 @@ def _one(task):
                    _JOB["levels"], e, _JOB["tol"][e])
 
 
-def run(repo_root, subset_id, derived_root, log=print):
+def run(repo_root, subset_id, derived_root):
     if subset_id not in SUBSETS:
         raise ValueError("%s: the backend check runs on %s only" % (subset_id, ", ".join(SUBSETS)))
     started = time.time()
@@ -86,8 +89,8 @@ def run(repo_root, subset_id, derived_root, log=print):
     got = e0["record"]["result"]["tolerance"]
     tol = {e: (float(got[e]["position_px"]), float(got[e]["direction_deg"]))
            for e in templates.EXTRACTORS}
-    log("%s: %d genuine and %d impostor pairs, both extractors"
-        % (subset_id, len(genuine), len(impostor)))
+    logger.info("%s: %d genuine and %d impostor pairs, both extractors", subset_id, len(genuine),
+                len(impostor))
     passes = []
     for kind, todo in (("genuine", genuine), ("impostor", impostor)):
         t0 = time.time()
@@ -104,7 +107,7 @@ def run(repo_root, subset_id, derived_root, log=print):
             _JOB.clear()
         passes.append({"pairs": kind, "comparisons": len(tasks), "differ": len(differ),
                        "examples": differ[:EXAMPLES], "seconds": time.time() - t0})
-        log("%s pairs: %d comparisons, %d differ" % (kind, len(tasks), len(differ)))
+        logger.info("%s pairs: %d comparisons, %d differ", kind, len(tasks), len(differ))
     code, provisional = extraction.provenance()
     code["modules"] = {m: corpus.sha256_of(os.path.join(repo_root, m)) for m in MODULES}
     code["references_kernel"] = references.info()

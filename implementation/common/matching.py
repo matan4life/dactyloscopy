@@ -31,6 +31,7 @@ written to scratch and deleted, and what comes back is file names, labels,
 integer scores and a minutia count per image, never a position.
 """
 import json
+import logging
 import os
 import subprocess
 
@@ -39,6 +40,8 @@ from PIL import Image
 
 from implementation.common import corpus, manifest_verify, pool
 from implementation.extraction import iso_xyt
+
+logger = logging.getLogger(__name__)
 
 WORK = os.environ.get("INV017_WORK", "/tmp/inv017")
 
@@ -414,22 +417,21 @@ def measure(repo_root, subset_id, work=None, extractor="mindtct",
     res = resolve(repo_root, subset_id, extractor)
     verified = verify_manifests_first(
         repo_root, os.path.dirname(os.path.dirname(res["subset_dir"])))
-    print("  manifests verified: %s" % ", ".join(
+    logger.info("  manifests verified: %s", ", ".join(
         "%s %d/%d" % (k.replace(".json", ""), v["checked"], v["total"])
-        for k, v in verified.items()), flush=True)
+        for k, v in verified.items()))
     metrics = metric_definitions(repo_root)
     digests = check_binaries(res["tools"])
 
     genuine = read_index(res["index"]["MFR"]["path"])
     impostor = read_index(res["index"]["MFA"]["path"])
     names = sorted({n for pr in genuine + impostor for n in pr})
-    print("%s: %d genuine and %d impostor pairs over %d images"
-          % (subset_id, len(genuine), len(impostor), len(names)), flush=True)
+    logger.info("%s: %d genuine and %d impostor pairs over %d images", subset_id, len(genuine),
+                len(impostor), len(names))
 
     corpus.verify_images(res, names)
     res["checksum_list"].pop("expected")
-    print("  %d images verified against %s"
-          % (len(names), res["checksum_list"]["path"]), flush=True)
+    logger.info("  %d images verified against %s", len(names), res["checksum_list"]["path"])
 
     _JOB.clear()
     _JOB.update({"subset_dir": res["subset_dir"], "extractor": extractor,
@@ -442,16 +444,14 @@ def measure(repo_root, subset_id, work=None, extractor="mindtct",
         xyt[out["name"]] = out["xyt"]
         if out["refused"]:
             refusals[out["name"]] = out["refused"]
-    print("  extracted %d templates with %s, %d refused"
-          % (len(xyt), extractor, len(refusals)), flush=True)
+    logger.info("  extracted %d templates with %s, %d refused", len(xyt), extractor, len(refusals))
     _JOB["xyt"] = xyt
 
     tasks = genuine + impostor
     scored = list(pool.run(tasks, _score_work, "INV017_SERIAL"))
     scores = [sc for sc, _ in scored]
     stderr = {k: err for k, (_, err) in enumerate(scored) if err}
-    print("  scored %d pairs, %d with output on stderr"
-          % (len(scores), len(stderr)), flush=True)
+    logger.info("  scored %d pairs, %d with output on stderr", len(scores), len(stderr))
     del _JOB["xyt"]
 
     g_scores = scores[:len(genuine)]

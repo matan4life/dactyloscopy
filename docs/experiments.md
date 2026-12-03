@@ -23,6 +23,19 @@ run experiments. The rules of an experiment are in its declaration under
 - Work that runs in parallel uses `pool.run`. Results arrive in task order.
   A draw from a random generator happens in the parent process.
 
+## The command line
+
+- A target runs `python3 -m implementation.<slice> <command> [arguments]`.
+  The `__main__.py` of the slice lists its commands; `common/cli.py` parses
+  the command line, reads `$LABDATA` and runs the command.
+- An argument names a subset, an extractor or a step of a declaration. A
+  parameter of an experiment lives in its declaration, never in a flag.
+- The progress log goes to stderr through `logging`. It is not a record. The
+  end of a run goes to stdout: the stop conditions, `provisional`, the tracked
+  file and the outcome.
+- Exit 0 on success; 1 on a stop condition or when the result differs from
+  the kept one; 2 on usage. `ground-truth` exits 3 on a stop condition.
+
 ## `make extract`
 
 - Code: `implementation/extraction/extraction.py`.

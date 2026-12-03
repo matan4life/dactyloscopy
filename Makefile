@@ -204,7 +204,7 @@ gt-backends: ## Compare the Rust and numpy searches of the E0 run of SUBSET
 	  exit 1; \
 	fi
 	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
-	  $(PROVENANCE) "$(IMAGE)" python3 -m implementation.alignment "$(SUBSET)"
+	  $(PROVENANCE) "$(IMAGE)" python3 -m implementation.alignment backends "$(SUBSET)"
 
 descriptor-backends: ## Compare the Rust descriptor with its numpy check on fvc2002/DB1_B
 	@if [ -z "$(LABDATA)" ]; then \
@@ -216,7 +216,7 @@ descriptor-backends: ## Compare the Rust descriptor with its numpy check on fvc2
 	  exit 1; \
 	fi
 	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
-	  $(PROVENANCE) "$(IMAGE)" python3 -m implementation.descriptor fvc2002/DB1_B
+	  $(PROVENANCE) "$(IMAGE)" python3 -m implementation.descriptor backends fvc2002/DB1_B
 
 descriptor-pilot: ## Time the descriptor on fvc2002/DB1_B and estimate the loads to come
 	@if [ -z "$(LABDATA)" ]; then \
@@ -372,7 +372,7 @@ cascade: ## The cascade of experiments/CASCADE-DB1A.toml on fvc2002/DB1_A, once
 	  exit 1; \
 	fi
 	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
-	  $(PROVENANCE) "$(IMAGE)" python3 -m implementation.studies.cascade fvc2002/DB1_A
+	  $(PROVENANCE) "$(IMAGE)" python3 -m implementation.studies.cascade run fvc2002/DB1_A
 
 cascade-check: ## Check the code of the cascade on fvc2002/DB1_B; no tracked file
 	@if [ -z "$(LABDATA)" ]; then \
@@ -384,7 +384,7 @@ cascade-check: ## Check the code of the cascade on fvc2002/DB1_B; no tracked fil
 	  exit 1; \
 	fi
 	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
-	  $(PROVENANCE) "$(IMAGE)" python3 -m implementation.studies.cascade fvc2002/DB1_B
+	  $(PROVENANCE) "$(IMAGE)" python3 -m implementation.studies.cascade run fvc2002/DB1_B
 
 reference-backends: ## Compare the Rust reference kernels with their numpy references on fvc2002/DB1_B
 	@if [ -z "$(LABDATA)" ]; then \
@@ -396,7 +396,7 @@ reference-backends: ## Compare the Rust reference kernels with their numpy refer
 	  exit 1; \
 	fi
 	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
-	  $(PROVENANCE) "$(IMAGE)" python3 -m implementation.references fvc2002/DB1_B
+	  $(PROVENANCE) "$(IMAGE)" python3 -m implementation.references backends fvc2002/DB1_B
 
 references-step0: ## Step 0 of Brief RECS-6 on fvc2002/DB1_B: choose c and m
 	@if [ -z "$(LABDATA)" ]; then \

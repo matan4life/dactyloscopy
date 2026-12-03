@@ -30,6 +30,7 @@ Outputs: `derived/recs/drift-decompose/fvc2002_DB1_B/` and
 """
 import datetime
 import json
+import logging
 import math
 import os
 import time
@@ -39,6 +40,8 @@ import numpy as np
 from implementation.common import corpus, declarations, matching, runfiles
 from implementation.extraction import extraction, templates
 from implementation.studies.drift import drift
+
+logger = logging.getLogger(__name__)
 
 MODULE = "implementation/studies/drift/drift_decompose.py"
 NO_DECLARATION = ("none: a measurement after the result; the sources, the seed and the "
@@ -216,11 +219,11 @@ def spread(cells):
 
 
 # ------------------------------------------------------------ run
-def run(repo_root, derived_root, log=print):
+def run(repo_root, derived_root):
     started = time.time()
     decl, decl_ref = declarations.read(repo_root, drift.TUNED_DECLARATION)
     res = matching.resolve(repo_root, SUBSET)
-    log("verifying the manifests")
+    logger.info("verifying the manifests")
     verified = matching.verify_manifests_first(
         repo_root, os.path.dirname(os.path.dirname(res["subset_dir"])))
     record_path = os.path.join(repo_root, SOURCE[0])
@@ -232,7 +235,7 @@ def run(repo_root, derived_root, log=print):
     tag = SUBSET.replace("/", "_")
     comps = runfiles.read_csv_gz(os.path.join(derived_root, "recs", SOURCE[1], tag, SOURCE[2]),
                                  sha)
-    log("%d comparisons" % len(comps))
+    logger.info("%d comparisons", len(comps))
     rows = [one(r) for r in comps]
     cells = tables(rows)
     result = {"label": "the decomposition of the model of link 3, after the result, on "
@@ -278,5 +281,5 @@ def run(repo_root, derived_root, log=print):
     else:
         os.makedirs(d, exist_ok=True)
         runfiles.write_json(path, tracked)
-    log("%s: %s" % (outcome, out))
+    logger.info("%s: %s", outcome, out)
     return outcome, out, record, path

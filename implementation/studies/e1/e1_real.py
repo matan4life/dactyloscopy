@@ -16,6 +16,7 @@ Outputs: `derived/recs/e1-real/<subset>/` and
 """
 import datetime
 import json
+import logging
 import os
 import time
 
@@ -25,6 +26,8 @@ from implementation.common import corpus, declarations, matching, pool, rigid, r
 from implementation.descriptor import descriptor, trial, truth
 from implementation.extraction import extraction, templates
 from implementation.studies.e1 import e1
+
+logger = logging.getLogger(__name__)
 
 MODULE = "implementation/studies/e1/e1_real.py"
 MODULES = ("implementation/descriptor/descriptor.py", "implementation/studies/e1/e1.py", MODULE)
@@ -106,13 +109,13 @@ def p7(rows, joint, fingers, idx):
             "holds": lo <= 0.0}
 
 
-def run(repo_root, subset_id, derived_root, log=print):
+def run(repo_root, subset_id, derived_root):
     if subset_id not in SUBSETS:
         raise ValueError("%s: E1 runs on %s only (Brief RECS-3)" % (subset_id, ", ".join(SUBSETS)))
     started = time.time()
     decl, decl_ref = declarations.read(repo_root, e1.DECLARATION)
     res = matching.resolve(repo_root, subset_id)
-    log("verifying the manifests")
+    logger.info("verifying the manifests")
     verified = matching.verify_manifests_first(
         repo_root, os.path.dirname(os.path.dirname(res["subset_dir"])))
     expected = res["checksum_list"].pop("expected")
@@ -164,7 +167,7 @@ def run(repo_root, subset_id, derived_root, log=print):
                           "main_set": bool(e0["pairs"][k].get("main_set")), **dr})
     finally:
         _JOB.clear()
-    log("%d pairs with a ground truth, %d rows" % (len(ks), len(rows)))
+    logger.info("%d pairs with a ground truth, %d rows", len(ks), len(rows))
 
     stops = []
     tol = e0["record"]["result"]["tolerance"]
@@ -245,7 +248,7 @@ def run(repo_root, subset_id, derived_root, log=print):
     runfiles.write_json(os.path.join(partial, "record.json"), record)
     outcome = runfiles.settle(out, partial)
     tracked = write_tracked(repo_root, subset_id, record, decl_ref)
-    log("%s: %s" % (outcome, out))
+    logger.info("%s: %s", outcome, out)
     return outcome, out, record, tracked
 
 

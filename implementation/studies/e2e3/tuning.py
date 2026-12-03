@@ -18,6 +18,7 @@ import csv
 import datetime
 import gzip
 import hashlib
+import logging
 import os
 import time
 
@@ -27,6 +28,8 @@ from implementation.common import corpus, declarations, pool, runfiles, stats
 from implementation.descriptor import descriptor, filters, trial, truth
 from implementation.extraction import extraction, templates
 from implementation.studies.e2e3 import e2e3
+
+logger = logging.getLogger(__name__)
 
 MODULE = "implementation/studies/e2e3/tuning.py"
 MODULES = (
@@ -156,7 +159,7 @@ def check_part_a(rows, grid_rows):
     return len(common), compared, differ
 
 
-def run(repo_root, derived_root, log=print):
+def run(repo_root, derived_root):
     started = time.time()
     decl, decl_ref = declarations.read(repo_root, e2e3.DECLARATION)
     step0 = decl["step0"]
@@ -165,7 +168,7 @@ def run(repo_root, derived_root, log=print):
     sources = declarations.check_sources(decl, repo_root, derived_root, SOURCES)
     lev = declarations.read_source(decl, repo_root, derived_root, "levels_record")
     dev = declarations.read_source(decl, repo_root, derived_root, "development_record")
-    data = templates.load_subset(repo_root, derived_root, SUBSET, decl, log)
+    data = templates.load_subset(repo_root, derived_root, SUBSET, decl)
     e0, fingers = data["e0"], data["fingers"]
     sd = trial.s_d(lev)
     setting_list = settings(step0, sd)
@@ -177,13 +180,13 @@ def run(repo_root, derived_root, log=print):
                 sides=list(step0["square_side_px"]), settings=setting_list)
     rows = []
     try:
-        log("%d main-set pairs x %d settings" % (len(main), len(setting_list)))
+        logger.info("%d main-set pairs x %d settings", len(main), len(setting_list))
         for out in pool.run(main, _task, SERIAL_VAR):
             rows.extend(out)
     finally:
         _JOB.clear()
 
-    log("checks")
+    logger.info("checks")
     stops = []
     dev_dir = declarations.source_path(repo_root, derived_root,
                                        os.path.dirname(decl["sources"]["development_record"]))
@@ -195,7 +198,7 @@ def run(repo_root, derived_root, log=print):
     if not n_set or n_diff:
         stops.append("Part A grid: %d settings, %d of %d rows differ" % (n_set, n_diff, n_rows))
 
-    log("statistics")
+    logger.info("statistics")
     cells = tables(rows, setting_list, fingers, idx)
     chosen = choose(cells)
     key = (chosen["side_px"], chosen["sigma1_factor"], chosen["sigma1_px"], chosen["sigma2_deg"])
@@ -232,7 +235,7 @@ def run(repo_root, derived_root, log=print):
     runfiles.write_json(os.path.join(partial, "record.json"), record)
     outcome = runfiles.settle(out, partial)
     tracked = write_tracked(repo_root, record, len(main))
-    log("%s: %s" % (outcome, out))
+    logger.info("%s: %s", outcome, out)
     return outcome, out, record, tracked
 
 

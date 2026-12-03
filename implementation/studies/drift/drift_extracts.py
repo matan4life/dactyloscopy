@@ -15,6 +15,7 @@ Outputs: `derived/recs/drift-extracts/fvc2002_DB1_B/record.json` and
 `runs/<date>-fvc2002_DB1_B-drift-extracts-<rev7>/results.json`.
 """
 import datetime
+import logging
 import math
 import os
 import time
@@ -24,6 +25,8 @@ import numpy as np
 from implementation.common import corpus, declarations, matching, runfiles, stats
 from implementation.extraction import extraction, templates
 from implementation.studies.drift import drift
+
+logger = logging.getLogger(__name__)
 
 MODULE = "implementation/studies/drift/drift_extracts.py"
 NO_DECLARATION = ("none: a measurement after the result; the sources, the seed and the "
@@ -113,19 +116,19 @@ def natural_bins(rows, terms):
     return out
 
 
-def run(repo_root, derived_root, log=print):
+def run(repo_root, derived_root):
     started = time.time()
     decl, decl_ref = declarations.read(repo_root, drift.TUNED_DECLARATION)
     stat = decl["statistics"]
     res = matching.resolve(repo_root, SUBSET)
-    log("verifying the manifests")
+    logger.info("verifying the manifests")
     verified = matching.verify_manifests_first(
         repo_root, os.path.dirname(os.path.dirname(res["subset_dir"])))
     rows, digests, records = read_sources(repo_root, derived_root)
     comps, terms = rows["controlled"], rows["terms"]
     fingers = sorted({r["finger"] for r in comps}, key=int)
     idx = stats.draws(stat["seed"], stat["streams"]["bootstrap"], fingers)
-    log("%d comparisons and %d terms rows read" % (len(comps), len(terms)))
+    logger.info("%d comparisons and %d terms rows read", len(comps), len(terms))
     result = {"label": "two extracts from the recorded runs of Brief RECS-7; no new computation "
                        "of the descriptor or the drift",
               "setting": SETTING, "by_direction": by_direction(comps, fingers, idx),
@@ -164,5 +167,5 @@ def run(repo_root, derived_root, log=print):
     else:
         os.makedirs(d, exist_ok=True)
         runfiles.write_json(path, tracked)
-    log("%s: %s" % (outcome, out))
+    logger.info("%s: %s", outcome, out)
     return outcome, out, record, path

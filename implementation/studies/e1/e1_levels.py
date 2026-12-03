@@ -20,12 +20,15 @@ The output goes to `derived/recs/e1-levels/<subset>/record.json`.
 """
 import datetime
 import json
+import logging
 import os
 
 import numpy as np
 
 from implementation.common import corpus, matching, rigid, runfiles
 from implementation.extraction import extraction, templates
+
+logger = logging.getLogger(__name__)
 
 MODULE = "implementation/studies/e1/e1_levels.py"
 SUBSETS = ("fvc2002/DB1_B",)
@@ -131,12 +134,12 @@ def settle(out, record):
     return outcome
 
 
-def run(repo_root, subset_id, derived_root, log=print):
+def run(repo_root, subset_id, derived_root):
     if subset_id not in SUBSETS:
         raise ValueError("%s: step 1 of E1 reads %s only (Brief RECS-3)"
                          % (subset_id, ", ".join(SUBSETS)))
     res = matching.resolve(repo_root, subset_id)
-    log("verifying the manifests")
+    logger.info("verifying the manifests")
     verified = matching.verify_manifests_first(
         repo_root, os.path.dirname(os.path.dirname(res["subset_dir"])))
     expected = res["checksum_list"].pop("expected")
@@ -159,7 +162,7 @@ def run(repo_root, subset_id, derived_root, log=print):
     w = result["measuring_pass"]["widths"]
     lev = levels(rows, w["position_sigma_px"],
                  {e: w["direction"][e]["sigma_deg"] for e in templates.EXTRACTORS})
-    log("%s: %d main-set pairs" % (subset_id, len(rows)))
+    logger.info("%s: %d main-set pairs", subset_id, len(rows))
 
     code, provisional = extraction.provenance()
     code["modules"] = {m: corpus.sha256_of(os.path.join(repo_root, m)) for m in (MODULE,)}

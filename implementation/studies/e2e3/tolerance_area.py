@@ -31,6 +31,7 @@ import datetime
 import gzip
 import hashlib
 import json
+import logging
 import os
 import time
 
@@ -41,6 +42,8 @@ from implementation.descriptor import descriptor, truth
 from implementation.extraction import extraction, templates
 from implementation.studies.e2e3 import e2e3
 from implementation.studies.e2e3 import tuned
+
+logger = logging.getLogger(__name__)
 
 MODULE = "implementation/studies/e2e3/tolerance_area.py"
 SUBSET = "fvc2002/DB1_B"
@@ -188,17 +191,17 @@ def candidate_table(rows, fingers, idx):
 
 
 # ------------------------------------------------------------ the run
-def run(repo_root, derived_root, log=print):
+def run(repo_root, derived_root):
     started = time.time()
     decl, decl_ref = declarations.read(repo_root, tuned.DECLARATION)
     sources = declarations.check_sources(decl, repo_root, derived_root, ("levels_record",
                                                                   "e0_record_DB1_B"))
-    data = templates.load_subset(repo_root, derived_root, SUBSET, decl, log)
+    data = templates.load_subset(repo_root, derived_root, SUBSET, decl)
     fingers = data["fingers"]
     stat = decl["statistics"]
     idx = stats.draws(stat["seed"], stat["streams"]["bootstrap"], fingers)
 
-    log("1. the grids")
+    logger.info("1. the grids")
     grids, digests, curve = {}, {}, []
     for name, record, path in GRIDS:
         rows, digests[name] = read_grid(repo_root, derived_root, record, path)
@@ -218,7 +221,7 @@ def run(repo_root, derived_root, log=print):
                                   "hit20_iso_extract": c["hit20"]["iso-extract"],
                                   "hit20_mean": c["hit20_mean"], "on_plateau": c["on_plateau"]})
 
-    log("2. random candidates")
+    logger.info("2. random candidates")
     with open(os.path.join(repo_root, GRIDS[2][1]), encoding="utf-8") as fp:
         step0 = json.load(fp)["result"]
     sd = step0["s_d_px"]
@@ -280,5 +283,5 @@ def run(repo_root, derived_root, log=print):
     else:
         os.makedirs(d, exist_ok=True)
         runfiles.write_json(path, tracked)
-    log("%s: %s" % (outcome, out))
+    logger.info("%s: %s", outcome, out)
     return outcome, out, record, path

@@ -17,6 +17,7 @@ compared `result`.
 """
 import datetime
 import json
+import logging
 import os
 import time
 
@@ -28,6 +29,8 @@ from implementation.descriptor import baseline, descriptor, trial, truth
 from implementation.extraction import extraction, templates
 from implementation.studies.e2e3 import e2e3
 from implementation.studies.e2e3 import e2e3_run as run1
+
+logger = logging.getLogger(__name__)
 
 DECLARATION = "experiments/E2E3-DB1A-tuned.toml"
 MODULE = "implementation/studies/e2e3/tuned.py"
@@ -364,14 +367,14 @@ def _e4_task(k):
     return _e4_rows(k, _JOB["specs"], lambda name: _labels(_JOB["k_list"]))
 
 
-def timing(main, specs, labels_of, log):
+def timing(main, specs, labels_of):
     """Alone, in this process: one warm-up pair, then every main-set pair."""
     _e4_times(main[0], specs, labels_of, [])
     keep = []
     for n, k in enumerate(main):
         _e4_times(k, specs, labels_of, keep)
         if (n + 1) % 500 == 0:
-            log("timing: %d of %d pairs" % (n + 1, len(main)))
+            logger.info("timing: %d of %d pairs", n + 1, len(main))
     return keep
 
 
@@ -403,7 +406,7 @@ def pays_off(cells, med, name, label):
 
 
 # ------------------------------------------------------------ evaluation
-def evaluate(data, S, pre, decl, tol, log):
+def evaluate(data, S, pre, decl, tol):
     """The arms of step 1 on one subset at the settings S: the result, the
     E4 rows and the times."""
     stat = decl["statistics"]
@@ -420,21 +423,21 @@ def evaluate(data, S, pre, decl, tol, log):
                 seed=stat["seed"], e4_stream=stat["streams"]["e4_random"], specs=specs)
     rows, imp_rows, e4_rows, drift, a3 = [], [], [], [], {}
     try:
-        log("genuine pairs")
+        logger.info("genuine pairs")
         for k, out in zip(with_gt, pool.run(with_gt, _genuine_task, SERIAL_VAR)):
             rows.extend(out["rows"])
             if e0["pairs"][k].get("main_set"):
                 drift.append(out["drift"])
                 for key, v in out["a3"].items():
                     a3.setdefault(key, []).extend(v)
-        log("impostor pairs")
+        logger.info("impostor pairs")
         for out in pool.run(list(range(len(data["impostors"]))), _impostor_task, SERIAL_VAR):
             imp_rows.extend(out)
-        log("E4")
+        logger.info("E4")
         for out in pool.run(main, _e4_task, SERIAL_VAR):
             e4_rows.extend(out)
-        log("E4 timing pass")
-        times = timing(main, specs, lambda name: _labels(k_list), log)
+        logger.info("E4 timing pass")
+        times = timing(main, specs, lambda name: _labels(k_list))
     finally:
         _JOB.clear()
     gate = {}
@@ -531,13 +534,13 @@ def choose_prefilter(s_cells, s_med, sides, k_list, per_side):
 
 
 # ------------------------------------------------------------ step 0
-def run_step0(repo_root, derived_root, log=print):
+def run_step0(repo_root, derived_root):
     started = time.time()
     decl, decl_ref = declarations.read(repo_root, DECLARATION)
     step0 = decl["step0"]
     sources = declarations.check_sources(decl, repo_root, derived_root, SOURCES)
     lev = declarations.read_source(decl, repo_root, derived_root, "levels_record")
-    data = templates.load_subset(repo_root, derived_root, SUBSET_B, decl, log)
+    data = templates.load_subset(repo_root, derived_root, SUBSET_B, decl)
     e0, fingers = data["e0"], data["fingers"]
     tol = prefilter.gate_tolerances(decl, e0["record"], TOLERANCES[SUBSET_B])
     sd = trial.s_d(lev)
@@ -552,14 +555,14 @@ def run_step0(repo_root, derived_root, log=print):
                 baseline_settings=bset)
     grid = []
     try:
-        log("the grid: %d pairs, %d variant settings, %d baseline settings"
-            % (len(main), len(vset), len(bset)))
+        logger.info("the grid: %d pairs, %d variant settings, %d baseline settings", len(main),
+                    len(vset), len(bset))
         for out in pool.run(main, _grid_task, SERIAL_VAR):
             grid.extend(out)
     finally:
         _JOB.clear()
 
-    log("the settings")
+    logger.info("the settings")
     vorder = [(s, f, s2) for s, f, _, s2 in vset]
     chosen, cells_all = {}, {}
     for region, angle in variants:
@@ -586,7 +589,7 @@ def run_step0(repo_root, derived_root, log=print):
                 "hit20_mean_of_extractors"]:
             per_side[s] = c
 
-    log("the pre-filter on DB1_B")
+    logger.info("the pre-filter on DB1_B")
     side_specs = {}
     for s in [side_key(x) for x in step0["square_side_px"]]:
         f, s2 = per_side[s]["setting"][1], per_side[s]["setting"][2]
@@ -598,7 +601,7 @@ def run_step0(repo_root, derived_root, log=print):
     try:
         for out in pool.run(main, _e4_task, SERIAL_VAR):
             side_rows.extend(out)
-        side_times = timing(main, side_specs, lambda name: _labels(k_list), log)
+        side_times = timing(main, side_specs, lambda name: _labels(k_list))
     finally:
         _JOB.clear()
     s_cells, _ = cascades.success_cells(side_rows, fingers, idx)
@@ -606,9 +609,9 @@ def run_step0(repo_root, derived_root, log=print):
     pre, options = choose_prefilter(s_cells, s_med, [side_key(x) for x in
                                                      step0["square_side_px"]], k_list, per_side)
 
-    log("the arms of step 1 on DB1_B")
+    logger.info("the arms of step 1 on DB1_B")
     S = settings_from(chosen, sd)
-    res_b, rows_b, imp_b, e4_b, times_b, tm_b = evaluate(data, S, pre, decl, tol, log)
+    res_b, rows_b, imp_b, e4_b, times_b, tm_b = evaluate(data, S, pre, decl, tol)
     preds = stats.predictions_from(res_b["comparisons"])
     e4_pred = ("pays off" if pre is not None and tm_b.get("prefilter_pays_off", {})
                .get("pays_off") else "no prediction")
@@ -641,7 +644,7 @@ def run_step0(repo_root, derived_root, log=print):
                    "impostors.csv.gz": (run1.IMPOSTOR_FIELDS, imp_b),
                    "e4.csv.gz": (run1.E4_FIELDS, e4_b)},
                   {"prefilter_times.csv.gz": (run1.TIME_FIELDS, side_times),
-                   "times.csv.gz": (run1.TIME_FIELDS, times_b)}, started, log, "step 0")
+                   "times.csv.gz": (run1.TIME_FIELDS, times_b)}, started, "step 0")
 
 
 def settings_from(chosen, sd):
@@ -671,19 +674,19 @@ def committed_step0(repo_root, decl_ref, code, strict):
     return found[0]
 
 
-def run_step1(repo_root, derived_root, log=print):
+def run_step1(repo_root, derived_root):
     started = time.time()
     decl, decl_ref = declarations.read(repo_root, DECLARATION)
     code, provisional = extraction.provenance()
     path0, rec0 = committed_step0(repo_root, decl_ref, code, strict=True)
     sources = declarations.check_sources(decl, repo_root, derived_root, SOURCES)
     lev = declarations.read_source(decl, repo_root, derived_root, "levels_record")
-    data = templates.load_subset(repo_root, derived_root, SUBSET_A, decl, log)
+    data = templates.load_subset(repo_root, derived_root, SUBSET_A, decl)
     tol = prefilter.gate_tolerances(decl, data["e0"]["record"], TOLERANCES[SUBSET_A])
     r0, t0 = rec0["result"], rec0["times"]
     S = settings_from(r0["chosen"], r0["s_d_px"])
     pre = t0["prefilter"]
-    res, rows, imp, e4_rows, times, tm = evaluate(data, S, pre, decl, tol, log)
+    res, rows, imp, e4_rows, times, tm = evaluate(data, S, pre, decl, tol)
     preds = {(p["name"], p["extractor"]): p["predicted"] for p in r0["predictions"]}
     checked = stats.check_predictions(preds, res["comparisons"])
     g = {(c["method"], c["oracle"], c["extractor"]): c for c in res["genuine"]}
@@ -709,13 +712,13 @@ def run_step1(repo_root, derived_root, log=print):
                   {"genuine.csv.gz": (run1.GENUINE_FIELDS, rows),
                    "impostors.csv.gz": (run1.IMPOSTOR_FIELDS, imp),
                    "e4.csv.gz": (run1.E4_FIELDS, e4_rows)},
-                  {"times.csv.gz": (run1.TIME_FIELDS, times)}, started, log, "step 1",
+                  {"times.csv.gz": (run1.TIME_FIELDS, times)}, started, "step 1",
                   step0=step0)
 
 
 # ------------------------------------------------------------ outputs
 def _write(repo_root, derived_root, subset, decl_ref, data, code, provisional, sources, result,
-           times, files, time_files, started, log, kind, step0=None):
+           times, files, time_files, started, kind, step0=None):
     code["modules"] = {m: corpus.sha256_of(os.path.join(repo_root, m)) for m in MODULES}
     code["descriptor_kernel"] = descriptor.info()
     code["prefilter_kernel"] = prefilter.info()
@@ -740,7 +743,7 @@ def _write(repo_root, derived_root, subset, decl_ref, data, code, provisional, s
     runfiles.write_json(os.path.join(partial, "record.json"), record)
     outcome = runfiles.settle(out, partial)
     tracked = write_tracked(repo_root, subset, record, kind)
-    log("%s: %s" % (outcome, out))
+    logger.info("%s: %s", outcome, out)
     return outcome, out, record, tracked
 
 

@@ -1,37 +1,22 @@
-"""Compare the Rust kernels of the reference methods with their numpy
-references on fvc2002/DB1_B.
-
-Usage: python3 -m implementation.references fvc2002/DB1_B
-
-Run it through `make reference-backends`. See
-`implementation/references/references_backends.py`. Exit 0 when every output
-agrees; 1 when one differs; 2 on usage.
-"""
-import os
-import sys
-import time
-
+"""The command line of the reference methods. See `implementation/common/cli.py`."""
+from implementation.common import cli
 from implementation.references import references_backends
 
 
-def main(argv):
-    if len(argv) != 2:
-        print(__doc__)
-        return 2
-    labdata = os.environ.get("LABDATA")
-    if not labdata:
-        print("LABDATA is not set.")
-        return 2
-    started = time.time()
+def backends(repo_root, derived_root, subset):
+    """Compare the Rust kernels of the reference methods with their numpy
+    references on fvc2002/DB1_B.
 
-    def log(text):
-        print("[%6.0f s] %s" % (time.time() - started, text), flush=True)
-
-    out, rec = references_backends.run(os.getcwd(), argv[1], os.path.join(labdata, "derived"),
-                                       log=log)
+    Run it through `make reference-backends`. See
+    `implementation/references/references_backends.py`. Exit 0 when every
+    output agrees; 1 when one differs; 2 on usage.
+    """
+    out, rec = references_backends.run(repo_root, subset, derived_root)
     print("%d comparisons, %d differ: %s" % (rec["comparisons"], rec["differ"], out))
     return 1 if rec["differ"] else 0
 
 
+COMMANDS = [cli.Command("backends", backends, ["subset"])]
+
 if __name__ == "__main__":
-    sys.exit(main(sys.argv))
+    cli.main(__package__, __doc__, COMMANDS)

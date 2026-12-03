@@ -1,76 +1,79 @@
-"""Brief RECS-7: the drift terms of one subset, or the controlled
-displacement of the centre on fvc2002/DB1_B.
+"""The command line of Brief RECS-7 and RECS-7B, the drift of the centroid.
+See `implementation/studies/drift/drift.py` and the drift_* modules beside
+it, and `implementation/common/cli.py`.
 
-Usage: python3 -m implementation.studies.drift terms <subset>
-       python3 -m implementation.studies.drift controlled
-       python3 -m implementation.studies.drift extracts
-       python3 -m implementation.studies.drift collapse
-       python3 -m implementation.studies.drift decompose
-       python3 -m implementation.studies.drift controlled-ext
-       python3 -m implementation.studies.drift step1
-       python3 -m implementation.studies.drift checks
-       python3 -m implementation.studies.drift part2 <subset>
-       python3 -m implementation.studies.drift verdicts <subset>
-
-Run it through the make target of the same name: `make drift-terms
-SUBSET=...`, `make drift-controlled`, `make drift-extracts`, `make
-drift-collapse`, `make drift-decompose`, `make drift-controlled-ext`,
-`make drift-step1`, `make drift-checks`, `make drift-part2 SUBSET=...` or
-`make drift-verdicts SUBSET=...`.
-See `implementation/studies/drift/drift.py` and the drift_* modules beside it.
-Exit 0; 1 when the result differs from the kept one; 2 on usage.
+Run each command through the make target of the same name, for example
+`make drift-terms SUBSET=...`. Exit 0; 1 when the result differs from the
+kept one; 2 on usage.
 """
-import os
-import sys
-import time
-
+from implementation.common import cli
 from implementation.studies.drift import (drift, drift_checks, drift_collapse, drift_decompose,
                                           drift_extracts, drift_step1, drift_verdicts)
 
 
-def main(argv):
-    if not (argv[1:] in (["controlled"], ["extracts"], ["collapse"], ["decompose"],
-                          ["controlled-ext"], ["step1"], ["checks"])
-            or (len(argv) == 3 and argv[1] in ("terms", "part2", "verdicts"))):
-        print(__doc__)
-        return 2
-    labdata = os.environ.get("LABDATA")
-    if not labdata:
-        print("LABDATA is not set.")
-        return 2
-    started = time.time()
+def terms(repo_root, derived_root, subset):
+    """Part 1: the drift terms of one subset."""
+    return cli.finish(*drift.run_terms(repo_root, derived_root, subset))
 
-    def log(text):
-        print("[%6.0f s] %s" % (time.time() - started, text), flush=True)
 
-    derived = os.path.join(labdata, "derived")
-    if argv[1] == "terms":
-        outcome, out, rec, tracked = drift.run_terms(os.getcwd(), derived, argv[2], log=log)
-    elif argv[1] == "controlled":
-        outcome, out, rec, tracked = drift.run_controlled(os.getcwd(), derived, log=log)
-    elif argv[1] == "extracts":
-        outcome, out, rec, tracked = drift_extracts.run(os.getcwd(), derived, log=log)
-    elif argv[1] == "collapse":
-        outcome, out, rec, tracked = drift_collapse.run(os.getcwd(), derived, log=log)
-    elif argv[1] == "decompose":
-        outcome, out, rec, tracked = drift_decompose.run(os.getcwd(), derived, log=log)
-    elif argv[1] == "controlled-ext":
-        outcome, out, rec, tracked = drift.run_controlled(os.getcwd(), derived, log=log,
-                                                          extended_recording=True)
-    elif argv[1] == "step1":
-        outcome, out, rec, tracked = drift_step1.run(os.getcwd(), derived, log=log)
-    elif argv[1] == "checks":
-        outcome, out, rec, tracked = drift_checks.run(os.getcwd(), derived, log=log)
-    elif argv[1] == "part2":
-        outcome, out, rec, tracked = drift.run_controlled(os.getcwd(), derived, log=log,
-                                                          subset_id=argv[2], step1d=True)
-    else:
-        outcome, out, rec, tracked = drift_verdicts.run(os.getcwd(), derived, argv[2], log=log)
-    print("provisional: %s" % rec["record"]["provisional"])
-    print("tracked: %s" % tracked)
-    print("%s: %s" % (outcome, out))
-    return 1 if outcome == "differs" else 0
+def controlled(repo_root, derived_root):
+    """Part 2: the controlled displacement of the centre on fvc2002/DB1_B."""
+    return cli.finish(*drift.run_controlled(repo_root, derived_root))
 
+
+def controlled_ext(repo_root, derived_root):
+    """Part 2 again, with the extended recording."""
+    return cli.finish(*drift.run_controlled(repo_root, derived_root, extended_recording=True))
+
+
+def extracts(repo_root, derived_root):
+    """Two extracts from the recorded runs on fvc2002/DB1_B."""
+    return cli.finish(*drift_extracts.run(repo_root, derived_root))
+
+
+def collapse(repo_root, derived_root):
+    """The collapse check of link 3 of the drift theory."""
+    return cli.finish(*drift_collapse.run(repo_root, derived_root))
+
+
+def decompose(repo_root, derived_root):
+    """The decomposition of the model of link 3 into its two halves."""
+    return cli.finish(*drift_decompose.run(repo_root, derived_root))
+
+
+def step1(repo_root, derived_root):
+    """Step 1 of Brief RECS-7B on fvc2002/DB1_B."""
+    return cli.finish(*drift_step1.run(repo_root, derived_root))
+
+
+def checks(repo_root, derived_root):
+    """The two mechanical checks of Brief RECS-7B."""
+    return cli.finish(*drift_checks.run(repo_root, derived_root))
+
+
+def part2(repo_root, derived_root, subset):
+    """The declared Part 2 of one subset, with the record of Step 1d."""
+    return cli.finish(*drift.run_controlled(repo_root, derived_root, subset_id=subset,
+                                            step1d=True))
+
+
+def verdicts(repo_root, derived_root, subset):
+    """The verdicts of experiments/RECS7-part2-DB1A.toml on one subset."""
+    return cli.finish(*drift_verdicts.run(repo_root, derived_root, subset))
+
+
+COMMANDS = [
+    cli.Command("terms", terms, ["subset"]),
+    cli.Command("controlled", controlled),
+    cli.Command("extracts", extracts),
+    cli.Command("collapse", collapse),
+    cli.Command("decompose", decompose),
+    cli.Command("controlled-ext", controlled_ext),
+    cli.Command("step1", step1),
+    cli.Command("checks", checks),
+    cli.Command("part2", part2, ["subset"]),
+    cli.Command("verdicts", verdicts, ["subset"]),
+]
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv))
+    cli.main(__package__, __doc__, COMMANDS)

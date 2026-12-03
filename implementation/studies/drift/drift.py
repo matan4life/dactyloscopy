@@ -36,6 +36,7 @@ Outputs: `derived/recs/drift-terms/<subset>/`,
 `runs/<date>-fvc2002_DB1_B-drift-controlled-<rev7>/results.json`.
 """
 import datetime
+import logging
 import math
 import os
 import time
@@ -45,6 +46,8 @@ import numpy as np
 from implementation.common import corpus, declarations, pool, rigid, runfiles, stats
 from implementation.descriptor import descriptor, trial, truth
 from implementation.extraction import extraction, templates
+
+logger = logging.getLogger(__name__)
 
 MODULE = "implementation/studies/drift/drift.py"
 NO_DECLARATION = ("none: a measurement after the result; the sources, the seed and the "
@@ -191,19 +194,19 @@ def terms_tables(rows, fingers, idx):
     return out
 
 
-def _common(repo_root, derived_root, subset_id, log):
+def _common(repo_root, derived_root, subset_id):
     decl, decl_ref = declarations.read(repo_root, TUNED_DECLARATION)
     names = ["levels_record", "e0_record_DB1_B" if subset_id.endswith("DB1_B")
              else "e0_record_DB1_A"]
     sources = declarations.check_sources(decl, repo_root, derived_root, names)
-    data = templates.load_subset(repo_root, derived_root, subset_id, decl, log)
+    data = templates.load_subset(repo_root, derived_root, subset_id, decl)
     stat = decl["statistics"]
     idx = stats.draws(stat["seed"], stat["streams"]["bootstrap"], data["fingers"])
     return decl, decl_ref, sources, data, stat, idx
 
 
 def _write(repo_root, derived_root, subset_id, kind, label, decl_ref, data, sources, stat,
-           result, files, started, log, declared=None, streams=None):
+           result, files, started, declared=None, streams=None):
     code, provisional = extraction.provenance()
     code["modules"] = {MODULE: corpus.sha256_of(os.path.join(repo_root, MODULE))}
     if kind.startswith("drift-controlled"):
@@ -248,22 +251,22 @@ def _write(repo_root, derived_root, subset_id, kind, label, decl_ref, data, sour
     else:
         os.makedirs(d, exist_ok=True)
         runfiles.write_json(path, tracked)
-    log("%s: %s" % (outcome, out))
+    logger.info("%s: %s", outcome, out)
     return outcome, out, record, path
 
 
-def run_terms(repo_root, derived_root, subset_id, log=print):
+def run_terms(repo_root, derived_root, subset_id):
     started = time.time()
     if subset_id not in SUBSETS:
         raise ValueError("the drift terms run on %s only" % ", ".join(SUBSETS))
-    decl, decl_ref, sources, data, stat, idx = _common(repo_root, derived_root, subset_id, log)
+    decl, decl_ref, sources, data, stat, idx = _common(repo_root, derived_root, subset_id)
     qdir = templates.load_input(derived_root, subset_id, "mindtct")[0]
     fg = {}
     for n in data["names"]:
         img = data["images"][n]
         fg[n] = foreground_centres(img, read_quality(qdir, os.path.splitext(n)[0],
                                                      img["fg"].shape))
-    log("the drift terms of %d main-set pairs" % len(data["main"]))
+    logger.info("the drift terms of %d main-set pairs", len(data["main"]))
     _JOB.clear()
     _JOB.update(records=data["e0"]["pairs"], images=data["images"], fg=fg)
     rows = []
@@ -282,7 +285,7 @@ def run_terms(repo_root, derived_root, subset_id, log=print):
                                       "each",
                               "quality": "the mean value over the foreground blocks"}}
     return _write(repo_root, derived_root, subset_id, "drift-terms", label, decl_ref, data,
-                  sources, stat, result, {"terms.csv.gz": (TERM_FIELDS, rows)}, started, log)
+                  sources, stat, result, {"terms.csv.gz": (TERM_FIELDS, rows)}, started)
 
 
 # ------------------------------------------------------------ Part 2
@@ -531,7 +534,7 @@ def write_true_pairs(path, items):
     return h.hexdigest()
 
 
-def run_controlled(repo_root, derived_root, log=print, extended_recording=False,
+def run_controlled(repo_root, derived_root, extended_recording=False,
                    subset_id=CONTROLLED, step1d=False):
     """Part 2. With `extended_recording` (Brief RECS-7B, Step 1b) the rows
     also carry EXT_FIELDS and go to `drift-controlled-ext`; on DB1_B the
@@ -551,11 +554,11 @@ def run_controlled(repo_root, derived_root, log=print, extended_recording=False,
         code, _ = extraction.provenance()
         if code["dirty"] is not False:
             raise ValueError("Part 2 on %s runs from a clean tree" % subset_id)
-    decl, decl_ref, sources, data, stat, idx = _common(repo_root, derived_root, subset_id, log)
+    decl, decl_ref, sources, data, stat, idx = _common(repo_root, derived_root, subset_id)
     levels = declarations.read_source(decl, repo_root, derived_root, "levels_record")
     s_d = trial.s_d(levels)
     n = len(data["main"]) * 2 * len(SETTINGS) * (len(D_GRID) * len(PSI) + 1)
-    log("%d comparisons on %d main-set pairs" % (n, len(data["main"])))
+    logger.info("%d comparisons on %d main-set pairs", n, len(data["main"]))
     _JOB.clear()
     _JOB.update(records=data["e0"]["pairs"], lists=data["e0"]["true_pairs"],
                 images=data["images"], s_d=s_d, step1d=step1d)
@@ -580,7 +583,7 @@ def run_controlled(repo_root, derived_root, log=print, extended_recording=False,
         check = {"record": EXT_SOURCE[0], "record_sha256": corpus.sha256_of(path),
                  "fields": list(CONTROL_FIELDS), "recorded_sha256": want,
                  "this_run_sha256": got, "byte_identical": got == want}
-        log("the fields of the first recording are byte-identical: %s" % (got == want))
+        logger.info("the fields of the first recording are byte-identical: %s", got == want)
         if got != want:
             raise ValueError("the fields of %s differ from this run" % EXT_SOURCE[0])
     curves, natural = controlled_tables(rows, data["fingers"], idx)
@@ -602,7 +605,7 @@ def run_controlled(repo_root, derived_root, log=print, extended_recording=False,
     if not extended_recording:
         return _write(repo_root, derived_root, subset_id, "drift-controlled",
                       "controlled displacement of the centre", decl_ref, data, sources, stat,
-                      result, {"comparisons.csv.gz": (CONTROL_FIELDS, rows)}, started, log)
+                      result, {"comparisons.csv.gz": (CONTROL_FIELDS, rows)}, started)
     result["label"] += "; the recording of Brief RECS-7B, Step 1b"
     result["check_against_first_recording"] = check
     result["conventions"]["step_1b"] = (
@@ -612,7 +615,7 @@ def run_controlled(repo_root, derived_root, log=print, extended_recording=False,
     if not step1d:
         return _write(repo_root, derived_root, subset_id, "drift-controlled-ext",
                       "controlled displacement of the centre, extended recording", decl_ref,
-                      data, sources, stat, result, files, started, log)
+                      data, sources, stat, result, files, started)
     result["label"] += "; the declared Part 2 with the record of Step 1d"
     result["conventions"]["step_1d"] = (
         "for S1 and S5, every true anchor pair (i, j) of a comparison with G >= 2: its share "
@@ -621,5 +624,5 @@ def run_controlled(repo_root, derived_root, log=print, extended_recording=False,
     result["true_pairs_rows"] = sum(len(tp[0]) for _, tp in pairs)
     return _write(repo_root, derived_root, subset_id, "drift-part2",
                   "Part 2, declared", decl_ref, data, sources, stat, result, files, started,
-                  log, declared=declared,
+                  declared=declared,
                   streams={"true_pairs.csv.gz": lambda path: write_true_pairs(path, pairs)})

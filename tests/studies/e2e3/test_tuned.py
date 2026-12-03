@@ -61,8 +61,7 @@ def test_the_arms_at_chosen_settings_and_the_predictions():
         gen = [tuned._genuine_task(k) for k in (0, 1)]
         imp = tuned._impostor_task(0)
         e4_rows = tuned._e4_task(0) + tuned._e4_task(1)
-        times = tuned.timing([0, 1], specs, lambda name: tuned._labels([1, 20, None]),
-                             lambda s: None)
+        times = tuned.timing([0, 1], specs, lambda name: tuned._labels([1, 20, None]))
     finally:
         tuned._JOB.clear()
     rows = [r for g in gen for r in g["rows"]]
