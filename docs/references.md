@@ -22,7 +22,7 @@ read; "[JY]" in a line below means [JY] as Brief RECS-6 gives it.
 ## Jiang-Yau local structures, the geometric part
 
 Inputs: the full minutia list of each impression, as for the descriptor. Angles are in degrees.
-`wrap` is `rigid.wrap_angle`, to [-180, 180).
+`wrap` is `rigid.wrap`, to [-180, 180).
 
 | item | definition | source |
 |---|---|---|
@@ -63,6 +63,6 @@ translation, as in E0.
 
 ## Implementation
 
-The Rust kernels are in `implementation/references/kernel/`. The numpy references are in
-`implementation/references/references.py`. `make reference-backends` compares them on
+The Rust kernels are in `rust/references/`. The numpy references are in
+`implementation/library/references.py`. `make reference-backends` compares them on
 fvc2002/DB1_B. See `docs/experiments.md`.

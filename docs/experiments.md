@@ -349,6 +349,9 @@ run experiments. The rules of an experiment are in its declaration under
 
 - Definitions: `docs/references.md`. Code: `implementation/references/references.py`
   (the Rust kernels of `implementation/references/kernel/` and their numpy references).
+- `experiments/REFERENCES-DB1A.toml` pins the sha256 of `docs/references.md`. Do not
+  edit that file. Its code paths are from before the layout of 2026-12-02, and its
+  `rigid.wrap` is `rigid.wrap_angle` now.
 - `make reference-backends` runs both backends on every genuine and impostor
   pair of fvc2002/DB1_B and compares each output by `repr`. It feeds nothing.
 - `make references-step0` chooses c and m on fvc2002/DB1_B by the rules of
