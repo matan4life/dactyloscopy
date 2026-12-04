@@ -402,6 +402,25 @@ run experiments. The rules of an experiment are in its declaration under
 - Outputs: `derived/recs/references-mcc/<subset>/` and
   `runs/<date>-<subset>-references-mcc-<rev7>/results.json`.
 
+## `make references-ibm-m3gl-step0` and `make references-ibm-m3gl-step1` (Brief RECS-9)
+
+- Definitions: `docs/references-ibm-m3gl.md`. Declaration:
+  `experiments/REFERENCES-IBM-M3GL-DB1A.toml`. Code:
+  `implementation/studies/references/ibm_m3gl.py` and `ibm_m3gl_tables.py`.
+- It reads the comparator ranks: A3 and the manuscript filter from runs 1
+  and 2, Jiang-Yau and MCC from their runs. The same filters run here for E4
+  and the times; a rank that differs from the recorded one stops the run.
+- M3gl proposes only its list M: at K it gives min(K, abs(M)) candidates,
+  and its chance is that of a random list of the same length.
+- The timing pass times every filter whole and in two parts, the
+  sequential reading of the IBM order and the global step of M3gl. The
+  times block holds the cascade and p* in the three modes of
+  `make references-mcc-one-to-many`, declared before the run.
+- `make references-ibm-m3gl-step0` runs on fvc2002/DB1_B before approval;
+  `make references-ibm-m3gl-step1` runs on fvc2002/DB1_A once.
+- Outputs: `derived/recs/references-ibm-m3gl/<subset>/` and
+  `runs/<date>-<subset>-references-ibm-m3gl-<rev7>/results.json`.
+
 ## `make references-mcc-one-to-many` (after the result)
 
 - Code: `implementation/studies/references/one_to_many.py`. It reads only the

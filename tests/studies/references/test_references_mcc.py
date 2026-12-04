@@ -62,7 +62,7 @@ def test_the_rotation_limit_counts_rotations_beyond_90_degrees():
     records = [{"transform": [rotation_deg, 0.0, 0.0]}
                for rotation_deg in (10.0, 95.0, -120.0, 89.9, 300.0)]
     limit = references_mcc.describe_rotation_limit({"e0": {"pairs": records},
-                                                    "main": [0, 1, 2, 3, 4]}, mcc.MCC16)
+                                                    "main": [0, 1, 2, 3, 4]}, 90.0)
     assert limit == {"limit_deg": 90.0, "pairs": 5, "above": 2, "share": 0.4}
 
 

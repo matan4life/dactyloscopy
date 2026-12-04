@@ -145,14 +145,14 @@ def build_mode_cells(source, mode, setting):
 
 
 def make_mode_times(times, split_rows, mode):
-    """The times rows with the filter time of `mode`; the exhaustive rows
-    and the verification times stay."""
+    """The times rows with the filter time of `mode` where the split times
+    hold the filter; the exhaustive rows and the verification times stay."""
     if mode == "one_to_one":
         return times
     split_of = {(row["pair"], row["extractor"], row["method"]): row for row in split_rows}
-    return [_replace_filter_time(timing, split_of[(timing["pair"], timing["extractor"],
-                                                   timing["filter"])], mode)
-            if timing["filter"] in references_mcc.FILTERS else timing for timing in times]
+    keys = [(timing["pair"], timing["extractor"], timing["filter"]) for timing in times]
+    return [_replace_filter_time(timing, split_of[key], mode) if key in split_of else timing
+            for timing, key in zip(times, keys)]
 
 
 def _replace_filter_time(timing, parts, mode):

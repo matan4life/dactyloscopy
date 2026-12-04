@@ -474,8 +474,8 @@ def _build_result(inputs, measurements):
     e4_cells, _ = cascades.build_success_cells(measurements.rows, inputs.bootstrap)
     return {"label": "Brief RECS-8, " + _label_protocol(inputs.subset_id),
             "settings": _describe_settings(inputs),
-            "rotation_limit": describe_rotation_limit(inputs.loaded_subset,
-                                                      inputs.context["mcc"]),
+            "rotation_limit": describe_rotation_limit(
+                inputs.loaded_subset, math.degrees(inputs.context["mcc"].max_direction_difference_rad)),
             "ranking": tables, "comparisons": comparisons,
             "e4": [dict(cell, filter=filter_name, list=list_label, extractor=extractor) for (
                 filter_name, list_label, extractor), cell in sorted(e4_cells.items())]}
@@ -489,10 +489,10 @@ def _describe_settings(inputs):
                            for extractor, tolerances in context["tol"].items()}}
 
 
-def describe_rotation_limit(loaded_subset, parameters):
-    """The main-set pairs whose E0 rotation exceeds delta_theta: their true
-    anchor pairs are not matchable. Reported; not a stop."""
-    limit_deg = math.degrees(parameters.max_direction_difference_rad)
+def describe_rotation_limit(loaded_subset, limit_deg):
+    """The main-set pairs whose E0 rotation exceeds `limit_deg`, the limit of
+    a method on the direction difference (delta_theta of MCC): their true
+    anchor pairs cannot match. Reported; not a stop."""
     records = loaded_subset["e0"]["pairs"]
     rotations_deg = np.abs(rigid.wrap_angle(np.array(
         [float(records[pair_index]["transform"][0]) for pair_index in loaded_subset["main"]])))
