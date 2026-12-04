@@ -17,7 +17,7 @@
 id = "REFERENCES-IBM-M3GL-DB1A"
 version = 1
 date = "2026-12-04"
-status = "draft"
+status = "approved"
 brief = "RECS-9, 2026-12-04"
 history = [
   "fvc2002/DB1_A was read by runs 1 and 2, the cascade, REFERENCES-DB1A and REFERENCES-MCC-DB1A. This file is declared after them.",
