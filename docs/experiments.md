@@ -388,6 +388,10 @@ run experiments. The rules of an experiment are in its declaration under
   descriptor variants from `genuine.csv.gz` of runs 1 and 2.
 - It runs E4, the cascade and the timing pass for MCC, Jiang-Yau and the
   manuscript filter, as `make references-step1` does.
+- The timing pass also splits MCC, Jiang-Yau, the manuscript filter and
+  Hough into the features of one impression and the ranking of the pair
+  (`split.csv.gz`, `times.split`). It stops when the split ranking differs
+  from the whole one.
 - `make references-mcc-step0` runs on fvc2002/DB1_B before approval. Its
   record holds the direction of each prediction.
 - `make references-mcc-step1` runs on fvc2002/DB1_A once. It needs

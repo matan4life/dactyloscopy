@@ -16,9 +16,12 @@ that the committed DB1_B record holds.
 - E4: the exhaustive search, MCC, Jiang-Yau and the manuscript filter at
   each K of the declaration; the success of each.
 - Times: one pass after all other work, in this process, one warm-up pair.
-  It also times the cylinders of impression a alone. The cascade of
-  `experiments/CASCADE-DB1A.toml` and M5 rest on these times, so they go to
-  `times`, outside `result`.
+  The cascade of `experiments/CASCADE-DB1A.toml` and M5 rest on these
+  times, so they go to `times`, outside `result`.
+- The split: the same pass times each filter (MCC, Jiang-Yau, the
+  manuscript filter, Hough) in two parts, the features of a and of b, then
+  the ranking of the pair from them. The ranking from the parts must equal
+  the whole one on every pair, or the run stops.
 - The share of the main-set pairs whose E0 rotation exceeds delta_theta.
 
 Outputs: `derived/recs/references-mcc/<subset>/` and
@@ -28,6 +31,7 @@ import logging
 import math
 import os
 import time
+from typing import NamedTuple
 
 import numpy as np
 
@@ -54,8 +58,9 @@ JIANG_YAU_KIND = "references-step1"
 DESCRIPTOR_COMPARATORS = ("manuscript", "A3")
 COMPARATORS = ("jiang_yau",) + DESCRIPTOR_COMPARATORS
 FILTERS = ("mcc", "jiang_yau", "manuscript")
-CYLINDER_FILTER = "mcc_cylinders"      # the time row of the cylinders of impression a
-CYLINDER_LIST = "a"
+SPLIT_METHODS = FILTERS + ("hough",)
+SPLIT_PARTS = ("features_a_ns", "features_b_ns", "pairs_ns")
+SPLIT_FIELDS = ("pair", "extractor", "method") + SPLIT_PARTS
 # the stages of M5: MCC and Jiang-Yau at K = 20
 TIMED_STAGES = (("mcc", "20"), ("jiang_yau", "20"))
 M1_NAME = "M1: hit@20 of MCC minus chance"
@@ -67,6 +72,15 @@ RANK_COMPARISONS = (("M2: hit@1 of MCC minus Jiang-Yau", "jiang_yau", 1),
 M5_NAME = "M5: cascade time at K = 20, MCC minus Jiang-Yau"
 FIXED_DIRECTIONS = {M1_NAME: "above 0"}
 _JOB = {}
+
+
+class MccMeasurements(NamedTuple):
+    """The rank rows, the E4 rows, the times and the split times of every
+    main-set pair."""
+    ranks: list
+    rows: list
+    times: list
+    split: list
 
 
 # ------------------------------------------------------------ run
@@ -135,11 +149,13 @@ def _read_inputs(declared_sources, subset_id):
 
 def _make_context(declared_sources, subset_id, e0_record):
     """The context of the filters: the MCC parameters, c of Jiang-Yau, the
-    levels, the E0 tolerances, the manuscript setting and the K of the
-    declaration."""
+    Hough lists, the levels, the E0 tolerances, the manuscript setting and
+    the K of the declaration."""
     declaration = declared_sources.declaration
-    return {"mcc": read_mcc_parameters(declaration),
-            "c": read_jiang_yau_c(declared_sources, subset_id),
+    angle_weight_factor, bin_factor = read_jiang_yau_settings(declared_sources, subset_id)
+    return {"mcc": read_mcc_parameters(declaration), "c": angle_weight_factor,
+            "hough": references_run.HoughLists(
+                bin_factor, (int(declaration["methods"]["hough"]["peaks"]),)),
             "levels": declared_sources.read("levels_record")["levels"],
             "tol": references_step1.read_e0_tolerances(e0_record),
             "manuscript": tuple(float(value)
@@ -158,17 +174,19 @@ def read_mcc_parameters(declaration):
     return parameters
 
 
-def read_jiang_yau_c(declared_sources, subset_id):
-    """c of the REFERENCES-DB1A step 1 record of the subset, checked against
-    [methods.jiang_yau]."""
+def read_jiang_yau_settings(declared_sources, subset_id):
+    """c and m of the REFERENCES-DB1A step 1 record of the subset, checked
+    against [methods.jiang_yau] and [methods.hough]."""
     record = declared_sources.read(JIANG_YAU_RUNS[subset_id])
     if record["provisional"] or record["dirty"]:
         raise ValueError("the Jiang-Yau record of %s is provisional or from a dirty tree"
                          % subset_id)
-    recorded = float(record["result"]["settings"]["c"])
-    declared = float(declared_sources.declaration["methods"]["jiang_yau"]["c"])
+    settings, methods = record["result"]["settings"], declared_sources.declaration["methods"]
+    recorded = (float(settings["c"]), float(settings["m"]))
+    declared = (float(methods["jiang_yau"]["c"]), float(methods["hough"]["m"]))
     if recorded != declared:
-        raise ValueError("the Jiang-Yau record has c = %g; [methods] says %g" % (recorded, declared))
+        raise ValueError("the Jiang-Yau record has (c, m) = %s; [methods] says %s"
+                         % (recorded, declared))
     return recorded
 
 
@@ -217,10 +235,10 @@ def _measure(inputs):
             ranks.extend(task_ranks)
             rows.extend(task_rows)
         logger.info("the timing pass")
-        times = _run_timing_pass(main)
+        times, split = _run_timing_pass(main)
     finally:
         _JOB.clear()
-    return references_step1.Measurements(ranks, rows, times)
+    return MccMeasurements(ranks, rows, times, split)
 
 
 def _measure_pair(pair_index):
@@ -305,18 +323,22 @@ def _make_filter_inputs(pair_record, extractor):
 
 # ------------------------------------------------------------ times
 def _run_timing_pass(main):
+    """The times and the split times of every pair, after one warm-up
+    pair."""
     _time_pair(main[0])
-    times = []
+    _time_split_pair(main[0])
+    times, split = [], []
     for position, pair_index in enumerate(main):
         times.extend(_time_pair(pair_index))
+        split.extend(_time_split_pair(pair_index))
         if (position + 1) % references_step1.LOG_EVERY_PAIRS == 0:
             logger.info("timing: %d of %d pairs", position + 1, len(main))
-    return times
+    return times, split
 
 
 def _time_pair(pair_index):
-    """The times of one pair: the exhaustive search, each filter and K, and
-    the cylinders of impression a."""
+    """The times of one pair: the exhaustive search, then each filter and
+    K."""
     pair_record = _JOB["records"][pair_index]
     times = []
     for extractor in templates.EXTRACTORS:
@@ -326,7 +348,6 @@ def _time_pair(pair_index):
         for name in FILTERS:
             times.extend(dict(head, filter=name, **timing)
                          for timing in _time_ranking(name, filter_inputs))
-        times.append(dict(head, filter=CYLINDER_FILTER, **_time_cylinders(filter_inputs.view)))
     return times
 
 
@@ -353,12 +374,75 @@ def _time_ranking(name, filter_inputs):
     return timings
 
 
-def _time_cylinders(view):
-    """The time of the cylinders of impression a alone: in 1:N the cylinders
-    of the gallery would be stored."""
+def _time_split_pair(pair_index):
+    """The split times of one pair: for each extractor and method, the
+    features of a and of b, and the ranking of the pair from them."""
+    pair_record = _JOB["records"][pair_index]
+    split = []
+    for extractor in templates.EXTRACTORS:
+        view = _make_filter_inputs(pair_record, extractor).view
+        split.extend(dict(pair=pair_index, extractor=extractor, method=name,
+                          **_time_split(name, view)) for name in SPLIT_METHODS)
+    return split
+
+
+def _time_split(name, view):
+    """The times of the features of a, of b, and of the ranking of the pair
+    from them. The ranking must equal that of the whole filter."""
+    if name == "hough":
+        return _time_hough(view)
+    features, features_ns = [], []
+    for minutiae in (view.minutiae.minutiae_a, view.minutiae.minutiae_b):
+        start_ns = time.perf_counter_ns()
+        features.append(_compute_features(name, minutiae))
+        features_ns.append(time.perf_counter_ns() - start_ns)
     start_ns = time.perf_counter_ns()
-    mcc.compute_cylinders(view.minutiae.minutiae_a, _JOB["ctx"]["mcc"])
-    return _make_timing(CYLINDER_LIST, time.perf_counter_ns() - start_ns, 0)
+    ranking = _rank_features(name, features, view)
+    pairs_ns = time.perf_counter_ns() - start_ns
+    _check_same_ranking(name, ranking, _rank_anchor_pairs(name, view, _JOB["ctx"]))
+    return {"features_a_ns": features_ns[0], "features_b_ns": features_ns[1],
+            "pairs_ns": pairs_ns}
+
+
+def _time_hough(view):
+    """Hough has no features of one impression: its votes need both. The
+    pair part is the votes and the top peaks, its filter time."""
+    start_ns = time.perf_counter_ns()
+    references_run.find_pair_hough_peaks(view, _JOB["ctx"]["hough"])
+    return {"features_a_ns": None, "features_b_ns": None,
+            "pairs_ns": time.perf_counter_ns() - start_ns}
+
+
+def _compute_features(name, minutiae):
+    """The features of one impression: the MCC cylinders, the Jiang-Yau F_k
+    or steps 1 to 4 of the descriptor at the manuscript setting."""
+    context = _JOB["ctx"]
+    if name == "mcc":
+        return mcc.compute_cylinders(minutiae, context["mcc"])
+    if name == "jiang_yau":
+        return references.compute_jiang_yau_features(minutiae)
+    return descriptor.describe(minutiae, *filters.MODEL, context["manuscript"][0])
+
+
+def _rank_features(name, features, view):
+    """The ranking of the pair from the features (a, b) of
+    `_compute_features`."""
+    context = _JOB["ctx"]
+    if name == "mcc":
+        return mcc.rank_cylinders(features, context["mcc"])
+    if name == "jiang_yau":
+        return references.rank_jiang_yau_features(features, references.compute_weights(
+            context["levels"], view.extractor, context["c"]))
+    square_side_px, distance_tolerance_px, angle_tolerance_deg = context["manuscript"]
+    return descriptor.compare_described(features, (*filters.MODEL, square_side_px),
+                                        (distance_tolerance_px, angle_tolerance_deg))
+
+
+def _check_same_ranking(name, ranking, whole):
+    if not (np.array_equal(ranking["anchor_a"], whole["anchor_a"])
+            and np.array_equal(ranking["anchor_b"], whole["anchor_b"])):
+        raise RuntimeError("the ranking of %s from its features differs from the whole one"
+                           % name)
 
 
 def _make_timing(label, filter_ns, verify_ns):
@@ -456,10 +540,28 @@ def _build_timing(inputs, measurements):
     cascade_cells = cascades.build_cells(stage_rows, {"main": inputs.k_min},
                                          cascades.CascadeSetting({}, inputs.bootstrap))
     return {"cpu": None, "pass": "one process, one warm-up pair, after all other work",
-            "cylinders": "filter '%s': the cylinders of impression a alone" % CYLINDER_FILTER,
             "tables": references_step1.build_time_tables(measurements.times),
+            "split": build_split_tables(measurements.split),
             "cascade": cascade_cells, "pays_off": cascades.list_payoffs(cascade_cells, "main"),
             "comparisons": compare_times(stage_rows, inputs.k_min, inputs.bootstrap)}
+
+
+def build_split_tables(split_rows):
+    """The mean and the median of each part of the split times, per method
+    and extractor; None for a part that the method does not have."""
+    by_key = {}
+    for row in split_rows:
+        by_key.setdefault((row["method"], row["extractor"]), []).append(row)
+    return [dict({"method": method, "extractor": extractor, "pairs": len(rows)},
+                 **{part: _summarise_part(rows, part) for part in SPLIT_PARTS})
+            for (method, extractor), rows in sorted(by_key.items())]
+
+
+def _summarise_part(rows, part):
+    values = np.array([row[part] for row in rows if row[part] is not None], float)
+    if not len(values):
+        return None
+    return {"mean": float(values.mean()), "median": float(np.median(values))}
 
 
 def compare_times(stage_rows, k_min, bootstrap):
@@ -506,7 +608,8 @@ def _write_files(output, measurements):
         output, {"ranks.csv.gz": (references_step1.RANK_FIELDS, measurements.ranks),
                  "e4.csv.gz": (references_step1.E4_FIELDS, measurements.rows)})
     return result_files, runfiles.write_tables(
-        output, {"times.csv.gz": (references_step1.TIME_FIELDS, measurements.times)})
+        output, {"times.csv.gz": (references_step1.TIME_FIELDS, measurements.times),
+                 "split.csv.gz": (SPLIT_FIELDS, measurements.split)})
 
 
 def _publish(repo_root, output, step1_report):

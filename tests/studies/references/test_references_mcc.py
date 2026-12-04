@@ -51,9 +51,6 @@ def test_m5_on_made_up_rows():
                              success=True, apart_px=0.1))
             times.append(dict(pair_head, filter=filter_name, list="20", filter_ns=5,
                               verify_ns=5, total_ns=10))
-        times.append(dict(pair_head, filter=references_mcc.CYLINDER_FILTER,
-                          list=references_mcc.CYLINDER_LIST, filter_ns=3, verify_ns=0,
-                          total_ns=3))
     stage_rows = references_step1.build_cascade_rows(rows, times)
     comparisons = references_mcc.compare_times(stage_rows, {"mindtct": 15, "iso-extract": 11},
                                                _make_bootstrap())
@@ -76,7 +73,20 @@ def test_the_declaration_holds_mcc16_and_every_source():
         names = set(references_mcc.list_source_names(subset_id)) - {"check_DB1_B"}
         assert names <= set(declaration["sources"])
     assert declaration["step1"]["K"] == [1, 5, 10, 20, 50, 100, "all"]
+    assert declaration["methods"]["hough"] == {"m": 0.5, "peaks": 20}
     changed = dict(declaration, methods=dict(declaration["methods"], mcc=dict(
         declaration["methods"]["mcc"], radius_px=71.0)))
     with pytest.raises(ValueError, match="MCC16"):
         references_mcc.read_mcc_parameters(changed)
+
+
+def test_the_split_tables_summarise_each_part():
+    rows = [{"pair": pair_index, "extractor": "mindtct", "method": method,
+             "features_a_ns": None if method == "hough" else 10 * (pair_index + 1),
+             "features_b_ns": None if method == "hough" else 20,
+             "pairs_ns": 30 + pair_index}
+            for pair_index in range(3) for method in ("mcc", "hough")]
+    table_of = {table["method"]: table for table in references_mcc.build_split_tables(rows)}
+    assert table_of["mcc"]["features_a_ns"] == {"mean": 20.0, "median": 20.0}
+    assert table_of["hough"]["features_a_ns"] is None
+    assert table_of["hough"]["pairs_ns"] == {"mean": 31.0, "median": 31.0}
