@@ -23,11 +23,12 @@ history = [
   "The decision to add MCC came from a review of the literature, not from a DB1_A result.",
   "Step 0 on fvc2002/DB1_B gives the directions of M2 to M5. This file takes them after that check.",
   "Step 0 ran at 030c02f on the draft of 3331ed9 (bca287a). M3 and M4 give no prediction: their DB1_B intervals reach 0.",
+  "The owner decided after that check: the MCC kernel cuts the neighbours beyond R + 3 sigma_S + 1 px, and no value changes (748c990; make reference-backends, 650 of 650 equal); the timing pass splits each filter into the features of one impression and the ranking of the pair. Step 0 runs again; its directions replace those of bca287a.",
 ]
 
 [sources]
 definitions = "docs/references-mcc.md"
-definitions_sha256 = "9d64c342e7fbea55b7e728554e14ac9ce92d4098354ed8a2c048e28ad392eb9c"
+definitions_sha256 = "305cade0e09f990efa3fd22f69997d0d14155d06d0f750a20aa375d616aab817"
 references = "experiments/REFERENCES-DB1A.toml"   # Jiang-Yau, the comparators and the rules of step 1
 references_sha256 = "58b49222863d23d2b586e2a48541bd03f52766acecdceece25851377dc6850ba"
 cascade = "experiments/CASCADE-DB1A.toml"
@@ -50,14 +51,13 @@ jiang_yau_DB1_A = "runs/20261202-fvc2002_DB1_A-references-step1-823d0aa/results.
 jiang_yau_DB1_A_sha256 = "a430a43ed17238fed1381d407106b98dede66e678ed1bedbe5333652f9b8019a"
 jiang_yau_DB1_B = "runs/20261202-fvc2002_DB1_B-references-step1-8c5f63d/results.json"   # make references-check
 jiang_yau_DB1_B_sha256 = "b03b795a959f5125e95f79e7e87bcb6cea1baa24104d2ad46add74f6f26d4c4c"
-check_DB1_B = "runs/20261204-fvc2002_DB1_B-references-mcc-030c02f/results.json"   # make references-mcc-step0, run commit bca287a
-check_DB1_B_sha256 = "967a12b42ef9e240041cd1796e1504db03f9f818ae8322fd1dede196bb176cfe"
 
 [methods]
 # [MCC]; the code refuses values that differ from mcc.MCC16
 mcc = { radius_px = 70.0, n_spatial_cells = 16, n_directional_cells = 6, sigma_s_px = 9.333333333333334, sigma_d_rad = 0.6981317007977318, sigmoid_mu = 0.01, sigmoid_tau = 400.0, hull_offset_px = 50.0, min_valid_cells = 0.75, min_matchable_cells = 0.6, min_neighbours = 2, max_direction_difference_rad = 1.5707963267948966 }
 mcc_values = "sigma_s_px = 28/3, sigma_d_rad = 2 pi / 9, sigmoid_mu = 1/100, max_direction_difference_rad = pi / 2, each the nearest double; min_valid_cells and min_matchable_cells are fractions of N_max (docs/references-mcc.md)"
 jiang_yau = { c = 0.25 }   # measured: [methods] of REFERENCES-DB1A; the code checks it against the Jiang-Yau record
+hough = { m = 0.5, peaks = 20 }   # m measured: [methods] of REFERENCES-DB1A, checked against the Jiang-Yau record; peaks: the longest Hough list of its [step1], as its filter time
 manuscript_setting = [160.0, 9.0, 48.0]   # square side px, sigma1 px, sigma2 deg: as [methods] of REFERENCES-DB1A
 comparators = [
   "jiang_yau: Jiang-Yau at c; the ranks of ranks.csv.gz of the REFERENCES-DB1A step 1 run of the subset (jiang_yau_DB1_A, jiang_yau_DB1_B)",
@@ -76,7 +76,8 @@ e4 = "the exhaustive search, MCC, Jiang-Yau and the manuscript filter at each K;
 e4_candidates = "every filter ranks the full lists; a candidate with a minutia outside the alignment set gives no hypothesis, keeps its place in K and is counted, as in E4 and REFERENCES-DB1A"
 hypotheses = "the E0 hypothesis, refinement and match rule, as Jiang-Yau in REFERENCES-DB1A"
 mcc_filter_time = "the cylinders of both impressions, the n_a n_b similarities and the sort: nothing is computed before the pair in 1:1"   # Brief RECS-8
-cylinder_time = "the cylinders of impression a alone, timed apart: in 1:N the gallery cylinders would be stored"   # Brief RECS-8
+time_split = "for MCC, Jiang-Yau, the manuscript filter and Hough: the time of the features of impression a, of impression b, and of the ranking of the pair from them; in 1:N the features of the gallery would be stored. The features: the MCC cylinders, the Jiang-Yau F_k, steps 1 to 4 of the descriptor; Hough has none, because its votes need both impressions. No prediction"   # the owner, 2026-12-04
+split_check = "the ranking from the two parts must equal the ranking of the whole filter on every pair; a difference stops the run"
 timed_again = "one timing pass times the exhaustive search, MCC, Jiang-Yau and the manuscript filter, so that every time in a prediction comes from one pass"
 time = "wall time per pair, time.perf_counter_ns, one process, after one warm-up pair, after all other work of the step"
 cascade = "the rule of experiments/CASCADE-DB1A.toml for MCC, Jiang-Yau and the manuscript filter, at the K above, with k_min of the E0 record of the subset, and p*"
@@ -90,13 +91,8 @@ M2 = "hit@1 of MCC minus Jiang-Yau"
 M3 = "hit@20 of MCC minus Jiang-Yau"
 M4 = "hit@1 of MCC minus A3"
 M5 = "the cascade time per pair at K = 20, MCC minus Jiang-Yau"
-directions = "written by the DB1_B check into its record (check_DB1_B); step 1 on DB1_A reads them from there, M1 fixed; copied below"
-M1_directions = { mindtct = "above 0", iso-extract = "above 0" }   # fixed; check_DB1_B agrees
-M2_directions = { mindtct = "above 0", iso-extract = "above 0" }   # measured: check_DB1_B
-M3_directions = { mindtct = "no prediction", iso-extract = "no prediction" }   # measured: check_DB1_B; both intervals start at 0
-M4_directions = { mindtct = "no prediction", iso-extract = "no prediction" }   # measured: check_DB1_B; both intervals contain 0
-M5_directions = { mindtct = "above 0", iso-extract = "above 0" }   # measured: check_DB1_B: MCC is slower
-no_prediction = "hit@5; the E4 success; the pay-off lists; the comparison with the manuscript; the rotation share"
+directions = "written by the DB1_B check into its record (check_DB1_B); step 1 on DB1_A reads them from there, M1 fixed"
+no_prediction = "hit@5; the E4 success; the pay-off lists; the comparison with the manuscript; the rotation share; the time split"
 both = "a prediction holds when it holds for both extractors"
 failed = "a result against a prediction is reported and never corrected"
 
