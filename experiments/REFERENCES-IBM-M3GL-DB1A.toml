@@ -25,6 +25,7 @@ history = [
   "Step 0 on fvc2002/DB1_B gives the directions of I2 to I6 and G2 to G4. This file takes them after that check.",
   "Step 0 ran at 14162c2 on the draft of 5584682 (run commit 8b6f108). G3 gives no prediction on iso-extract. The fixed R1 has no direction on iso-extract on DB1_B: its interval reaches 0; it stays fixed, as the brief declares it.",
   "After that check: I5 and I6 are added, because A3, at its chosen side 'all', holds every minutia and does not use the centre, so I2 to I4 do not answer whether the descriptor that rests on the centre beats the centre order. The sequential reading of the IBM order moves into the kernel, with its order and its stop rule unchanged (e84eb7e). Step 0 runs again; its directions replace those of 8b6f108.",
+  "Step 0 ran again at a29f1ef (run commit a1af8e0). Its ranks, E4 rows, sequential reading and own choice equal those of 8b6f108 byte for byte; the directions of I1 to I4 and G1 to G4 are unchanged. I6 gives no prediction on iso-extract.",
 ]
 
 [sources]
@@ -58,6 +59,8 @@ mcc_DB1_A = "runs/20261204-fvc2002_DB1_A-references-mcc-1b0277d/results.json"   
 mcc_DB1_A_sha256 = "3b9fef4e13c7dedbabcaaca57a96d69dda644b622177b6d52f7a9967dafddc60"
 mcc_DB1_B = "runs/20261204-fvc2002_DB1_B-references-mcc-208e366/results.json"   # make references-mcc-step0
 mcc_DB1_B_sha256 = "20247293518449cd4bb53ae33982762ded696b8d944892b9b0158c439e36821a"
+check_DB1_B = "runs/20261204-fvc2002_DB1_B-references-ibm-m3gl-a29f1ef/results.json"   # make references-ibm-m3gl-step0 at a29f1ef
+check_DB1_B_sha256 = "8ed1b24176b744708df043f4295e9326588e76074352cad56f68bc39fd084b54"
 
 [methods]
 ibm_orders = ["ibm", "radial"]   # no parameters (docs/references-ibm-m3gl.md)
@@ -111,7 +114,18 @@ I6 = "the cascade time per pair at K = 20, the manuscript filter minus the IBM o
 G2 = "hit@1, M3gl minus MCC"
 G3 = "hit@1, M3gl minus Jiang-Yau"
 G4 = "the cascade time per pair at K = 20, M3gl minus Jiang-Yau"
-directions = "written by the DB1_B check into its record (check_DB1_B); step 1 on DB1_A reads them from there, I1, R1 and G1 fixed"
+directions = "written by the DB1_B check into its record (check_DB1_B); step 1 on DB1_A reads them from there, I1, R1 and G1 fixed; copied below"
+I1_directions = { mindtct = "above 0", iso-extract = "above 0" }   # fixed; check_DB1_B agrees
+R1_directions = { mindtct = "above 0", iso-extract = "above 0" }   # fixed; check_DB1_B: mindtct above 0, iso-extract no direction (the interval reaches 0)
+G1_directions = { mindtct = "above 0", iso-extract = "above 0" }   # fixed; check_DB1_B agrees
+I2_directions = { mindtct = "above 0", iso-extract = "above 0" }   # measured: check_DB1_B: A3 ranks better than the IBM order
+I3_directions = { mindtct = "above 0", iso-extract = "above 0" }   # measured: check_DB1_B: A3 ranks better than the radial order
+I4_directions = { mindtct = "above 0", iso-extract = "above 0" }   # measured: check_DB1_B: the cascade with A3 is slower
+I5_directions = { mindtct = "above 0", iso-extract = "above 0" }   # measured: check_DB1_B: the manuscript filter ranks better than the IBM order
+I6_directions = { mindtct = "below 0", iso-extract = "no prediction" }   # measured: check_DB1_B: the cascade with the manuscript filter is faster on mindtct; the iso-extract interval contains 0
+G2_directions = { mindtct = "below 0", iso-extract = "below 0" }   # measured: check_DB1_B: MCC ranks better than M3gl at hit@1
+G3_directions = { mindtct = "below 0", iso-extract = "no prediction" }   # measured: check_DB1_B; the iso-extract interval contains 0
+G4_directions = { mindtct = "above 0", iso-extract = "above 0" }   # measured: check_DB1_B: the cascade with M3gl is slower than with Jiang-Yau
 no_prediction = "hit@5; the E4 success; the pay-off lists and p*; the sequential reading of the IBM order; the own choice of M3gl; abs(M); the rotation share; the time split"
 both = "a prediction holds when it holds for both extractors"
 failed = "a result against a prediction is reported and never corrected"
