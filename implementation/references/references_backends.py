@@ -1,13 +1,14 @@
 """The two implementations of the reference methods, the Rust kernel and the
-numpy reference of `references.py`, on every comparison of fvc2002/DB1_B.
-It feeds nothing.
+numpy references of `references.py` and `mcc.py`, on every comparison of
+fvc2002/DB1_B. It feeds nothing.
 
 The comparisons: every genuine pair of the .MFR index (two files with one
 sha256 left out, as in E0) and every pair of the .MFA index; both
 extractors. For each comparison: the Jiang-Yau ranking at each c of the
 grid; the Hough peaks at each m of the grid, K = 20; the verification of the
-top 1 and the top 20 peaks. Each output is compared whole, every float bit
-for bit (by `repr`). The weights come from the E1 levels record, the bins
+top 1 and the top 20 peaks; the MCC16 cylinders of both impressions and the
+MCC ranking. Each output is compared whole, every float bit for bit (by
+`repr`). The weights come from the E1 levels record, the bins
 and the tolerances from the E0 record of the subset.
 
 The output goes to `derived/recs/reference-backends/<subset>/record.json`.
@@ -22,12 +23,12 @@ from implementation.alignment import alignment
 from implementation.common import corpus, runfiles
 from implementation.descriptor import descriptor_backends
 from implementation.extraction import templates
-from implementation.references import references
+from implementation.references import mcc, references
 
 logger = logging.getLogger(__name__)
 
 MODULES = tuple("implementation/references/%s.py" % module_name for module_name in (
-    "references", "references_backends"))
+    "references", "mcc", "references_backends"))
 SUBSETS = ("fvc2002/DB1_B",)
 SERIAL_VARIABLE = "REFERENCE_BACKENDS_SERIAL"
 LEVELS = "recs/e1-levels/fvc2002_DB1_B/record.json"
@@ -86,12 +87,13 @@ def compare(minutiae_pair, alignment_pair, setting):
 
 
 def _list_differences(minutiae_pair, alignment_pair, setting):
-    """Each comparison, as a generator: the Jiang-Yau ranking at each c, then
-    the Hough peaks at each m with their verifications."""
+    """Each comparison, as a generator: the Jiang-Yau ranking at each c, the
+    Hough peaks at each m with their verifications, then MCC."""
     for angle_weight_factor in references.C_GRID:
         yield _compare_rankings(minutiae_pair, setting, angle_weight_factor)
     for bin_factor in references.M_GRID:
         yield from _compare_hough(alignment_pair, setting.tolerances, bin_factor)
+    yield from _compare_mcc(minutiae_pair)
 
 
 def _compare_rankings(minutiae_pair, setting, angle_weight_factor):
@@ -122,6 +124,19 @@ def _compare_hough(alignment_pair, tolerances, bin_factor):
             for backend in BACKENDS)
         yield descriptor_backends.describe_difference(
             "hyp_search m=%g K=%d" % (bin_factor, list_length), rust_search, numpy_search)
+
+
+def _compare_mcc(minutiae_pair):
+    """The MCC16 cylinders of a and of b, then the MCC ranking, as a
+    generator."""
+    for impression, minutiae in zip("ab", minutiae_pair):
+        rust_output, numpy_output = (mcc.compute_cylinders(minutiae, backend=backend)
+                                     for backend in BACKENDS)
+        yield descriptor_backends.describe_difference("mcc_cylinders %s" % impression,
+                                                      rust_output, numpy_output)
+    rust_output, numpy_output = (mcc.rank_by_mcc(minutiae_pair, backend=backend)
+                                 for backend in BACKENDS)
+    yield descriptor_backends.describe_difference("mcc_rank", rust_output, numpy_output)
 
 
 def _build_record_head(repo_root, subset):
@@ -164,5 +179,6 @@ def _describe_task(pairs, task):
 
 def _describe_grids(tolerances):
     return {"c_grid": list(references.C_GRID), "m_grid": list(references.M_GRID), "peaks": PEAKS,
+            "mcc": dict(mcc.MCC16._asdict(), n_max=mcc.count_max_cells()),
             "tolerances": {extractor: list(extractor_tolerances)
                            for extractor, extractor_tolerances in tolerances.items()}}

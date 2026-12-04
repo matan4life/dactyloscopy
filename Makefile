@@ -143,7 +143,7 @@ rust-prefilter: ## Build the E4 search kernel into build/
 	  && cp /work/build/target/release/libprefilter.so /work/build/libprefilter.so \
 	  && { echo "image $(RUST_IMAGE)"; rustc -V; cargo -V; } > /work/build/prefilter-TOOLCHAIN'
 
-rust-references: ## Build the Jiang-Yau and Hough kernels into build/
+rust-references: ## Build the Jiang-Yau, Hough and MCC kernels into build/
 	$(DOCKER) run --rm $(REPO_MOUNT) -w /work/implementation/references/kernel -e CARGO_TARGET_DIR=/work/build/target \
 	  "$(RUST_IMAGE)" sh -c 'cargo build --release --locked --offline \
 	  && mkdir -p /work/build \

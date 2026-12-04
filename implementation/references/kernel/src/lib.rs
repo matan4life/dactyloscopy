@@ -1,16 +1,20 @@
-//! The kernels of the two reference methods of `docs/references.md`:
-//! Jiang-Yau local structures (`jiang_yau`) and Hough registration
-//! (`hough`), with the E4 verification of given hypotheses. Python loads
-//! this library with ctypes (`implementation/references/references.py`),
-//! whose numpy code is the reference that `make reference-backends`
-//! compares bit for bit.
+//! The kernels of the reference methods: Jiang-Yau local structures
+//! (`jiang_yau`) and Hough registration (`hough`) of `docs/references.md`,
+//! with the E4 verification of given hypotheses, and the local similarity
+//! of the Minutia Cylinder-Code (`mcc`, with `hull`) of
+//! `docs/references-mcc.md`. Python loads this library with ctypes
+//! (`implementation/references/references.py` and `mcc.py`), whose numpy
+//! code is the reference that `make reference-backends` compares bit for
+//! bit.
 //!
 //! The verification is the search of `alignment_search`
 //! (`implementation/alignment/kernel_search/`); the arithmetic is that of
 //! `rigid` (`implementation/common/kernel/`).
 
 pub mod hough;
+pub mod hull;
 pub mod jiang_yau;
+pub mod mcc;
 
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 

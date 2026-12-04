@@ -67,7 +67,7 @@ def compute_weights(levels, extractor, angle_weight_factor):
 
 def collect_kernel_provenance():
     """What a run record keeps about the kernel."""
-    _load_library()
+    load_library()
     return runfiles.describe_kernel_build(LIBRARY, TOOLCHAIN, SOURCES)
 
 
@@ -77,7 +77,7 @@ def rank_by_jiang_yau(minutiae_pair, weights, backend="rust"):
     the Jiang-Yau dissimilarity with the `weights` (w_d, w_a): `anchor_a`,
     `anchor_b` and `delta` in rank order. Empty when a list has fewer than
     three minutiae."""
-    _check_backend(backend)
+    check_backend(backend)
     minutiae_a, minutiae_b = minutiae_pair
     if (len(minutiae_a.positions) < MIN_JIANG_YAU_MINUTIAE
             or len(minutiae_b.positions) < MIN_JIANG_YAU_MINUTIAE):
@@ -94,16 +94,16 @@ def _make_empty_ranking():
 
 def _rank_by_jiang_yau_rust(minutiae_a, minutiae_b, weights):
     w_d, w_a = weights
-    positions_a, directions_a = _make_contiguous_arrays(minutiae_a)
-    positions_b, directions_b = _make_contiguous_arrays(minutiae_b)
+    positions_a, directions_a = make_contiguous_arrays(minutiae_a)
+    positions_b, directions_b = make_contiguous_arrays(minutiae_b)
     n_minutiae_a, n_minutiae_b = len(directions_a), len(directions_b)
     anchor_a, anchor_b, dissimilarity = np.empty(n_minutiae_a * n_minutiae_b, np.int64), np.empty(
         n_minutiae_a * n_minutiae_b, np.int64), np.empty(n_minutiae_a * n_minutiae_b)
-    return_code = _load_library().ref_jy_rank(
+    return_code = load_library().ref_jy_rank(
         n_minutiae_a, n_minutiae_b, positions_a.ctypes.data, directions_a.ctypes.data,
         positions_b.ctypes.data, directions_b.ctypes.data, float(w_d), float(w_a),
         anchor_a.ctypes.data, anchor_b.ctypes.data, dissimilarity.ctypes.data)
-    _check(return_code, "ref_jy_rank")
+    check_return_code(return_code, "ref_jy_rank")
     return {"anchor_a": anchor_a, "anchor_b": anchor_b, "delta": dissimilarity}
 
 
@@ -150,7 +150,7 @@ def _compute_angle_difference(features, column):
 
 def compute_jiang_yau_features(minutiae):
     """F_k = (d1, d2, theta1, theta2, phi1, phi2) of each minutia, (n, 6)."""
-    positions, directions = _make_contiguous_arrays(minutiae)
+    positions, directions = make_contiguous_arrays(minutiae)
     n_minutiae = len(directions)
     difference_x_px = positions[None, :, 0] - positions[:, None, 0]
     difference_y_px = positions[None, :, 1] - positions[:, None, 1]
@@ -176,7 +176,7 @@ def find_hough_peaks(minutiae_pair, setting, backend="rust"):
     """The top `n_peaks` peaks, HoughSetting `setting`, of the votes of the
     alignment sets `minutiae_pair` (a, b): their hypotheses `phi`, `tx`,
     `ty`, their neighbourhood `votes` and their `bins` (rotation, x, y)."""
-    _check_backend(backend)
+    check_backend(backend)
     minutiae_a, minutiae_b = minutiae_pair
     if not len(minutiae_a.positions) or not len(minutiae_b.positions):
         return _make_empty_peaks()
@@ -194,17 +194,17 @@ def _make_empty_peaks():
 
 def _find_hough_peaks_rust(minutiae_a, minutiae_b, setting):
     b_theta, b_t, n_peaks = setting
-    positions_a, directions_a = _make_contiguous_arrays(minutiae_a)
-    positions_b, directions_b = _make_contiguous_arrays(minutiae_b)
+    positions_a, directions_a = make_contiguous_arrays(minutiae_a)
+    positions_b, directions_b = make_contiguous_arrays(minutiae_b)
     rotations_deg, tx_px, ty_px = np.empty(n_peaks), np.empty(n_peaks), np.empty(n_peaks)
     votes, bins, n_peaks_out = (np.empty(n_peaks, np.int64),
                                 np.empty((n_peaks, N_BIN_AXES), np.int64), np.zeros(1, np.int64))
-    return_code = _load_library().ref_hough(
+    return_code = load_library().ref_hough(
         len(directions_a), len(directions_b), positions_a.ctypes.data, directions_a.ctypes.data,
         positions_b.ctypes.data, directions_b.ctypes.data, float(b_theta), float(b_t),
         int(n_peaks), rotations_deg.ctypes.data, tx_px.ctypes.data, ty_px.ctypes.data,
         votes.ctypes.data, bins.ctypes.data, n_peaks_out.ctypes.data)
-    _check(return_code, "ref_hough")
+    check_return_code(return_code, "ref_hough")
     n_peaks_found = int(n_peaks_out[0])
     return {"phi": rotations_deg[:n_peaks_found], "tx": tx_px[:n_peaks_found],
             "ty": ty_px[:n_peaks_found], "votes": votes[:n_peaks_found],
@@ -295,7 +295,7 @@ def verify_hypotheses(search, hypotheses, backend="rust"):
     `search`: the kept transform `T`, its match count `n`, `rms`,
     `matches`, the position `candidate` of its hypothesis, and the number of
     hypotheses."""
-    _check_backend(backend)
+    check_backend(backend)
     rotations_deg = np.ascontiguousarray(hypotheses[0], np.float64)
     tx_px = np.ascontiguousarray(hypotheses[1], np.float64)
     ty_px = np.ascontiguousarray(hypotheses[2], np.float64)
@@ -312,17 +312,17 @@ def _verify_hypotheses_rust(search, rotations_deg, translations_px):
     minutiae_a, minutiae_b, tolerance_px, tolerance_deg = search
     tx_px, ty_px = translations_px
     n_hypotheses = len(rotations_deg)
-    positions_a, directions_a = _make_contiguous_arrays(minutiae_a)
-    positions_b, directions_b = _make_contiguous_arrays(minutiae_b)
+    positions_a, directions_a = make_contiguous_arrays(minutiae_a)
+    positions_b, directions_b = make_contiguous_arrays(minutiae_b)
     n_minutiae_a = len(directions_a)
     best, counts, matched_j = (np.empty(N_BEST_VALUES), np.empty(2, np.int64),
                                np.empty(n_minutiae_a, np.int64))
-    return_code = _load_library().ref_hyp_search(
+    return_code = load_library().ref_hyp_search(
         n_minutiae_a, len(directions_b), positions_a.ctypes.data, directions_a.ctypes.data,
         positions_b.ctypes.data, directions_b.ctypes.data, float(tolerance_px),
         float(tolerance_deg), n_hypotheses, rotations_deg.ctypes.data, tx_px.ctypes.data,
         ty_px.ctypes.data, best.ctypes.data, counts.ctypes.data, matched_j.ctypes.data)
-    _check(return_code, "ref_hyp_search")
+    check_return_code(return_code, "ref_hyp_search")
     return _read_verification((best, counts, matched_j), n_hypotheses)
 
 
@@ -345,7 +345,7 @@ def verify_hypotheses_numpy(search, rotations_deg, translations_px):
 
 
 # ------------------------------------------------------------ the kernel
-def _load_library():
+def load_library():
     """The kernel library, loaded once."""
     global _lib
     if _lib is None:
@@ -373,16 +373,16 @@ def _declare_functions(library):
     return library
 
 
-def _check(return_code, name):
+def check_return_code(return_code, name):
     if return_code:
         raise RuntimeError("%s returned %d" % (name, return_code))
 
 
-def _check_backend(backend):
+def check_backend(backend):
     if backend not in ("rust", "numpy"):
         raise ValueError("backend must be 'rust' or 'numpy', not %r" % backend)
 
 
-def _make_contiguous_arrays(minutiae):
+def make_contiguous_arrays(minutiae):
     return (np.ascontiguousarray(minutiae.positions, np.float64).reshape(-1, 2),
             np.ascontiguousarray(minutiae.directions, np.float64).reshape(-1))

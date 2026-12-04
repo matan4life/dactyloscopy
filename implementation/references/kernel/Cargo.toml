@@ -3,7 +3,7 @@ name = "references"
 version = "0.1.0"
 edition = "2021"
 publish = false
-description = "The Jiang-Yau and Hough reference kernels, loaded by implementation/references/references.py"
+description = "The Jiang-Yau, Hough and MCC reference kernels, loaded by implementation/references/references.py and mcc.py"
 
 [lib]
 crate-type = ["cdylib"]
