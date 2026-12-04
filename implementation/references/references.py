@@ -51,6 +51,15 @@ _size = ctypes.c_size_t
 _float = ctypes.c_double
 
 
+class Reading(NamedTuple):
+    """An order to read sequentially: its candidates (candidate_i,
+    candidate_j), indices into the alignment sets, -1 for a candidate
+    outside them, and the match count k_min that stops the reading."""
+    candidate_i: np.ndarray
+    candidate_j: np.ndarray
+    k_min: int
+
+
 class HoughSetting(NamedTuple):
     """The bin sizes of the votes, deg and px, and the number of peaks."""
     b_theta: float
@@ -396,6 +405,50 @@ def verify_hypotheses_numpy(search, rotations_deg, translations_px):
                 candidate=best, hypotheses=n_hypotheses)
 
 
+def search_sequentially(problem, reading, backend="rust"):
+    """The candidates of the Reading `reading`, verified one by one on the
+    alignment.Problem `problem` as a list of one (`prefilter.search`), until
+    one reaches k_min matches: its verification and its `position` from 1,
+    or `position` None when none does. A candidate outside the alignment
+    sets keeps its place and is not verified."""
+    check_backend(backend)
+    if backend == "numpy":
+        return search_sequentially_numpy(problem, reading)
+    return _search_sequentially_rust(problem, reading)
+
+
+def search_sequentially_numpy(problem, reading):
+    """The numpy reference of `search_sequentially`."""
+    for position, (i, j) in enumerate(zip(reading.candidate_i, reading.candidate_j), 1):
+        if i < 0 or j < 0:
+            continue
+        verification = prefilter.search(problem, (np.array([i]), np.array([j])), backend="numpy")
+        if verification["n"] >= reading.k_min:
+            return dict(verification, position=position)
+    return dict(prefilter.build_empty_result(0), position=None)
+
+
+def _search_sequentially_rust(problem, reading):
+    minutiae_a, minutiae_b, tolerance_px, tolerance_deg = problem
+    (positions_a, directions_a), (positions_b, directions_b) = (
+        make_contiguous_arrays(minutiae) for minutiae in (minutiae_a, minutiae_b))
+    if not len(directions_a) or not len(directions_b):
+        return dict(prefilter.build_empty_result(0), position=None)
+    candidate_i, candidate_j = (np.ascontiguousarray(candidates, np.int64)
+                                for candidates in (reading.candidate_i, reading.candidate_j))
+    position, best = np.zeros(1, np.int64), np.empty(N_BEST_VALUES)
+    counts, matched_j = np.empty(2, np.int64), np.empty(len(directions_a), np.int64)
+    check_return_code(load_library().ref_sequential_search(
+        len(directions_a), len(directions_b), positions_a.ctypes.data, directions_a.ctypes.data,
+        positions_b.ctypes.data, directions_b.ctypes.data, float(tolerance_px),
+        float(tolerance_deg), len(candidate_i), candidate_i.ctypes.data, candidate_j.ctypes.data,
+        int(reading.k_min), position.ctypes.data, best.ctypes.data, counts.ctypes.data,
+        matched_j.ctypes.data), "ref_sequential_search")
+    if not position[0]:
+        return dict(prefilter.build_empty_result(0), position=None)
+    return dict(_read_verification((best, counts, matched_j), 1), position=int(position[0]))
+
+
 # ------------------------------------------------------------ the kernel
 def load_library():
     """The kernel library, loaded once."""
@@ -427,6 +480,10 @@ def _declare_functions(library):
     library.ref_hyp_search.argtypes = ([_size] * 2 + [_pointer] * 4 + [_float] * 2 + [_size]
                                        + [_pointer] * 6)
     library.ref_hyp_search.restype = ctypes.c_int
+    library.ref_sequential_search.argtypes = ([_size] * 2 + [_pointer] * 4 + [_float] * 2
+                                              + [_size] + [_pointer] * 2 + [ctypes.c_int64]
+                                              + [_pointer] * 4)
+    library.ref_sequential_search.restype = ctypes.c_int
     return library
 
 

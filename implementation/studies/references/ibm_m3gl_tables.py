@@ -19,10 +19,13 @@ FIXED = (("I1: hit@20 of the IBM order minus chance", "ibm", 20),
 # (name, the method whose hits come first, the other method, rank cutoff)
 RANK_DIFFERENCES = (("I2: hit@20, A3 minus the IBM order", "A3", "ibm", 20),
                     ("I3: hit@20, A3 minus the radial order", "A3", "radial", 20),
+                    ("I5: hit@20, the manuscript minus the IBM order", "manuscript", "ibm", 20),
                     ("G2: hit@1, M3gl minus MCC", "m3gl", "mcc", 1),
                     ("G3: hit@1, M3gl minus Jiang-Yau", "m3gl", "jiang_yau", 1))
 # (name, the first stage, the second stage), both at K = 20
 TIME_DIFFERENCES = (("I4: cascade time at K = 20, A3 minus the IBM order", "A3", "ibm"),
+                    ("I6: cascade time at K = 20, the manuscript minus the IBM order",
+                     "manuscript", "ibm"),
                     ("G4: cascade time at K = 20, M3gl minus Jiang-Yau", "m3gl", "jiang_yau"))
 FIXED_DIRECTIONS = {name: "above 0" for name, _, _ in FIXED}
 TIMED_LIST = "20"
@@ -183,7 +186,7 @@ def build_cascade_blocks(measured, k_min, bootstrap):
 
 
 def compare_times(stage_rows, k_min, bootstrap):
-    """I4 and G4: the cascade time per pair at K = 20 of the first stage
+    """I4, I6 and G4: the cascade time per pair at K = 20 of the first stage
     minus the second, over the pairs of the first."""
     by_key = {(row["filter"], row["list"], row["extractor"], row["pair"]): row
               for row in stage_rows}

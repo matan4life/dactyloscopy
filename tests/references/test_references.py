@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from implementation.alignment import alignment, prefilter
-from implementation.common import declarations, rigid, stats
+from implementation.common import declarations, rigid, runfiles, stats
 from implementation.descriptor.descriptor_backends import format_canonical_text
 from implementation.references import references
 
@@ -252,7 +252,7 @@ def test_step_1_reads_the_committed_choice():
     declaration, _ = declarations.read_without_approval(".", step1.DECLARATION)
     assert declaration["methods"]["manuscript_setting"] == [160.0, 9.0, 48.0]
     assert declaration["step1"]["hough_K"] == [1, 5, 10, 20]
-    assert step1.read_e0_k_min({"result": {"k": 3.0, "alpha": 0.001, "grid": {
+    assert runfiles.read_e0_k_min({"result": {"k": 3.0, "alpha": 0.001, "grid": {
         "k=3 alpha=0.001": {"k_min": {"mindtct": 15, "iso-extract": 11}}}}}) == {
         "mindtct": 15, "iso-extract": 11}
 

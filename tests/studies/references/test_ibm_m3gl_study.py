@@ -37,8 +37,9 @@ def test_the_ranking_comparisons_on_made_up_rows():
                                                                _make_bootstrap())
     mean_of = {(comparison["name"][:2], comparison["extractor"]): comparison["mean"]
                for comparison in comparisons}
-    assert len(comparisons) == 14
+    assert len(comparisons) == 16
     assert mean_of[("I2", "mindtct")] == 1.0 and mean_of[("I3", "mindtct")] == 0.0
+    assert mean_of[("I5", "mindtct")] == 1.0
     assert mean_of[("G2", "iso-extract")] == 1.0 and mean_of[("G3", "iso-extract")] == 1.0
     assert {table["method"] for table in tables} == set(ibm_m3gl_tables.COMPUTED) | set(
         ibm_m3gl_tables.COMPARATORS)
@@ -52,7 +53,8 @@ def test_the_cascade_times_on_made_up_rows():
                          apart_px=0.1))
         times.append(dict(pair_head, filter="exhaustive", list="all", filter_ns=0,
                           verify_ns=100, total_ns=100))
-        for filter_name, match_count in (("A3", 20), ("ibm", 2), ("m3gl", 20), ("jiang_yau", 20)):
+        for filter_name, match_count in (("A3", 20), ("ibm", 2), ("m3gl", 20), ("jiang_yau", 20),
+                                         ("manuscript", 20)):
             rows.append(dict(pair_head, filter=filter_name, list="20", n=match_count,
                              success=True, apart_px=0.1))
             times.append(dict(pair_head, filter=filter_name, list="20", filter_ns=5,
@@ -60,7 +62,8 @@ def test_the_cascade_times_on_made_up_rows():
     stage_rows = references_step1.build_cascade_rows(rows, times)
     comparisons = ibm_m3gl_tables.compare_times(stage_rows, {"mindtct": 15, "iso-extract": 11},
                                                 _make_bootstrap())
-    assert [comparison["mean"] for comparison in comparisons] == [10 - 110, 10 - 110, 0.0, 0.0]
+    assert [comparison["mean"] for comparison in comparisons] == [
+        10 - 110, 10 - 110, 10 - 110, 10 - 110, 0.0, 0.0]
 
 
 def test_the_summaries_of_the_ibm_reading_and_the_own_choice():

@@ -137,7 +137,7 @@ def _read_inputs(declared_sources, subset_id):
         subset_id, loaded_subset, declaration["statistics"]["seed"],
         stats.draw_bootstrap(stats.read_bootstrap_stream(declaration["statistics"]),
                              loaded_subset["fingers"]),
-        references_step1.read_e0_k_min(e0_record),
+        runfiles.read_e0_k_min(e0_record),
         _make_context(declared_sources, subset_id, e0_record),
         read_comparator_ranks(declared_sources, subset_id, loaded_subset["main"]))
 
@@ -340,27 +340,18 @@ def _check_success(view, transform):
 
 
 def _read_sequentially(filter_inputs, order):
-    """The IBM order verified pair by pair until one reaches k_min: its
-    position from 1, its match count and its E4 success; None when none
-    does. A pair outside the alignment sets takes its place and is not
-    verified."""
-    k_min = _JOB["k_min"][filter_inputs.view.extractor]
-    for position, verification in enumerate(_verify_in_order(filter_inputs, order), 1):
-        if verification is not None and verification["n"] >= k_min:
-            return dict(position=position, n=verification["n"],
-                        success=_check_success(filter_inputs.view, verification["T"])["success"])
-    return {"position": None, "n": None, "success": None}
-
-
-def _verify_in_order(filter_inputs, order):
-    """The verification of each anchor pair of `order`, as a generator; None
-    for a pair outside the alignment sets."""
-    map_a, map_b = filter_inputs.alignment_map_a, filter_inputs.alignment_map_b
-    problem = filter_inputs.view.make_problem()
-    for anchor_a, anchor_b in zip(order["anchor_a"], order["anchor_b"]):
-        candidate = (map_a[anchor_a], map_b[anchor_b])
-        yield (None if min(candidate) < 0 else prefilter.search(
-            problem, (np.array([candidate[0]]), np.array([candidate[1]]))))
+    """The IBM order verified pair by pair in the kernel until one reaches
+    k_min: its position from 1, its match count and its E4 success; None
+    when none does. A pair outside the alignment sets takes its place and
+    is not verified."""
+    view = filter_inputs.view
+    found = references.search_sequentially(view.make_problem(), references.Reading(
+        filter_inputs.alignment_map_a[order["anchor_a"]],
+        filter_inputs.alignment_map_b[order["anchor_b"]], _JOB["k_min"][view.extractor]))
+    if found["position"] is None:
+        return {"position": None, "n": None, "success": None}
+    return dict(position=found["position"], n=found["n"],
+                success=_check_success(view, found["T"])["success"])
 
 
 def _choose_as_m3gl(filter_inputs, matches):

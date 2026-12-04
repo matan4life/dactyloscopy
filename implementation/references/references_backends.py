@@ -7,7 +7,8 @@ sha256 left out, as in E0) and every pair of the .MFA index; both
 extractors. For each comparison: the Jiang-Yau ranking at each c of the
 grid; the Hough peaks at each m of the grid, K = 20; the verification of the
 top 1 and the top 20 peaks; the MCC16 cylinders of both impressions and the
-MCC ranking; the IBM order and the radial order; the M3gl triplets of both
+MCC ranking; the IBM order and the radial order, and the sequential reading
+of the IBM order at k_min of the E0 record; the M3gl triplets of both
 impressions, M and the global step. The rankings from stored features (the
 Jiang-Yau features, the MCC cylinders, the IBM features, the M3gl triplets)
 are compared too, and with the whole ranking of the Rust kernel. Each output is compared whole, every float bit for bit (by `repr`). The weights come from the E1 levels record, the bins
@@ -21,7 +22,7 @@ import os
 import time
 from typing import NamedTuple
 
-from implementation.alignment import alignment
+from implementation.alignment import alignment, prefilter
 from implementation.common import corpus, runfiles
 from implementation.descriptor import descriptor_backends
 from implementation.extraction import templates
@@ -41,20 +42,26 @@ _JOB = {}
 
 class Setting(NamedTuple):
     """What the weights, the bins and the tolerances of one comparison come
-    from: the E1 levels, the extractor and its E0 tolerances (position_px,
-    direction_deg)."""
+    from: the E1 levels, the extractor, its E0 tolerances (position_px,
+    direction_deg), the maps of the full lists into the alignment sets (a,
+    b) and k_min of the extractor."""
     levels: dict
     extractor: str
     tolerances: tuple
+    alignment_maps: tuple
+    k_min: int
 
 
 def _compare_task(task):
     pair_index, extractor = task
     name_a, name_b = _JOB["pairs"][pair_index]
     images = _JOB["images"]
+    alignment_maps = tuple(prefilter.map_alignment_indices(images, name, extractor)
+                           for name in (name_a, name_b))
     return compare((images[name_a][extractor]["all"], images[name_b][extractor]["all"]),
                    (images[name_a][extractor]["align"], images[name_b][extractor]["align"]),
-                   Setting(_JOB["levels"], extractor, _JOB["tol"][extractor]))
+                   Setting(_JOB["levels"], extractor, _JOB["tol"][extractor], alignment_maps,
+                           _JOB["k_min"][extractor]))
 
 
 def run(repo_root, subset_id, derived_root):
@@ -71,7 +78,7 @@ def run(repo_root, subset_id, derived_root):
     tolerances = _read_tolerances(e0["record"]["result"]["tolerance"])
     logger.info("%s: %d genuine and %d impostor pairs, both extractors", subset_id,
                 len(subset.genuine), len(subset.impostor))
-    passes = _run_passes(subset, levels, tolerances)
+    passes = _run_passes(subset, levels, (tolerances, runfiles.read_e0_k_min(e0["record"])))
     record = {**_build_record_head(repo_root, subset),
               "levels_record_sha256": corpus.compute_sha256(levels_path),
               "e0_record_sha256": e0["record_sha256"], **_describe_grids(tolerances),
@@ -98,6 +105,7 @@ def _list_differences(minutiae_pair, alignment_pair, setting):
         yield from _compare_hough(alignment_pair, setting.tolerances, bin_factor)
     yield from _compare_mcc(minutiae_pair)
     yield from _compare_ibm(minutiae_pair)
+    yield _compare_sequential(minutiae_pair, alignment_pair, setting)
     yield from _compare_m3gl(minutiae_pair)
 
 
@@ -189,6 +197,18 @@ def _compare_ibm(minutiae_pair):
             rust_output)
 
 
+def _compare_sequential(minutiae_pair, alignment_pair, setting):
+    """The sequential reading of the IBM order at k_min, by each backend."""
+    order = ibm.rank_by_order("ibm", minutiae_pair)
+    map_a, map_b = setting.alignment_maps
+    reading = references.Reading(map_a[order["anchor_a"]], map_b[order["anchor_b"]],
+                                 setting.k_min)
+    problem = alignment.Problem(*alignment_pair, *setting.tolerances)
+    return descriptor_backends.describe_difference(
+        "ibm_sequential", *(references.search_sequentially(problem, reading, backend=backend)
+                            for backend in BACKENDS))
+
+
 def _compare_m3gl(minutiae_pair):
     """The M3gl triplets of a and of b, M from them, M of the whole filter,
     and the global step, as a generator."""
@@ -227,11 +247,14 @@ def _read_tolerances(recorded_tolerance):
             for extractor in templates.EXTRACTORS}
 
 
-def _run_passes(subset, levels, tolerances):
+def _run_passes(subset, levels, e0_settings):
+    """Both passes; `e0_settings` is (the tolerances, k_min) of the E0 record."""
+    tolerances, k_min = e0_settings
     check = descriptor_backends.BackendCheck(_JOB, _compare_task, SERIAL_VARIABLE, _list_tasks,
                                              _describe_task)
     return [descriptor_backends.run_pass(check, kind, {"images": subset.images, "pairs": pairs,
-                                                       "levels": levels, "tol": tolerances})
+                                                       "levels": levels, "tol": tolerances,
+                                                       "k_min": k_min})
             for kind, pairs in descriptor_backends.list_pair_kinds(subset)]
 
 

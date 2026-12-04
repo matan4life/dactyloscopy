@@ -412,6 +412,10 @@ run experiments. The rules of an experiment are in its declaration under
   and the times; a rank that differs from the recorded one stops the run.
 - M3gl proposes only its list M: at K it gives min(K, abs(M)) candidates,
   and its chance is that of a random list of the same length.
+- The sequential reading of the IBM order runs in the kernel
+  (`references.search_sequentially`): each pair is verified as a list of
+  one, in order, until one reaches k_min. Its numpy reference loops over
+  `prefilter.search`; `make reference-backends` compares the two.
 - The timing pass times every filter whole and in two parts, the
   sequential reading of the IBM order and the global step of M3gl. The
   times block holds the cascade and p* in the three modes of

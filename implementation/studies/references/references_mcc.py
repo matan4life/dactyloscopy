@@ -142,7 +142,7 @@ def _read_inputs(declared_sources, subset_id):
         subset_id, loaded_subset, declaration["statistics"]["seed"],
         stats.draw_bootstrap(stats.read_bootstrap_stream(declaration["statistics"]),
                              loaded_subset["fingers"]),
-        references_step1.read_e0_k_min(e0_record),
+        runfiles.read_e0_k_min(e0_record),
         _make_context(declared_sources, subset_id, e0_record),
         read_comparator_ranks(declared_sources, subset_id, loaded_subset["main"]))
 

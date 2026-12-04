@@ -69,6 +69,13 @@ def read_ground_truth(derived_root, subset_id):
     return out
 
 
+def read_e0_k_min(e0_record):
+    """k_min of each extractor at the chosen k and alpha of an E0 record."""
+    result = e0_record["result"]
+    key = "k=%g alpha=%g" % (result["k"], result["alpha"])
+    return {extractor: int(k_min) for extractor, k_min in result["grid"][key]["k_min"].items()}
+
+
 def locate_output_dir(derived_root, kind, subset_id):
     """The directory of the run of one kind on one subset under `derived/`."""
     return os.path.join(derived_root, "recs", kind, subset_id.replace("/", "_"))

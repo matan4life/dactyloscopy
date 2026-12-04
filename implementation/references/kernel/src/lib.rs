@@ -3,7 +3,8 @@
 //! with the E4 verification of given hypotheses; the local similarity of
 //! the Minutia Cylinder-Code (`mcc`, with `hull`) of
 //! `docs/references-mcc.md`; the centroid order of the IBM patent (`ibm`)
-//! and M3gl (`m3gl`) of `docs/references-ibm-m3gl.md`. Python loads this
+//! and M3gl (`m3gl`) of `docs/references-ibm-m3gl.md`, and the sequential
+//! reading of an order (`sequential`). Python loads this
 //! library with ctypes (`implementation/references/references.py`,
 //! `mcc.py`, `ibm.py` and `m3gl.py`), whose numpy code is the reference
 //! that `make reference-backends` compares bit for bit.
@@ -18,6 +19,7 @@ pub mod ibm;
 pub mod jiang_yau;
 pub mod m3gl;
 pub mod mcc;
+pub mod sequential;
 
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
@@ -25,9 +27,9 @@ use alignment_search::{BestOutputs, Hypothesis, MinutiaSets, Search, Tolerances,
 use rigid::Minutiae;
 
 /// The best transform (rotation, tx, ty), then its RMS.
-const BEST_LENGTH: usize = 4;
+pub(crate) const BEST_LENGTH: usize = 4;
 /// The match count and the position of the best hypothesis.
-const N_FOUND_COUNTS: usize = 2;
+pub(crate) const N_FOUND_COUNTS: usize = 2;
 
 /// The E4 verification of `n_hypotheses` given hypotheses
 /// (`initial_rotations_deg`, `initial_tx_px`, `initial_ty_px`): each is

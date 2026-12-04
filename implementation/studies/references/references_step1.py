@@ -183,7 +183,7 @@ def _read_inputs(declared_sources, subset_id):
     return Step1Inputs(subset_id, loaded_subset, statistics["seed"],
                        stats.draw_bootstrap(stats.read_bootstrap_stream(statistics),
                                             loaded_subset["fingers"]),
-                       read_e0_k_min(e0_record),
+                       runfiles.read_e0_k_min(e0_record),
                        _make_context(declared_sources, settings, e0_record),
                        read_comparator_ranks(declared_sources, subset_id, loaded_subset["main"]))
 
@@ -201,13 +201,6 @@ def read_settings(declared_sources):
         raise ValueError("step 0 chose c = %g and m = %g; [methods] says %s"
                          % (angle_weight_factor, bin_factor, declared))
     return angle_weight_factor, bin_factor
-
-
-def read_e0_k_min(e0_record):
-    result = e0_record["result"]
-    key = "k=%g alpha=%g" % (result["k"], result["alpha"])
-    return {extractor: int(result["grid"][key]["k_min"][extractor])
-            for extractor in templates.EXTRACTORS}
 
 
 def _make_context(declared_sources, settings, e0_record):

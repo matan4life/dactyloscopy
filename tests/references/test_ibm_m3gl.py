@@ -150,3 +150,25 @@ def test_small_sets():
         assert len(ibm.rank_by_order("ibm", (empty, _draw_minutiae(15)), backend=backend)[
             "anchor_a"]) == 0
     assert m3gl.choose_reference(((one, one), m3gl.match_locally((one, one))))["best"] == -1
+
+
+def test_the_sequential_reading_stops_at_the_first_pair_that_reaches_k_min(monkeypatch):
+    from implementation.alignment import alignment, prefilter
+    from implementation.references import references
+    monkeypatch.setattr(alignment, "BACKEND", "numpy")
+    minutiae_a = _round_minutiae(_draw_minutiae(16, 30))
+    minutiae_b = _move_minutiae(minutiae_a, (20.0, 5.0, -8.0))
+    order = ibm.rank_by_order("ibm", (minutiae_a, minutiae_b))
+    outside = np.arange(30) % 7 == 3                     # these minutiae leave the alignment set
+    map_a = np.where(outside, -1, np.arange(30))
+    problem = alignment.Problem(minutiae_a, minutiae_b, 7.5, 18.0)
+    for k_min in (5, 31):                                 # 31: more than either set holds
+        reading = references.Reading(map_a[order["anchor_a"]], order["anchor_b"], k_min)
+        found = [references.search_sequentially(problem, reading, backend=backend)
+                 for backend in BACKENDS]
+        _assert_same(*found)
+        expected = next((position for position, (i, j) in enumerate(
+            zip(reading.candidate_i, reading.candidate_j), 1) if i >= 0 and prefilter.search(
+                problem, (np.array([i]), np.array([j])))["n"] >= k_min), None)
+        assert found[0]["position"] == expected
+    assert found[0]["position"] is None
