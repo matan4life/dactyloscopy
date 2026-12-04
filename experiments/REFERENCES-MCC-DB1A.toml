@@ -22,6 +22,7 @@ history = [
   "fvc2002/DB1_A was read by runs 1 and 2, the cascade and REFERENCES-DB1A. This file is declared after them.",
   "The decision to add MCC came from a review of the literature, not from a DB1_A result.",
   "Step 0 on fvc2002/DB1_B gives the directions of M2 to M5. This file takes them after that check.",
+  "Step 0 ran at 030c02f on the draft of 3331ed9 (bca287a). M3 and M4 give no prediction: their DB1_B intervals reach 0.",
 ]
 
 [sources]
@@ -49,6 +50,8 @@ jiang_yau_DB1_A = "runs/20261202-fvc2002_DB1_A-references-step1-823d0aa/results.
 jiang_yau_DB1_A_sha256 = "a430a43ed17238fed1381d407106b98dede66e678ed1bedbe5333652f9b8019a"
 jiang_yau_DB1_B = "runs/20261202-fvc2002_DB1_B-references-step1-8c5f63d/results.json"   # make references-check
 jiang_yau_DB1_B_sha256 = "b03b795a959f5125e95f79e7e87bcb6cea1baa24104d2ad46add74f6f26d4c4c"
+check_DB1_B = "runs/20261204-fvc2002_DB1_B-references-mcc-030c02f/results.json"   # make references-mcc-step0, run commit bca287a
+check_DB1_B_sha256 = "967a12b42ef9e240041cd1796e1504db03f9f818ae8322fd1dede196bb176cfe"
 
 [methods]
 # [MCC]; the code refuses values that differ from mcc.MCC16
@@ -87,7 +90,12 @@ M2 = "hit@1 of MCC minus Jiang-Yau"
 M3 = "hit@20 of MCC minus Jiang-Yau"
 M4 = "hit@1 of MCC minus A3"
 M5 = "the cascade time per pair at K = 20, MCC minus Jiang-Yau"
-directions = "written by the DB1_B check into its record (check_DB1_B); step 1 on DB1_A reads them from there, M1 fixed"
+directions = "written by the DB1_B check into its record (check_DB1_B); step 1 on DB1_A reads them from there, M1 fixed; copied below"
+M1_directions = { mindtct = "above 0", iso-extract = "above 0" }   # fixed; check_DB1_B agrees
+M2_directions = { mindtct = "above 0", iso-extract = "above 0" }   # measured: check_DB1_B
+M3_directions = { mindtct = "no prediction", iso-extract = "no prediction" }   # measured: check_DB1_B; both intervals start at 0
+M4_directions = { mindtct = "no prediction", iso-extract = "no prediction" }   # measured: check_DB1_B; both intervals contain 0
+M5_directions = { mindtct = "above 0", iso-extract = "above 0" }   # measured: check_DB1_B: MCC is slower
 no_prediction = "hit@5; the E4 success; the pay-off lists; the comparison with the manuscript; the rotation share"
 both = "a prediction holds when it holds for both extractors"
 failed = "a result against a prediction is reported and never corrected"
