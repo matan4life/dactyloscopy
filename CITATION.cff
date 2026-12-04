@@ -18,9 +18,11 @@
 #            CITATION.cff  has one, and it is deliberately left out
 cff-version: 1.2.0
 message: >-
-  No release has been cited yet. A DOI is minted only when a GitHub Release
-  is published from a `cite/` tag.
+  Cite the Zenodo DOI of the release that you use. Zenodo mints a DOI when a
+  GitHub Release is published from a `cite/` tag.
 title: Dactyloscopy
+version: fingerprint-descriptor-euclidean-minutiae
+date-released: "2026-12-04"
 type: software
 abstract: >-
   A laboratory for fingerprint research in which every number is traceable to
