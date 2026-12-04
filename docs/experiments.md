@@ -355,7 +355,8 @@ run experiments. The rules of an experiment are in its declaration under
   `rigid.wrap` is `rigid.wrap_angle` now.
 - `make reference-backends` runs both backends on every genuine and impostor
   pair of fvc2002/DB1_B and compares each output by `repr`: Jiang-Yau, Hough
-  and the MCC16 cylinders and ranking. It feeds nothing.
+  and the MCC16 cylinders and ranking. It also compares the rankings from
+  stored features with the whole rankings. It feeds nothing.
 - `make references-step0` chooses c and m on fvc2002/DB1_B by the rules of
   the brief. It reads the sources, the seed and the E4 tolerances of
   `experiments/E2E3-DB1A-tuned.toml`.

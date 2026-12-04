@@ -10,6 +10,7 @@ import pytest
 
 from implementation.common import rigid
 from implementation.descriptor import descriptor
+from implementation.descriptor.descriptor_backends import format_canonical_text
 
 SQUARE_SIDE_PX = 160.0
 DISTANCE_TOLERANCE_PX = 9.0
@@ -381,3 +382,19 @@ def test_the_kernel_record():
     provenance = descriptor.collect_kernel_provenance()
     assert provenance["library"] == descriptor.LIBRARY and len(provenance["library_sha256"]) == 64
     assert set(provenance["sources"]) == set(descriptor.SOURCES)
+
+
+def test_stored_descriptions_give_the_comparison():
+    """`compare_described` on two descriptions equals `compare`, every
+    variant, bit for bit."""
+    random_generator = np.random.default_rng(7)
+    minutiae_a = _make_integer_set(random_generator, 30)
+    minutiae_b = _make_noisy_copy(random_generator, minutiae_a)
+    for region, angle in VARIANTS:
+        descriptions = [descriptor.describe(minutiae, region, angle, SQUARE_SIDE_PX)
+                        for minutiae in (minutiae_a, minutiae_b)]
+        from_descriptions = descriptor.compare_described(
+            descriptions, (region, angle, SQUARE_SIDE_PX),
+            (DISTANCE_TOLERANCE_PX, ANGLE_TOLERANCE_DEG))
+        whole = _compare(minutiae_a, minutiae_b, region=region, angle=angle)
+        assert format_canonical_text(from_descriptions) == format_canonical_text(whole)

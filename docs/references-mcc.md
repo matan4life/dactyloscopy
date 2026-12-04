@@ -113,6 +113,11 @@ directions as for the descriptor and Jiang-Yau. Positions are in pixels.
   of the sums.
 - erf, exp, cos and sin come from the C library, in numpy and in the
   kernel. Convention.
+- The kernel builds a cylinder only from the minutiae within R + 3 sigma_S
+  + 1 px of its minutia. A minutia farther away lies more than 3 sigma_S
+  from every valid cell, so no value changes. The 1 px keeps any rounding on
+  the safe side. The numpy reference uses every minutia, and `make
+  reference-backends` compares the two. Convention.
 
 ## Implementation
 
@@ -120,3 +125,16 @@ The Rust kernel is `implementation/references/kernel/src/mcc.rs`, with
 `hull.rs`. The numpy reference is `implementation/references/mcc.py`.
 `make reference-backends` compares them on fvc2002/DB1_B. See
 `docs/experiments.md`.
+
+Each filter also runs in two parts, for the times of 1:N, where the features
+of the gallery are stored:
+
+| filter | features of one impression | ranking of a pair from them |
+|---|---|---|
+| MCC | `mcc.compute_cylinders` | `mcc.rank_cylinders` |
+| Jiang-Yau | `references.compute_jiang_yau_features` | `references.rank_jiang_yau_features` |
+| descriptor | `descriptor.describe`, steps 1 to 4 | `descriptor.compare_described`, steps 5 to 9 |
+| Hough | none: the votes need both impressions | `references.find_hough_peaks` |
+
+The two parts give the ranking of the whole filter, bit for bit. The tests
+and `make reference-backends` check it.

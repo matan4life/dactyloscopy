@@ -28,8 +28,10 @@ mod setting;
 
 use std::f64::consts::PI;
 
+use std::slice::from_raw_parts;
+
 use comparison::Comparison;
-use description::describe;
+use description::{describe, Description};
 use rigid::Minutiae;
 use setting::check_description_setting;
 
@@ -113,6 +115,74 @@ pub unsafe extern "C" fn dsc_compare(
         Ok(comparison) => comparison,
         Err(return_code) => return return_code,
     };
+    let pair_outputs = (anchor_a, anchor_b, matched, score_sum, match_ratio);
+    write_comparison(&comparison, (counts, centres), pair_outputs);
+    0
+}
+
+/// Steps 5 to 9 for the descriptions of a and b that `dsc_describe` wrote:
+/// the comparison of a pair when the descriptions are stored. The setting
+/// (region, angle, square side) is the one of the descriptions, checked as
+/// in `dsc_compare`; the outputs are those of `dsc_compare`.
+///
+/// # Safety
+/// Each StoredDescription must point to arrays of its sizes; every output
+/// must have the room of `dsc_compare`.
+#[no_mangle]
+pub unsafe extern "C" fn dsc_compare_described(
+    description_a: *const StoredDescription,
+    description_b: *const StoredDescription,
+    region: i32,
+    angle: i32,
+    square_side_px: f64,
+    distance_tolerance_px: f64,
+    angle_tolerance_deg: f64,
+    counts: *mut i64,
+    centres: *mut f64,
+    anchor_a: *mut i64,
+    anchor_b: *mut i64,
+    matched: *mut i64,
+    score_sum: *mut f64,
+    match_ratio: *mut f64,
+) -> i32 {
+    let stored = [&*description_a, &*description_b];
+    let setting = (region, angle, square_side_px);
+    let tolerances = (distance_tolerance_px, angle_tolerance_deg);
+    let comparison = match read_descriptions(stored, setting, tolerances) {
+        Ok(comparison) => comparison,
+        Err(return_code) => return return_code,
+    };
+    let pair_outputs = (anchor_a, anchor_b, matched, score_sum, match_ratio);
+    write_comparison(&comparison, (counts, centres), pair_outputs);
+    0
+}
+
+/// One description as `dsc_describe` wrote it: m, the region indices (m),
+/// the distance and angle matrices (m x m), the centre (2) and the number of
+/// undefined angles.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct StoredDescription {
+    n_region: usize,
+    index: *const i64,
+    distances: *const f64,
+    angles: *const f64,
+    centre: *const f64,
+    undefined_angles: usize,
+}
+
+/// The C arrays of `dsc_compare` per anchor pair: anchor_a, anchor_b,
+/// matched, score_sum and match_ratio.
+type RawPairOutputs = (*mut i64, *mut i64, *mut i64, *mut f64, *mut f64);
+
+/// Steps 5 to 9 and the writing of the outputs of `dsc_compare`: (counts,
+/// centres), then the arrays per anchor pair.
+unsafe fn write_comparison(
+    comparison: &Comparison,
+    (counts, centres): (*mut i64, *mut f64),
+    pair_outputs: RawPairOutputs,
+) {
+    let (anchor_a, anchor_b, matched, score_sum, match_ratio) = pair_outputs;
     let rows = comparison.rank_anchor_pairs();
     write_values(centres, &comparison.list_centres());
     write_values(counts, &comparison.list_counts(rows.len()));
@@ -121,7 +191,54 @@ pub unsafe extern "C" fn dsc_compare(
     write_field(anchor_a, &rows, |row| row.anchor_a as i64);
     write_field(anchor_b, &rows, |row| row.anchor_b as i64);
     write_field(matched, &rows, |row| row.n_matched as i64);
-    0
+}
+
+/// The Comparison of two stored descriptions, after the checks of the
+/// setting (region, angle, square side) and of the tolerances (distance,
+/// angle in degrees); the return code of a failed check.
+unsafe fn read_descriptions(
+    stored: [&StoredDescription; 2],
+    (region, angle, square_side_px): (i32, i32, f64),
+    (distance_tolerance_px, angle_tolerance_deg): (f64, f64),
+) -> Result<Comparison, i32> {
+    let setting = check_description_setting(region, angle, square_side_px)?
+        .check_tolerances(distance_tolerance_px, angle_tolerance_deg)?;
+    let [description_a, description_b] = stored.map(|description| read_description(description));
+    Ok(Comparison {
+        description_a,
+        description_b,
+        tolerances: setting.tolerances,
+    })
+}
+
+/// The Description that a C caller gives, as `dsc_describe` wrote it.
+unsafe fn read_description(stored: &StoredDescription) -> Description {
+    let StoredDescription {
+        n_region,
+        index,
+        distances,
+        angles,
+        centre,
+        undefined_angles,
+    } = *stored;
+    Description {
+        region_indices: read_slice(index, n_region)
+            .iter()
+            .map(|&value| value as usize)
+            .collect(),
+        distances: read_slice(distances, n_region * n_region).to_vec(),
+        angles: read_slice(angles, n_region * n_region).to_vec(),
+        centre: [*centre, *centre.add(1)],
+        undefined_angles,
+    }
+}
+
+/// The `length` values at `values`; empty for a null or empty array.
+unsafe fn read_slice<'a, T>(values: *const T, length: usize) -> &'a [T] {
+    if length == 0 || values.is_null() {
+        return &[];
+    }
+    from_raw_parts(values, length)
 }
 
 /// The matching of one anchor pair, given by full-list indices: the

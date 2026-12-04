@@ -69,6 +69,13 @@ class _Comparison(NamedTuple):
     match_ratio: np.ndarray
 
 
+class _StoredDescription(ctypes.Structure):
+    """One description of `describe`, as dsc_compare_described reads it."""
+    _fields_ = [("n_region", ctypes.c_size_t), ("index", ctypes.c_void_p),
+                ("distances", ctypes.c_void_p), ("angles", ctypes.c_void_p),
+                ("centre", ctypes.c_void_p), ("undefined_angles", ctypes.c_size_t)]
+
+
 class _Matching(NamedTuple):
     """The arrays that dsc_match fills, in the order of its arguments."""
     count: np.ndarray
@@ -117,6 +124,40 @@ def compare(minutiae_a, minutiae_b, region, angle, square_side_px, distance_tole
         centres.ctypes.data, anchor_a.ctypes.data, anchor_b.ctypes.data,
         matched_neighbours.ctypes.data, score_sum.ctypes.data, match_ratio.ctypes.data), "compare")
     return _read_comparison(outputs)
+
+
+def compare_described(descriptions, setting, tolerances):
+    """Steps 5 to 9 for the descriptions (a, b) of `describe`: `compare`
+    when the descriptions are stored. `setting` is (region, angle,
+    square_side_px), the setting of the descriptions; `tolerances` is
+    (distance_tolerance_px, angle_tolerance_deg)."""
+    library = _load_library()
+    region, angle, square_side_px = setting
+    region_code, angle_code = _encode_region_and_angle(region, angle)
+    arrays = [_make_description_arrays(description) for description in descriptions]
+    stored = [_store_description(description_arrays) for description_arrays in arrays]
+    outputs = _allocate_comparison(max(stored[0].n_region * stored[1].n_region, 1))
+    _check(library.dsc_compare_described(
+        ctypes.byref(stored[0]), ctypes.byref(stored[1]), region_code, angle_code,
+        float(square_side_px), float(tolerances[0]), float(tolerances[1]),
+        *(output.ctypes.data for output in outputs)), "compare_described")
+    return _read_comparison(outputs)
+
+
+def _make_description_arrays(description):
+    """The contiguous region indices, distances, angles and centre of a
+    description, and its number of undefined angles."""
+    return (np.ascontiguousarray(description["region_minutiae"], np.int64),
+            np.ascontiguousarray(description["distances"], np.float64).reshape(-1),
+            np.ascontiguousarray(description["angles"], np.float64).reshape(-1),
+            np.ascontiguousarray(description["centre"], np.float64).reshape(2),
+            int(description["undefined_angles"]))
+
+
+def _store_description(description_arrays):
+    index, distances, angles, centre, undefined_angles = description_arrays
+    return _StoredDescription(len(index), index.ctypes.data, distances.ctypes.data,
+                              angles.ctypes.data, centre.ctypes.data, undefined_angles)
 
 
 def match(minutiae_a, minutiae_b, anchor_a, anchor_b, region, angle, square_side_px,
@@ -170,6 +211,9 @@ def _declare_functions(library):
     library.dsc_compare.argtypes = ([_size, _pointer, _pointer, _size, _pointer, _pointer,
                                      _int, _int] + [_float] * 3 + [_pointer] * 9)
     library.dsc_compare.restype = _int
+    library.dsc_compare_described.argtypes = ([ctypes.POINTER(_StoredDescription)] * 2
+                                              + [_int, _int] + [_float] * 3 + [_pointer] * 7)
+    library.dsc_compare_described.restype = _int
     library.dsc_match.argtypes = (
         [_size, _pointer, _pointer, _size, _pointer, _pointer, _int, _int] + [_float] * 3
         + [_pointer] * 2 + [_size] * 2 + [_pointer] * 4)

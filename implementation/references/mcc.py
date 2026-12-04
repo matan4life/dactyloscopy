@@ -85,7 +85,8 @@ _size = ctypes.c_size_t
 # ------------------------------------------------------------ the two backends
 def compute_cylinders(minutiae, parameters=MCC16, backend="rust"):
     """The cylinders of the minutiae of one impression: `values` (n, N_S^2
-    N_D), 0 in an invalid cell; `valid_cells` (n, N_S^2); `valid` (n)."""
+    N_D), 0 in an invalid cell; `valid_cells` (n, N_S^2); `valid` (n); and
+    `directions_rad` (n), in [0, 2 pi)."""
     references.check_backend(backend)
     if not len(minutiae.directions):
         return _make_empty_cylinders(parameters)
@@ -102,11 +103,26 @@ def rank_by_mcc(minutiae_pair, parameters=MCC16, backend="rust"):
     references.check_backend(backend)
     minutiae_a, minutiae_b = minutiae_pair
     if not len(minutiae_a.directions) or not len(minutiae_b.directions):
-        return {"anchor_a": np.zeros(0, np.int64), "anchor_b": np.zeros(0, np.int64),
-                "similarity": np.zeros(0)}
+        return _make_empty_ranking()
     if backend == "numpy":
         return rank_by_mcc_numpy(minutiae_a, minutiae_b, parameters)
     return _rank_by_mcc_rust(minutiae_a, minutiae_b, parameters)
+
+
+def rank_cylinders(cylinders_pair, parameters=MCC16, backend="rust"):
+    """`rank_by_mcc` from the cylinders (a, b) of `compute_cylinders`: the
+    comparison of a pair when the cylinders are stored."""
+    references.check_backend(backend)
+    if not len(cylinders_pair[0]["valid"]) or not len(cylinders_pair[1]["valid"]):
+        return _make_empty_ranking()
+    if backend == "numpy":
+        return rank_cylinders_numpy(cylinders_pair, parameters)
+    return _rank_cylinders_rust(cylinders_pair, parameters)
+
+
+def _make_empty_ranking():
+    return {"anchor_a": np.zeros(0, np.int64), "anchor_b": np.zeros(0, np.int64),
+            "similarity": np.zeros(0)}
 
 
 def count_max_cells(parameters=MCC16):
@@ -118,7 +134,8 @@ def count_max_cells(parameters=MCC16):
 def _make_empty_cylinders(parameters):
     n_spatial = parameters.n_spatial_cells ** 2
     return {"values": np.zeros((0, n_spatial * parameters.n_directional_cells)),
-            "valid_cells": np.zeros((0, n_spatial), bool), "valid": np.zeros(0, bool)}
+            "valid_cells": np.zeros((0, n_spatial), bool), "valid": np.zeros(0, bool),
+            "directions_rad": np.zeros(0)}
 
 
 # ------------------------------------------------------------ constants
@@ -176,7 +193,8 @@ def compute_cylinders_numpy(minutiae, parameters):
     sums = _sum_contributions(impression, centres, parameters)
     values = np.where(valid_cells[..., None], apply_sigmoid(sums, parameters), 0.0)
     return {"values": values.reshape(len(impression.positions), -1), "valid_cells": valid_cells,
-            "valid": _is_valid_cylinder(impression.positions, valid_cells, parameters)}
+            "valid": _is_valid_cylinder(impression.positions, valid_cells, parameters),
+            "directions_rad": impression.directions_rad}
 
 
 def place_cell_centres(impression, offsets, cell_side_px):
@@ -314,28 +332,30 @@ def measure_segment_square_distance(segment, point):
 # ------------------------------------------------------------ similarity, numpy
 def rank_by_mcc_numpy(minutiae_a, minutiae_b, parameters):
     """The numpy reference of `rank_by_mcc`."""
-    cylinders_pair = (compute_cylinders_numpy(minutiae_a, parameters),
-                      compute_cylinders_numpy(minutiae_b, parameters))
-    similarity = compute_similarities_numpy(
-        cylinders_pair, (convert_directions(minutiae_a.directions),
-                         convert_directions(minutiae_b.directions)), parameters).reshape(-1)
+    return rank_cylinders_numpy((compute_cylinders_numpy(minutiae_a, parameters),
+                                 compute_cylinders_numpy(minutiae_b, parameters)), parameters)
+
+
+def rank_cylinders_numpy(cylinders_pair, parameters):
+    """The numpy reference of `rank_cylinders`."""
+    similarity = compute_similarities_numpy(cylinders_pair, parameters).reshape(-1)
     order = np.argsort(-similarity, kind="stable")
-    n_minutiae_b = len(minutiae_b.directions)
+    n_minutiae_b = len(cylinders_pair[1]["valid"])
     return {"anchor_a": (order // n_minutiae_b).astype(np.int64),
             "anchor_b": (order % n_minutiae_b).astype(np.int64), "similarity": similarity[order]}
 
 
-def compute_similarities_numpy(cylinders_pair, directions_pair, parameters):
-    """lambda of eqs. (15)-(17) for every pair (k, l), shape (n_a, n_b); 0
-    when the pair is not matchable or a cylinder is not valid."""
+def compute_similarities_numpy(cylinders_pair, parameters):
+    """lambda of eq. (17) for every pair (k, l), shape (n_a, n_b); 0 when the
+    pair is not matchable or a cylinder is not valid."""
     cylinders_a, cylinders_b = cylinders_pair
     common = cylinders_a["valid_cells"][:, None, :] & cylinders_b["valid_cells"][None, :, :]
     difference_sum, sum_a, sum_b = _sum_squares(cylinders_pair, common,
                                                 parameters.n_directional_cells)
     denominator = np.sqrt(sum_a) + np.sqrt(sum_b)
     is_matchable = (cylinders_a["valid"][:, None] & cylinders_b["valid"][None, :]
-                    & (np.abs(subtract_angles(directions_pair[0][:, None],
-                                              directions_pair[1][None, :]))
+                    & (np.abs(subtract_angles(cylinders_a["directions_rad"][:, None],
+                                              cylinders_b["directions_rad"][None, :]))
                        <= parameters.max_direction_difference_rad)
                     & (common.sum(-1) * parameters.n_directional_cells
                        >= parameters.min_matchable_cells * count_max_cells(parameters))
@@ -364,15 +384,38 @@ def _sum_squares(cylinders_pair, common, n_directional_cells):
 def _compute_cylinders_rust(minutiae, parameters):
     positions, directions = references.make_contiguous_arrays(minutiae)
     n_minutiae, n_spatial = len(directions), parameters.n_spatial_cells ** 2
-    values = np.empty((n_minutiae, n_spatial * parameters.n_directional_cells))
-    valid_cells, valid = np.empty((n_minutiae, n_spatial), np.bool_), np.empty(n_minutiae,
-                                                                                np.bool_)
+    cylinders = {"values": np.empty((n_minutiae, n_spatial * parameters.n_directional_cells)),
+                 "valid_cells": np.empty((n_minutiae, n_spatial), np.bool_),
+                 "valid": np.empty(n_minutiae, np.bool_), "directions_rad": np.empty(n_minutiae)}
     sizes, settings = _pack_parameters(parameters)
     return_code = _load_library().ref_mcc_cylinders(
         n_minutiae, positions.ctypes.data, directions.ctypes.data, sizes.ctypes.data,
-        settings.ctypes.data, values.ctypes.data, valid_cells.ctypes.data, valid.ctypes.data)
+        settings.ctypes.data, *_list_cylinder_pointers(cylinders))
     references.check_return_code(return_code, "ref_mcc_cylinders")
-    return {"values": values, "valid_cells": valid_cells, "valid": valid}
+    return cylinders
+
+
+def _list_cylinder_pointers(cylinders):
+    """The pointers of `values`, `valid_cells`, `valid` and `directions_rad`,
+    in the order of the kernel."""
+    return [cylinders[key].ctypes.data
+            for key in ("values", "valid_cells", "valid", "directions_rad")]
+
+
+def _rank_cylinders_rust(cylinders_pair, parameters):
+    contiguous_pair = [{key: np.ascontiguousarray(value) for key, value in cylinders.items()}
+                       for cylinders in cylinders_pair]
+    n_minutiae_a, n_minutiae_b = (len(cylinders["valid"]) for cylinders in contiguous_pair)
+    ranking = {"anchor_a": np.empty(n_minutiae_a * n_minutiae_b, np.int64),
+               "anchor_b": np.empty(n_minutiae_a * n_minutiae_b, np.int64),
+               "similarity": np.empty(n_minutiae_a * n_minutiae_b)}
+    sizes, settings = _pack_parameters(parameters)
+    return_code = _load_library().ref_mcc_rank_cylinders(
+        n_minutiae_a, n_minutiae_b, *_list_cylinder_pointers(contiguous_pair[0]),
+        *_list_cylinder_pointers(contiguous_pair[1]), sizes.ctypes.data, settings.ctypes.data,
+        *(ranking[key].ctypes.data for key in ("anchor_a", "anchor_b", "similarity")))
+    references.check_return_code(return_code, "ref_mcc_rank_cylinders")
+    return ranking
 
 
 def _rank_by_mcc_rust(minutiae_a, minutiae_b, parameters):
@@ -413,8 +456,10 @@ def _load_library():
 
 
 def _declare_functions(library):
-    library.ref_mcc_cylinders.argtypes = [_size] + [_pointer] * 7
+    library.ref_mcc_cylinders.argtypes = [_size] + [_pointer] * 8
     library.ref_mcc_cylinders.restype = ctypes.c_int
     library.ref_mcc_rank.argtypes = [_size] * 2 + [_pointer] * 9
     library.ref_mcc_rank.restype = ctypes.c_int
+    library.ref_mcc_rank_cylinders.argtypes = [_size] * 2 + [_pointer] * 13
+    library.ref_mcc_rank_cylinders.restype = ctypes.c_int
     return library

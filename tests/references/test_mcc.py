@@ -151,3 +151,14 @@ def test_n_max_counts_the_cells_within_the_radius():
     distances_px = side_px * np.hypot(steps[:, None], steps[None, :])
     assert mcc.count_max_cells() == (int((distances_px <= parameters.radius_px).sum())
                                      * parameters.n_directional_cells)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_stored_cylinders_give_the_mcc_ranking(backend):
+    minutiae_pair = (_draw_minutiae(14), _draw_minutiae(15, 31))
+    cylinders_pair = [mcc.compute_cylinders(minutiae, backend=backend)
+                      for minutiae in minutiae_pair]
+    assert format_canonical_text(cylinders_pair[1]) == format_canonical_text(
+        mcc.compute_cylinders(minutiae_pair[1], backend="numpy"))
+    assert format_canonical_text(mcc.rank_cylinders(cylinders_pair, backend=backend)) == (
+        format_canonical_text(mcc.rank_by_mcc(minutiae_pair, backend=backend)))

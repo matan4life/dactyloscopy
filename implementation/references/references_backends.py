@@ -7,8 +7,9 @@ sha256 left out, as in E0) and every pair of the .MFA index; both
 extractors. For each comparison: the Jiang-Yau ranking at each c of the
 grid; the Hough peaks at each m of the grid, K = 20; the verification of the
 top 1 and the top 20 peaks; the MCC16 cylinders of both impressions and the
-MCC ranking. Each output is compared whole, every float bit for bit (by
-`repr`). The weights come from the E1 levels record, the bins
+MCC ranking. The rankings from stored features (the Jiang-Yau features, the
+MCC cylinders) are compared too, and with the whole ranking of the Rust
+kernel. Each output is compared whole, every float bit for bit (by `repr`). The weights come from the E1 levels record, the bins
 and the tolerances from the E0 record of the subset.
 
 The output goes to `derived/recs/reference-backends/<subset>/record.json`.
@@ -91,6 +92,7 @@ def _list_differences(minutiae_pair, alignment_pair, setting):
     Hough peaks at each m with their verifications, then MCC."""
     for angle_weight_factor in references.C_GRID:
         yield _compare_rankings(minutiae_pair, setting, angle_weight_factor)
+    yield from _compare_jiang_yau_split(minutiae_pair, setting)
     for bin_factor in references.M_GRID:
         yield from _compare_hough(alignment_pair, setting.tolerances, bin_factor)
     yield from _compare_mcc(minutiae_pair)
@@ -103,6 +105,26 @@ def _compare_rankings(minutiae_pair, setting, angle_weight_factor):
                                  for backend in BACKENDS)
     return descriptor_backends.describe_difference("jy_rank c=%g" % angle_weight_factor,
                                                    rust_output, numpy_output)
+
+
+def _compare_jiang_yau_split(minutiae_pair, setting):
+    """The features of a and of b, then the ranking from them at each c:
+    each backend, and the Rust ranking from features against the whole one,
+    as a generator."""
+    rust_features, numpy_features = (
+        [references.compute_jiang_yau_features(minutiae, backend=backend)
+         for minutiae in minutiae_pair] for backend in BACKENDS)
+    yield descriptor_backends.describe_difference("jy_features", rust_features, numpy_features)
+    for angle_weight_factor in references.C_GRID:
+        weights = references.compute_weights(setting.levels, setting.extractor,
+                                             angle_weight_factor)
+        rust_output = references.rank_jiang_yau_features(rust_features, weights)
+        yield descriptor_backends.describe_difference(
+            "jy_rank_features c=%g" % angle_weight_factor, rust_output,
+            references.rank_jiang_yau_features(numpy_features, weights, backend="numpy"))
+        yield descriptor_backends.describe_difference(
+            "jy_rank_features c=%g against jy_rank" % angle_weight_factor, rust_output,
+            references.rank_by_jiang_yau(minutiae_pair, weights))
 
 
 def _compare_hough(alignment_pair, tolerances, bin_factor):
@@ -127,16 +149,24 @@ def _compare_hough(alignment_pair, tolerances, bin_factor):
 
 
 def _compare_mcc(minutiae_pair):
-    """The MCC16 cylinders of a and of b, then the MCC ranking, as a
-    generator."""
-    for impression, minutiae in zip("ab", minutiae_pair):
-        rust_output, numpy_output = (mcc.compute_cylinders(minutiae, backend=backend)
-                                     for backend in BACKENDS)
+    """The MCC16 cylinders of a and of b, the MCC ranking, and the ranking
+    from the cylinders: each backend, and the Rust ranking from cylinders
+    against the whole one, as a generator."""
+    rust_cylinders, numpy_cylinders = (
+        [mcc.compute_cylinders(minutiae, backend=backend) for minutiae in minutiae_pair]
+        for backend in BACKENDS)
+    for impression, rust_output, numpy_output in zip("ab", rust_cylinders, numpy_cylinders):
         yield descriptor_backends.describe_difference("mcc_cylinders %s" % impression,
                                                       rust_output, numpy_output)
     rust_output, numpy_output = (mcc.rank_by_mcc(minutiae_pair, backend=backend)
                                  for backend in BACKENDS)
     yield descriptor_backends.describe_difference("mcc_rank", rust_output, numpy_output)
+    from_cylinders = mcc.rank_cylinders(rust_cylinders)
+    yield descriptor_backends.describe_difference(
+        "mcc_rank_cylinders", from_cylinders,
+        mcc.rank_cylinders(numpy_cylinders, backend="numpy"))
+    yield descriptor_backends.describe_difference("mcc_rank_cylinders against mcc_rank",
+                                                  from_cylinders, rust_output)
 
 
 def _build_record_head(repo_root, subset):

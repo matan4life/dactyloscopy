@@ -92,6 +92,54 @@ def _make_empty_ranking():
             "delta": np.zeros(0)}
 
 
+def compute_jiang_yau_features(minutiae, backend="rust"):
+    """F_k = (d1, d2, theta1, theta2, phi1, phi2) of each minutia, (n, 6):
+    the features of one impression. (0, 6) when the list has fewer than
+    three minutiae."""
+    check_backend(backend)
+    if len(minutiae.directions) < MIN_JIANG_YAU_MINUTIAE:
+        return np.zeros((0, N_FEATURES))
+    if backend == "numpy":
+        return compute_jiang_yau_features_numpy(minutiae)
+    return _compute_jiang_yau_features_rust(minutiae)
+
+
+def rank_jiang_yau_features(features_pair, weights, backend="rust"):
+    """`rank_by_jiang_yau` from the features (a, b) of
+    `compute_jiang_yau_features`: the comparison of a pair when the features
+    are stored."""
+    check_backend(backend)
+    features_a, features_b = features_pair
+    if not len(features_a) or not len(features_b):
+        return _make_empty_ranking()
+    if backend == "numpy":
+        return rank_jiang_yau_features_numpy(features_a, features_b, tuple(weights))
+    return _rank_jiang_yau_features_rust(features_pair, tuple(weights))
+
+
+def _compute_jiang_yau_features_rust(minutiae):
+    positions, directions = make_contiguous_arrays(minutiae)
+    features = np.empty((len(directions), N_FEATURES))
+    return_code = load_library().ref_jy_features(
+        len(directions), positions.ctypes.data, directions.ctypes.data, features.ctypes.data)
+    check_return_code(return_code, "ref_jy_features")
+    return features
+
+
+def _rank_jiang_yau_features_rust(features_pair, weights):
+    features_a, features_b = (np.ascontiguousarray(features, np.float64)
+                              for features in features_pair)
+    n_pairs = len(features_a) * len(features_b)
+    ranking = {"anchor_a": np.empty(n_pairs, np.int64), "anchor_b": np.empty(n_pairs, np.int64),
+               "delta": np.empty(n_pairs)}
+    return_code = load_library().ref_jy_rank_features(
+        len(features_a), len(features_b), features_a.ctypes.data, features_b.ctypes.data,
+        float(weights[0]), float(weights[1]),
+        *(ranking[key].ctypes.data for key in ("anchor_a", "anchor_b", "delta")))
+    check_return_code(return_code, "ref_jy_rank_features")
+    return ranking
+
+
 def _rank_by_jiang_yau_rust(minutiae_a, minutiae_b, weights):
     w_d, w_a = weights
     positions_a, directions_a = make_contiguous_arrays(minutiae_a)
@@ -109,15 +157,19 @@ def _rank_by_jiang_yau_rust(minutiae_a, minutiae_b, weights):
 
 def rank_by_jiang_yau_numpy(minutiae_a, minutiae_b, weights):
     """The numpy reference of `rank_by_jiang_yau`; `weights` is (w_d, w_a)."""
+    return rank_jiang_yau_features_numpy(compute_jiang_yau_features_numpy(minutiae_a),
+                                         compute_jiang_yau_features_numpy(minutiae_b), weights)
+
+
+def rank_jiang_yau_features_numpy(features_a, features_b, weights):
+    """The numpy reference of `rank_jiang_yau_features`."""
     w_d, w_a = weights
-    features_a, features_b = (compute_jiang_yau_features(minutiae_a),
-                              compute_jiang_yau_features(minutiae_b))
     features = (features_a[:, None, :], features_b[None, :, :])
     distance_term_px = _compute_distance_term(features)
     angle_term_deg = _compute_angle_term(features)
     dissimilarity = (w_d * distance_term_px + w_a * angle_term_deg).reshape(-1)
     order = np.argsort(dissimilarity, kind="stable")
-    n_minutiae_b = len(minutiae_b.directions)
+    n_minutiae_b = len(features_b)
     return {"anchor_a": (order // n_minutiae_b).astype(np.int64),
             "anchor_b": (order % n_minutiae_b).astype(np.int64), "delta": dissimilarity[order]}
 
@@ -148,8 +200,8 @@ def _compute_angle_difference(features, column):
     return np.abs(rigid.wrap_angle(row_features[..., column] - column_features[..., column]))
 
 
-def compute_jiang_yau_features(minutiae):
-    """F_k = (d1, d2, theta1, theta2, phi1, phi2) of each minutia, (n, 6)."""
+def compute_jiang_yau_features_numpy(minutiae):
+    """The numpy reference of `compute_jiang_yau_features`."""
     positions, directions = make_contiguous_arrays(minutiae)
     n_minutiae = len(directions)
     difference_x_px = positions[None, :, 0] - positions[:, None, 0]
@@ -364,6 +416,11 @@ def _declare_functions(library):
     """The library with the argument and result types of its functions."""
     library.ref_jy_rank.argtypes = [_size] * 2 + [_pointer] * 4 + [_float] * 2 + [_pointer] * 3
     library.ref_jy_rank.restype = ctypes.c_int
+    library.ref_jy_features.argtypes = [_size] + [_pointer] * 3
+    library.ref_jy_features.restype = ctypes.c_int
+    library.ref_jy_rank_features.argtypes = [_size] * 2 + [_pointer] * 2 + [_float] * 2 + [
+        _pointer] * 3
+    library.ref_jy_rank_features.restype = ctypes.c_int
     library.ref_hough.argtypes = ([_size] * 2 + [_pointer] * 4 + [_float] * 2 + [_size]
                                   + [_pointer] * 6)
     library.ref_hough.restype = ctypes.c_int

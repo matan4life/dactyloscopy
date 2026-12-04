@@ -255,3 +255,19 @@ def test_step_1_reads_the_committed_choice():
     assert step1.read_e0_k_min({"result": {"k": 3.0, "alpha": 0.001, "grid": {
         "k=3 alpha=0.001": {"k_min": {"mindtct": 15, "iso-extract": 11}}}}}) == {
         "mindtct": 15, "iso-extract": 11}
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_stored_features_give_the_jiang_yau_ranking(backend):
+    minutiae_a = _make_rounded_minutiae(11)
+    minutiae_b = _make_moved_copy(minutiae_a, (9.0, 4.0, -6.0), _Change(5, 7, 12))
+    features_pair = [references.compute_jiang_yau_features(minutiae, backend=backend)
+                     for minutiae in (minutiae_a, minutiae_b)]
+    assert format_canonical_text(features_pair[0]) == format_canonical_text(
+        references.compute_jiang_yau_features(minutiae_a, backend="numpy"))
+    weights = (1 / 3.54, 0.25 / 6.0)
+    assert format_canonical_text(references.rank_jiang_yau_features(
+        features_pair, weights, backend=backend)) == format_canonical_text(
+        references.rank_by_jiang_yau((minutiae_a, minutiae_b), weights, backend=backend))
+    small = _make_rounded_minutiae(13, n_minutiae=2)
+    assert references.compute_jiang_yau_features(small, backend=backend).shape == (0, 6)

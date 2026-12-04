@@ -21,6 +21,11 @@ const TWO_PI: f64 = 2.0 * PI;
 const N_SIZES: usize = 3;
 /// R, sigma_S, sigma_D, mu_Psi, tau_Psi, Omega, min_VC, min_ME, delta_theta.
 const N_SETTINGS: usize = 9;
+/// A cylinder skips the minutiae farther than R + 3 sigma_S + this margin
+/// from its minutia: no centre of a valid cell lies within 3 sigma_S of
+/// them. The margin keeps any rounding on the safe side, so that no value
+/// changes (`docs/references-mcc.md`).
+const NEIGHBOUR_MARGIN_PX: f64 = 1.0;
 
 /// The parameters of `MccParameters` in `mcc.py`.
 struct Parameters {
@@ -51,13 +56,15 @@ struct Constants {
 }
 
 /// The parameters, their constants, the offsets (u, v) of the spatial cells
-/// with whether each centre lies within R, and N_max.
+/// with whether each centre lies within R, N_max, and the square of the
+/// neighbour cut R + 3 sigma_S + NEIGHBOUR_MARGIN_PX.
 struct Model {
     parameters: Parameters,
     constants: Constants,
     offsets: Vec<(f64, f64)>,
     is_within_radius: Vec<bool>,
     n_max: usize,
+    cut_square_px2: f64,
 }
 
 /// One impression for the model: its positions, its directions in radians
@@ -78,10 +85,25 @@ struct Cylinders {
     directions_rad: Vec<f64>,
 }
 
+/// The arrays of the cylinders of one impression, from `Cylinders` or from
+/// a C caller.
+#[derive(Clone, Copy)]
+struct CylinderView<'a> {
+    values: &'a [f64],
+    valid_cells: &'a [bool],
+    valid: &'a [bool],
+    directions_rad: &'a [f64],
+}
+
+/// The C arguments of the cylinders of one impression: `values`,
+/// `valid_cells`, `valid` and `directions_rad`, as `ref_mcc_cylinders`
+/// writes them.
+type RawCylinders = (*const f64, *const u8, *const u8, *const f64);
+
 /// The cylinders of two impressions, a and b, for the model.
 struct CylinderPair<'a> {
-    cylinders_a: &'a Cylinders,
-    cylinders_b: &'a Cylinders,
+    cylinders_a: CylinderView<'a>,
+    cylinders_b: CylinderView<'a>,
     model: &'a Model,
 }
 
@@ -107,8 +129,8 @@ struct RankOutputs<'a> {
 /// Inputs: `positions` (n, 2), `directions` (n) in degrees, `sizes` (3) and
 /// `settings` (9) as `_pack_parameters` of `mcc.py` packs them.
 /// Outputs: `values` (n N_S^2 N_D), 0 in an invalid cell; `valid_cells`
-/// (n N_S^2) and `valid` (n), 0 or 1. Returns 0; 1 when the list is empty
-/// or a size is not positive.
+/// (n N_S^2) and `valid` (n), 0 or 1; `directions_rad` (n), in [0, 2 pi).
+/// Returns 0; 1 when the list is empty or a size is not positive.
 ///
 /// # Safety
 /// Every pointer must point to an array of the size given above.
@@ -122,6 +144,7 @@ pub unsafe extern "C" fn ref_mcc_cylinders(
     values: *mut f64,
     valid_cells: *mut u8,
     valid: *mut u8,
+    directions_rad: *mut f64,
 ) -> i32 {
     let Some(model) = Model::from_raw(sizes, settings) else {
         return 1;
@@ -134,6 +157,7 @@ pub unsafe extern "C" fn ref_mcc_cylinders(
     from_raw_parts_mut(values, cylinders.values.len()).copy_from_slice(&cylinders.values);
     write_flags(&cylinders.valid_cells, valid_cells);
     write_flags(&cylinders.valid, valid);
+    from_raw_parts_mut(directions_rad, n_minutiae).copy_from_slice(&cylinders.directions_rad);
     0
 }
 
@@ -169,14 +193,71 @@ pub unsafe extern "C" fn ref_mcc_rank(
     let minutiae_a = Minutiae::from_raw(n_minutiae_a, positions_a, directions_a);
     let minutiae_b = Minutiae::from_raw(n_minutiae_b, positions_b, directions_b);
     let similarities = measure_impression_similarities((&minutiae_a, &minutiae_b), &model);
+    write_rank_outputs(&similarities, n_minutiae_b, (order_a, order_b, similarity));
+    0
+}
+
+/// `ref_mcc_rank` from the cylinders of a and of b, as `ref_mcc_cylinders`
+/// writes them: the comparison of a pair when the cylinders are stored.
+///
+/// Inputs: `n_minutiae_a`, `n_minutiae_b`; for a and for b, `values`,
+/// `valid_cells`, `valid` and `directions_rad` of `ref_mcc_cylinders`;
+/// `sizes` and `settings`. Outputs as `ref_mcc_rank`. Returns 0; 1 when a
+/// list is empty or a size is not positive.
+///
+/// # Safety
+/// Every pointer must point to an array of the size given above, and every
+/// flag must be 0 or 1.
+#[no_mangle]
+pub unsafe extern "C" fn ref_mcc_rank_cylinders(
+    n_minutiae_a: usize,
+    n_minutiae_b: usize,
+    values_a: *const f64,
+    valid_cells_a: *const u8,
+    valid_a: *const u8,
+    directions_rad_a: *const f64,
+    values_b: *const f64,
+    valid_cells_b: *const u8,
+    valid_b: *const u8,
+    directions_rad_b: *const f64,
+    sizes: *const i64,
+    settings: *const f64,
+    order_a: *mut i64,
+    order_b: *mut i64,
+    similarity: *mut f64,
+) -> i32 {
+    let Some(model) = Model::from_raw(sizes, settings) else {
+        return 1;
+    };
+    if n_minutiae_a == 0 || n_minutiae_b == 0 {
+        return 1;
+    }
+    let raw_a = (values_a, valid_cells_a, valid_a, directions_rad_a);
+    let raw_b = (values_b, valid_cells_b, valid_b, directions_rad_b);
+    let similarities = CylinderPair {
+        cylinders_a: CylinderView::from_raw(n_minutiae_a, raw_a, &model),
+        cylinders_b: CylinderView::from_raw(n_minutiae_b, raw_b, &model),
+        model: &model,
+    }
+    .measure_similarities();
+    write_rank_outputs(&similarities, n_minutiae_b, (order_a, order_b, similarity));
+    0
+}
+
+/// The ranking of `similarities` into the C arrays (order_a, order_b,
+/// similarity), each as long as `similarities`.
+unsafe fn write_rank_outputs(
+    similarities: &[f64],
+    n_minutiae_b: usize,
+    outputs: (*mut i64, *mut i64, *mut f64),
+) {
     let n_pairs = similarities.len();
     let mut outputs = RankOutputs {
-        order_a: from_raw_parts_mut(order_a, n_pairs),
-        order_b: from_raw_parts_mut(order_b, n_pairs),
-        similarity: from_raw_parts_mut(similarity, n_pairs),
+        order_a: from_raw_parts_mut(outputs.0, n_pairs),
+        order_b: from_raw_parts_mut(outputs.1, n_pairs),
+        similarity: from_raw_parts_mut(outputs.2, n_pairs),
     };
-    write_ranked_pairs(&similarities, n_minutiae_b, &mut outputs);
-    0
+    write_ranked_pairs(similarities, n_minutiae_b, &mut outputs);
 }
 
 unsafe fn write_flags(flags: &[bool], output: *mut u8) {
@@ -194,8 +275,8 @@ fn measure_impression_similarities(
     let cylinders_a = Impression::new(minutiae_pair.0, model).build_cylinders();
     let cylinders_b = Impression::new(minutiae_pair.1, model).build_cylinders();
     CylinderPair {
-        cylinders_a: &cylinders_a,
-        cylinders_b: &cylinders_b,
+        cylinders_a: cylinders_a.view(),
+        cylinders_b: cylinders_b.view(),
         model,
     }
     .measure_similarities()
@@ -255,12 +336,14 @@ impl Model {
             .collect();
         let n_max = is_within_radius.iter().filter(|&&within| within).count()
             * parameters.n_directional_cells;
+        let cut_px = parameters.radius_px + 3.0 * parameters.sigma_s_px + NEIGHBOUR_MARGIN_PX;
         Model {
             parameters,
             constants,
             offsets,
             is_within_radius,
             n_max,
+            cut_square_px2: cut_px * cut_px,
         }
     }
 
@@ -351,6 +434,39 @@ fn measure_square_distance(first: Point, second: Point) -> f64 {
 }
 
 // ------------------------------------------------------------ cylinders
+impl Cylinders {
+    fn view(&self) -> CylinderView<'_> {
+        CylinderView {
+            values: &self.values,
+            valid_cells: &self.valid_cells,
+            valid: &self.valid,
+            directions_rad: &self.directions_rad,
+        }
+    }
+}
+
+impl CylinderView<'_> {
+    /// The cylinders of `n_minutiae` minutiae that a C caller gives.
+    ///
+    /// # Safety
+    /// The arrays must have the sizes of `ref_mcc_cylinders`, and every
+    /// flag must be 0 or 1, as a `bool` is.
+    unsafe fn from_raw<'a>(
+        n_minutiae: usize,
+        raw: RawCylinders,
+        model: &Model,
+    ) -> CylinderView<'a> {
+        let (values, valid_cells, valid, directions_rad) = raw;
+        let n_spatial = n_minutiae * model.count_spatial_cells();
+        CylinderView {
+            values: from_raw_parts(values, n_spatial * model.count_directional_cells()),
+            valid_cells: from_raw_parts(valid_cells as *const bool, n_spatial),
+            valid: from_raw_parts(valid as *const bool, n_minutiae),
+            directions_rad: from_raw_parts(directions_rad, n_minutiae),
+        }
+    }
+}
+
 impl<'a> Impression<'a> {
     fn new(minutiae: &Minutiae, model: &'a Model) -> Impression<'a> {
         let points: Vec<Point> = (0..minutiae.count_minutiae())
@@ -390,7 +506,8 @@ impl<'a> Impression<'a> {
 
     /// The valid cells of the cylinder of `minutia` and their values.
     fn fill_cylinder(&self, cylinders: &mut Cylinders, minutia: usize) {
-        let weights = self.weigh_directions(minutia);
+        let neighbours = self.list_neighbours(minutia);
+        let weights = self.weigh_directions(minutia, &neighbours);
         let (n_spatial, n_directional) = (
             self.model.count_spatial_cells(),
             self.model.count_directional_cells(),
@@ -401,7 +518,7 @@ impl<'a> Impression<'a> {
             };
             cylinders.valid_cells[minutia * n_spatial + cell] = true;
             let start = (minutia * n_spatial + cell) * n_directional;
-            let sums = self.sum_contributions((minutia, centre), &weights);
+            let sums = self.sum_contributions(centre, (&neighbours, &weights));
             for (value, sum) in cylinders.values[start..start + n_directional]
                 .iter_mut()
                 .zip(sums)
@@ -435,15 +552,30 @@ impl<'a> Impression<'a> {
         )
     }
 
-    /// G_D of each neighbour t and directional cell k of `minutia`, at
-    /// t N_D + (k - 1): around d(dphi_k, d(theta_m, theta_t)).
-    fn weigh_directions(&self, minutia: usize) -> Vec<f64> {
+    /// The minutiae t != m within the neighbour cut of `minutia`, in index
+    /// order: the only ones that can lie within 3 sigma_S of a valid cell.
+    fn list_neighbours(&self, minutia: usize) -> Vec<usize> {
+        let centre = self.points[minutia];
+        (0..self.points.len())
+            .filter(|&other| {
+                other != minutia
+                    && measure_square_distance(self.points[other], centre)
+                        <= self.model.cut_square_px2
+            })
+            .collect()
+    }
+
+    /// G_D of each neighbour t of `neighbours` and directional cell k of
+    /// `minutia`, at (position of t) N_D + (k - 1): around d(dphi_k,
+    /// d(theta_m, theta_t)).
+    fn weigh_directions(&self, minutia: usize, neighbours: &[usize]) -> Vec<f64> {
         let constants = &self.model.constants;
         let cell_angles: Vec<f64> = (1..=self.model.count_directional_cells())
             .map(|index| -PI + (index as f64 - 0.5) * constants.cell_angle_rad)
             .collect();
-        let mut weights = Vec::with_capacity(self.points.len() * cell_angles.len());
-        for &neighbour_rad in &self.directions_rad {
+        let mut weights = Vec::with_capacity(neighbours.len() * cell_angles.len());
+        for &neighbour in neighbours {
+            let neighbour_rad = self.directions_rad[neighbour];
             let relative_rad = subtract_angles(self.directions_rad[minutia], neighbour_rad);
             weights.extend(cell_angles.iter().map(|&cell_angle| {
                 compute_directional_weight(subtract_angles(cell_angle, relative_rad), constants)
@@ -452,21 +584,23 @@ impl<'a> Impression<'a> {
         weights
     }
 
-    /// sum over t != m of G_S(|m_t - p|) G_D for each directional cell, in
-    /// neighbour order from 0; t counts when |m_t - p|^2 <= (3 sigma_S)^2.
-    fn sum_contributions(&self, cell: (usize, Point), weights: &[f64]) -> Vec<f64> {
-        let ((minutia, centre), constants) = (cell, &self.model.constants);
+    /// sum over t != m of G_S(|m_t - p|) G_D for each directional cell of
+    /// the cell with centre p, in neighbour order from 0; t counts when
+    /// |m_t - p|^2 <= (3 sigma_S)^2. `directional` is (neighbours, their
+    /// weights) of `list_neighbours` and `weigh_directions`.
+    fn sum_contributions(&self, centre: Point, directional: (&[usize], &[f64])) -> Vec<f64> {
+        let ((neighbours, weights), constants) = (directional, &self.model.constants);
         let n_directional = self.model.count_directional_cells();
         let mut sums = vec![0.0; n_directional];
-        for (neighbour, &point) in self.points.iter().enumerate() {
-            let square_px2 = measure_square_distance(point, centre);
-            if neighbour == minutia || !(square_px2 <= constants.neighbourhood_square_px2) {
+        for (position, &neighbour) in neighbours.iter().enumerate() {
+            let square_px2 = measure_square_distance(self.points[neighbour], centre);
+            if !(square_px2 <= constants.neighbourhood_square_px2) {
                 continue;
             }
             let spatial =
                 (-square_px2 / constants.two_variance_px2).exp() / constants.spatial_norm_px;
             let neighbour_weights =
-                &weights[neighbour * n_directional..(neighbour + 1) * n_directional];
+                &weights[position * n_directional..(position + 1) * n_directional];
             for (sum, weight) in sums.iter_mut().zip(neighbour_weights) {
                 *sum += spatial * weight;
             }

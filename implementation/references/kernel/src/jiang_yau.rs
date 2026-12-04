@@ -1,7 +1,8 @@
 //! Jiang-Yau local structures: the ranking of every minutia pair by the
-//! dissimilarity of their structures (`docs/references.md`).
+//! dissimilarity of their structures (`docs/references.md`), whole or in
+//! two parts: the features of one impression, and the ranking from them.
 
-use std::slice::from_raw_parts_mut;
+use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 use alignment_search::is_nearer;
 use rigid::Minutiae;
@@ -46,14 +47,92 @@ pub unsafe extern "C" fn ref_jy_rank(
         &compute_jiang_yau_features(&minutiae_b),
         &Weights { w_d, w_a },
     );
+    write_rank_outputs(&dissimilarities, n_minutiae_b, (order_a, order_b, delta));
+    0
+}
+
+/// F_k of each minutia of one impression, as `ref_jy_rank` builds them:
+/// the features of an impression when they are stored.
+///
+/// Inputs: `positions` (n, 2), `directions` (n). Output: `features` (n, 6).
+/// Returns 0; 1 when the list has fewer than three minutiae.
+///
+/// # Safety
+/// Every pointer must point to an array of the size given above.
+#[no_mangle]
+pub unsafe extern "C" fn ref_jy_features(
+    n_minutiae: usize,
+    positions: *const f64,
+    directions: *const f64,
+    features: *mut f64,
+) -> i32 {
+    if n_minutiae < MIN_MINUTIAE_JIANG_YAU {
+        return 1;
+    }
+    let minutiae = Minutiae::from_raw(n_minutiae, positions, directions);
+    let output = from_raw_parts_mut(features, n_minutiae * N_FEATURES);
+    for (row, feature) in output
+        .chunks_exact_mut(N_FEATURES)
+        .zip(compute_jiang_yau_features(&minutiae))
+    {
+        row.copy_from_slice(&feature);
+    }
+    0
+}
+
+/// `ref_jy_rank` from the features (n1, 6) of a and (n2, 6) of b that
+/// `ref_jy_features` writes: the comparison of a pair when the features are
+/// stored. Outputs as `ref_jy_rank`. Returns 0; 1 when a list has fewer than
+/// three minutiae.
+///
+/// # Safety
+/// Every pointer must point to an array of the size given above.
+#[no_mangle]
+pub unsafe extern "C" fn ref_jy_rank_features(
+    n_minutiae_a: usize,
+    n_minutiae_b: usize,
+    features_a: *const f64,
+    features_b: *const f64,
+    w_d: f64,
+    w_a: f64,
+    order_a: *mut i64,
+    order_b: *mut i64,
+    delta: *mut f64,
+) -> i32 {
+    if n_minutiae_a < MIN_MINUTIAE_JIANG_YAU || n_minutiae_b < MIN_MINUTIAE_JIANG_YAU {
+        return 1;
+    }
+    let dissimilarities = compute_dissimilarities(
+        &read_features(features_a, n_minutiae_a),
+        &read_features(features_b, n_minutiae_b),
+        &Weights { w_d, w_a },
+    );
+    write_rank_outputs(&dissimilarities, n_minutiae_b, (order_a, order_b, delta));
+    0
+}
+
+/// The features (n, 6) that a C caller gives.
+unsafe fn read_features(features: *const f64, n_minutiae: usize) -> Vec<[f64; N_FEATURES]> {
+    from_raw_parts(features, n_minutiae * N_FEATURES)
+        .chunks_exact(N_FEATURES)
+        .map(|row| <[f64; N_FEATURES]>::try_from(row).unwrap())
+        .collect()
+}
+
+/// The ranking of `dissimilarities` into the C arrays (order_a, order_b,
+/// delta), each as long as `dissimilarities`.
+unsafe fn write_rank_outputs(
+    dissimilarities: &[f64],
+    n_minutiae_b: usize,
+    outputs: (*mut i64, *mut i64, *mut f64),
+) {
     let n_pairs = dissimilarities.len();
     let mut outputs = RankOutputs {
-        order_a: from_raw_parts_mut(order_a, n_pairs),
-        order_b: from_raw_parts_mut(order_b, n_pairs),
-        delta: from_raw_parts_mut(delta, n_pairs),
+        order_a: from_raw_parts_mut(outputs.0, n_pairs),
+        order_b: from_raw_parts_mut(outputs.1, n_pairs),
+        delta: from_raw_parts_mut(outputs.2, n_pairs),
     };
-    write_ranked_pairs(&dissimilarities, n_minutiae_b, &mut outputs);
-    0
+    write_ranked_pairs(dissimilarities, n_minutiae_b, &mut outputs);
 }
 
 /// The weights of the distance and of the angle term.
