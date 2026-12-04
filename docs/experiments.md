@@ -347,16 +347,19 @@ run experiments. The rules of an experiment are in its declaration under
 
 ## `make reference-backends` and `make references-step0` (Brief RECS-6)
 
-- Definitions: `docs/references.md`; MCC (Brief RECS-8): `docs/references-mcc.md`.
-  Code: `implementation/references/references.py` and `mcc.py` (the Rust kernels of
-  `implementation/references/kernel/` and their numpy references).
+- Definitions: `docs/references.md`; MCC (Brief RECS-8): `docs/references-mcc.md`;
+  the IBM order and M3gl (Brief RECS-9): `docs/references-ibm-m3gl.md`.
+  Code: `implementation/references/references.py`, `mcc.py`, `ibm.py` and
+  `m3gl.py` (the Rust kernels of `implementation/references/kernel/` and their
+  numpy references).
 - `experiments/REFERENCES-DB1A.toml` pins the sha256 of `docs/references.md`. Do not
   edit that file. Its code paths are from before the layout of 2026-12-02, and its
   `rigid.wrap` is `rigid.wrap_angle` now.
 - `make reference-backends` runs both backends on every genuine and impostor
-  pair of fvc2002/DB1_B and compares each output by `repr`: Jiang-Yau, Hough
-  and the MCC16 cylinders and ranking. It also compares the rankings from
-  stored features with the whole rankings. It feeds nothing.
+  pair of fvc2002/DB1_B and compares each output by `repr`: Jiang-Yau, Hough,
+  the MCC16 cylinders and ranking, the IBM and radial orders, and the M3gl
+  triplets, M and global step. It also compares the rankings from stored
+  features with the whole rankings. It feeds nothing.
 - `make references-step0` chooses c and m on fvc2002/DB1_B by the rules of
   the brief. It reads the sources, the seed and the E4 tolerances of
   `experiments/E2E3-DB1A-tuned.toml`.

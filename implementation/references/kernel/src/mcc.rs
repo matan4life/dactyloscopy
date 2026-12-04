@@ -389,7 +389,7 @@ fn make_offsets(n_cells: usize) -> Vec<(f64, f64)> {
 
 /// Degrees to radians in [0, 2 pi): fmod, then 2 pi added to a negative
 /// remainder.
-fn convert_direction(direction_deg: f64) -> f64 {
+pub(crate) fn convert_direction(direction_deg: f64) -> f64 {
     let remainder = (direction_deg * RADIANS_PER_DEGREE) % TWO_PI;
     if remainder < 0.0 {
         remainder + TWO_PI
