@@ -17,9 +17,10 @@ are in `docs/references.md` and `docs/references-mcc.md`.
   triplets", Sensors 12(3), 2012, pp. 3418-3437, doi:10.3390/s120303418,
   CC BY 3.0.
 
-Brief RECS-9 states that the text of [IBM] was read on 2026-12-04 on Google
-Patents. It was not read for this file: each [IBM] line below is [IBM] as
-Brief RECS-9 gives it.
+The text of [IBM] was read for this file on 2026-12-04: the PDF is
+`fingerprint_experiments/US6314197.pdf` in the owner's files. The reference
+matcher 605 is in col. 9, line 55, to col. 11, line 9. It agrees with Brief
+RECS-9.
 
 The full text of [M3gl] was read for this file on 2026-12-04: the PDF is
 `fingerprint_experiments/sensors-12-03418.pdf` in the owner's files. Where
@@ -40,15 +41,16 @@ difference.
 
 | item | definition | source |
 |---|---|---|
-| centre | c = (1/n) sum of the positions of all n minutiae of the impression | [IBM], the formula after step 790 |
+| centre | c = (1/n) sum of the positions of all n minutiae of the impression | [IBM] col. 10, lines 1-15: x_c = (1/M) sum x_i, y_c = (1/M) sum y_i, M the number of minutiae |
 | distance | r(i) = sqrt((x_i - c_x)^2 + (y_i - c_y)^2) | Brief RECS-9 |
 | rank | rho(i) in 1 ... n orders the minutiae of one impression by r ascending; a tie takes the lower index | Brief RECS-9 |
 | features of one impression | c, r and rho | Brief RECS-9 |
-| first pair | the minutia closest to the centre in each impression | [IBM], steps 790 and 796 |
-| IBM order | every pair (k, l) ascending by rho_a(k) + rho_b(l); a tie takes the lower max(rho_a(k), rho_b(l)), then the lower k, then the lower l | Brief RECS-9, its reading of "the next closest pair" of [IBM] |
+| first pair | the minutia closest to the centre in each impression | [IBM] col. 9, line 65, to col. 10, line 19: step 790 selects "in the increasing order of the distance of the minutiae from the center of mass" |
+| IBM order | every pair (k, l) ascending by rho_a(k) + rho_b(l); a tie takes the lower max(rho_a(k), rho_b(l)), then the lower k, then the lower l | Brief RECS-9, its reading of step 796 of [IBM] col. 10, lines 19-24: "a next pair is selected (e.g., the next closest pair to the respective centers of mass)" |
 | radial order | every pair (k, l) ascending by abs(r_a(k) - r_b(l)); a tie takes the lower k, then the lower l | Brief RECS-9; not in [IBM] |
-| not taken | the ridge endings only (types change between impressions; iso-extract leaves some untyped); the ridge alignment score and its threshold 0.8 (the E0 verification replaces it) | Brief RECS-9 |
-| sequential reading | [IBM] stops at the first pair that passes its threshold; here the IBM order is verified pair by pair until one reaches k_min | Brief RECS-9; reported, no prediction |
+| not taken | the ridge endings only, [IBM] col. 11, lines 7-9 (types change between impressions; iso-extract leaves some untyped); the ridge alignment score of step 792 and its threshold a_s = 0.8, col. 10, lines 49-52 (the E0 verification replaces it) | Brief RECS-9 |
+| not taken | the alternative of [IBM] col. 10, lines 53-64: score every pair and take the best; the exhaustive search of E4 plays this part | convention |
+| sequential reading | [IBM] stops at the first pair that passes the threshold (step 793) and fails when no pair is left (step 795), col. 10, lines 19-27; here the IBM order is verified pair by pair until one reaches k_min | Brief RECS-9; reported, no prediction |
 
 ## Method 2: M3gl
 
