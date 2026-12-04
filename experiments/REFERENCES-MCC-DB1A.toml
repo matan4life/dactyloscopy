@@ -24,6 +24,7 @@ history = [
   "Step 0 on fvc2002/DB1_B gives the directions of M2 to M5. This file takes them after that check.",
   "Step 0 ran at 030c02f on the draft of 3331ed9 (bca287a). M3 and M4 give no prediction: their DB1_B intervals reach 0.",
   "The owner decided after that check: the MCC kernel cuts the neighbours beyond R + 3 sigma_S + 1 px, and no value changes (748c990; make reference-backends, 650 of 650 equal); the timing pass splits each filter into the features of one impression and the ranking of the pair. Step 0 runs again; its directions replace those of bca287a.",
+  "Step 0 ran again at 208e366 (run commit 5dce035). Its result block equals that of bca287a, so the directions stay the same.",
 ]
 
 [sources]
@@ -51,6 +52,8 @@ jiang_yau_DB1_A = "runs/20261202-fvc2002_DB1_A-references-step1-823d0aa/results.
 jiang_yau_DB1_A_sha256 = "a430a43ed17238fed1381d407106b98dede66e678ed1bedbe5333652f9b8019a"
 jiang_yau_DB1_B = "runs/20261202-fvc2002_DB1_B-references-step1-8c5f63d/results.json"   # make references-check
 jiang_yau_DB1_B_sha256 = "b03b795a959f5125e95f79e7e87bcb6cea1baa24104d2ad46add74f6f26d4c4c"
+check_DB1_B = "runs/20261204-fvc2002_DB1_B-references-mcc-208e366/results.json"   # make references-mcc-step0 at 208e366
+check_DB1_B_sha256 = "20247293518449cd4bb53ae33982762ded696b8d944892b9b0158c439e36821a"
 
 [methods]
 # [MCC]; the code refuses values that differ from mcc.MCC16
@@ -91,7 +94,12 @@ M2 = "hit@1 of MCC minus Jiang-Yau"
 M3 = "hit@20 of MCC minus Jiang-Yau"
 M4 = "hit@1 of MCC minus A3"
 M5 = "the cascade time per pair at K = 20, MCC minus Jiang-Yau"
-directions = "written by the DB1_B check into its record (check_DB1_B); step 1 on DB1_A reads them from there, M1 fixed"
+directions = "written by the DB1_B check into its record (check_DB1_B); step 1 on DB1_A reads them from there, M1 fixed; copied below"
+M1_directions = { mindtct = "above 0", iso-extract = "above 0" }   # fixed; check_DB1_B agrees
+M2_directions = { mindtct = "above 0", iso-extract = "above 0" }   # measured: check_DB1_B
+M3_directions = { mindtct = "no prediction", iso-extract = "no prediction" }   # measured: check_DB1_B; both intervals start at 0
+M4_directions = { mindtct = "no prediction", iso-extract = "no prediction" }   # measured: check_DB1_B; both intervals contain 0
+M5_directions = { mindtct = "above 0", iso-extract = "above 0" }   # measured: check_DB1_B: MCC is slower
 no_prediction = "hit@5; the E4 success; the pay-off lists; the comparison with the manuscript; the rotation share; the time split"
 both = "a prediction holds when it holds for both extractors"
 failed = "a result against a prediction is reported and never corrected"
