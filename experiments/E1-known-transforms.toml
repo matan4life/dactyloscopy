@@ -46,12 +46,12 @@ match_ratio_threshold = 0.3     # manuscript; a reporting threshold only
 disk_radius = "square_side_px / sqrt(pi)"   # derived
 tuning = "none: every variant uses these values"
 
-# Step 1: measured by make e1-levels, revision c776891, on the frozen E0 run.
+# Step 1: measured by make e1-levels, revision 222c718, on the frozen E0 run.
 [levels]
 origin = "measured"
 record = "derived/recs/e1-levels/fvc2002_DB1_B/record.json"
-record_sha256 = "9a57efd97da0c79c9db48ffa05015aa81ce82ce2340a6558a9bb8a4f3893e029"
-e0_record_sha256 = "e0e5d02d58421fb7ee2cd1a03d5b808c67f3323ce3ab36ea9717746edc051789"
+record_sha256 = "9abee7eea665abe1e597c766163afb9fdd06927fe4a2f9013e9102eb52be6567"
+e0_record_sha256 = "8f05d49c39c988c0881cc6281871243772f1492a2c388c964a313b5edc3c1e7d"
 definitions = "the rules block of the record and the docstring of implementation/library/e1_levels.py"
 sigma_pos_px = 2.5034484739825555
 sigma_dir_deg = { mindtct = 6.006531129579561, iso-extract = 4.264291651849183 }

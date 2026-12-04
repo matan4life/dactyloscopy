@@ -1,0 +1,243 @@
+{
+ "code_revision": "0e77b1fdeb1ad2f1ecc693a4b8c5d6c1ad83ea18",
+ "dataset_id": "fvc2002/DB1_A",
+ "declaration": {
+  "path": "experiments/E2E3-DB1A-tuned.toml",
+  "sha256": "d4a000bbe2b5cf40d606a7137caea543fab45953ff8728ba2d5a5f134b8aee25"
+ },
+ "dirty": false,
+ "manifests_verified_before_run": {
+  "MAN-fvc2002.v1.json": {
+   "checked": 16,
+   "failed": 0,
+   "refused": 0,
+   "total": 124
+  },
+  "MAN-metrics.v1.json": {
+   "checked": 0,
+   "failed": 0,
+   "refused": 0,
+   "total": 11
+  },
+  "MAN-tools.v2.json": {
+   "checked": 15,
+   "failed": 0,
+   "refused": 0,
+   "total": 137
+  }
+ },
+ "metric_id": null,
+ "n_genuine": 2560,
+ "n_impostor": 0,
+ "protocol_id": "Brief RECS-7: drift terms, a check of a model without fitted parameters on known data: the drift of DB1_A was measured in E2",
+ "provisional": false,
+ "result": {
+  "conventions": {
+   "area": "block centres outside the other foreground, 64 px^2 each",
+   "covariance": "numpy cov, ddof 1, of all minutiae",
+   "foreground": "mindtct quality value >= 1, block centres",
+   "quality": "the mean value over the foreground blocks"
+  },
+  "files_sha256": {
+   "terms.csv.gz": "622017640adae8b10a4de7ab655f046cdd90046c62544ae446ae4b2d941f162a"
+  },
+  "label": "drift terms, a check of a model without fitted parameters on known data: the drift of DB1_A was measured in E2",
+  "tables": [
+   {
+    "extractor": "mindtct",
+    "mean_D2": {
+     "hi": 4612.102480863232,
+     "lo": 3542.8215580160822,
+     "mean": 4068.931926300177
+    },
+    "mean_G2": {
+     "hi": 4749.592821401696,
+     "lo": 3667.920801367632,
+     "mean": 4192.913567188576
+    },
+    "mean_Gq2": {
+     "hi": 4615.868026436866,
+     "lo": 3602.8697029010723,
+     "mean": 4103.749201752984
+    },
+    "mean_pred": {
+     "hi": 5237.8026289854115,
+     "lo": 4149.24866896535,
+     "mean": 4679.980919966806
+    },
+    "mean_pred_q": {
+     "hi": 5108.50021450536,
+     "lo": 4090.320141573839,
+     "mean": 4590.816554531213
+    },
+    "mean_res2": {
+     "hi": 466.8657961266545,
+     "lo": 384.2291257762782,
+     "mean": 424.1174978851301
+    },
+    "mean_res_q2": {
+     "hi": 473.3628252528727,
+     "lo": 387.1424413218594,
+     "mean": 428.8453487879007
+    },
+    "mean_sampling": {
+     "hi": 505.9099362702791,
+     "lo": 468.2789403702816,
+     "mean": 487.0673527782292
+    },
+    "other_terciles": {
+     "causes_abs_mean": {
+      "n_a_minus_n_b": 10.468658465143527
+     },
+     "causes_mean": {
+      "area_a_out_px2": 13518.847100175746,
+      "area_b_out_px2": 11238.95489162273,
+      "n_a_minus_n_b": 2.0808435852372584,
+      "overlap_share": 0.8213532766225901,
+      "quality_a": 3.265525697591385,
+      "quality_b": 3.214590006141547,
+      "rotation_deg": 9.1921295721251,
+      "t_px": 75.59552240933513
+     },
+     "pairs": 1707
+    },
+    "pairs": 2560,
+    "pearson_D2_pred": 0.9159024403185873,
+    "pearson_D2_pred_q": 0.9146172874791545,
+    "spearman_D2_pred": 0.8756537572111626,
+    "spearman_D2_pred_q": 0.8714679891527946,
+    "top_tercile": {
+     "D2_min": 3390.234297278271,
+     "causes_abs_mean": {
+      "n_a_minus_n_b": 12.492379835873388
+     },
+     "causes_mean": {
+      "area_a_out_px2": 26666.46658851114,
+      "area_b_out_px2": 24327.80304806565,
+      "n_a_minus_n_b": 2.668229777256741,
+      "overlap_share": 0.6385202402912813,
+      "quality_a": 3.2469970467339366,
+      "quality_b": 3.2237316696269187,
+      "rotation_deg": 9.66152651343763,
+      "t_px": 143.9644645841069
+     },
+     "geometric_larger": 850,
+     "geometric_q_larger": 850,
+     "pairs": 853,
+     "sampling_larger": 3
+    }
+   },
+   {
+    "extractor": "iso-extract",
+    "mean_D2": {
+     "hi": 4654.8680867494595,
+     "lo": 3390.4975283080717,
+     "mean": 4000.712989946011
+    },
+    "mean_G2": {
+     "hi": 4749.592821401696,
+     "lo": 3667.920801367632,
+     "mean": 4192.913567188576
+    },
+    "mean_Gq2": {
+     "hi": 4615.868026436866,
+     "lo": 3602.8697029010723,
+     "mean": 4103.749201752984
+    },
+    "mean_pred": {
+     "hi": 5206.056854781979,
+     "lo": 4113.361314581892,
+     "mean": 4646.692178919119
+    },
+    "mean_pred_q": {
+     "hi": 5073.565113910692,
+     "lo": 4053.053025348846,
+     "mean": 4557.527813483526
+    },
+    "mean_res2": {
+     "hi": 458.3576792386576,
+     "lo": 379.1594136174502,
+     "mean": 418.35518123532984
+    },
+    "mean_res_q2": {
+     "hi": 505.1922797054831,
+     "lo": 413.830185395225,
+     "mean": 458.3848329887977
+    },
+    "mean_sampling": {
+     "hi": 479.3962660782112,
+     "lo": 427.93281599066364,
+     "mean": 453.7786117305428
+    },
+    "other_terciles": {
+     "causes_abs_mean": {
+      "n_a_minus_n_b": 8.715875805506737
+     },
+     "causes_mean": {
+      "area_a_out_px2": 13514.460456942004,
+      "area_b_out_px2": 11309.853544229643,
+      "n_a_minus_n_b": 0.4299941417691857,
+      "overlap_share": 0.8202750101860912,
+      "quality_a": 3.26301454639648,
+      "quality_b": 3.2102386246244845,
+      "rotation_deg": 9.032163880809817,
+      "t_px": 75.30925764375776
+     },
+     "pairs": 1707
+    },
+    "pairs": 2560,
+    "pearson_D2_pred": 0.9108149351484927,
+    "pearson_D2_pred_q": 0.8992247092793583,
+    "spearman_D2_pred": 0.8720929153395087,
+    "spearman_D2_pred_q": 0.8599472409047695,
+    "top_tercile": {
+     "D2_min": 2803.771464936505,
+     "causes_abs_mean": {
+      "n_a_minus_n_b": 14.277842907385697
+     },
+     "causes_mean": {
+      "area_a_out_px2": 26675.245017584995,
+      "area_b_out_px2": 24185.922626025793,
+      "n_a_minus_n_b": 2.8007033997655335,
+      "overlap_share": 0.6406780372515437,
+      "quality_a": 3.252022293029016,
+      "quality_b": 3.232439533928942,
+      "rotation_deg": 9.981645429117805,
+      "t_px": 144.53732971287664
+     },
+     "geometric_larger": 849,
+     "geometric_q_larger": 849,
+     "pairs": 853,
+     "sampling_larger": 4
+    }
+   }
+  ]
+ },
+ "run_id": "20261202-fvc2002_DB1_A-drift-terms-0e77b1f",
+ "seed": 20261201,
+ "set": {
+  "entries": 800,
+  "path": "manifests/checksums/fvc2002/DB1_A.sha256",
+  "sha256": "11e365c8af1daee531cdc5619b421517562ab8588a400cad1c099fd13acca7d2"
+ },
+ "sources_sha256": {
+  "e0_record_DB1_A": "4e2d2dceeef993d55a7c1c7e127875db86d134e83861de508f7fbe82cc2f3a48",
+  "levels_record": "9abee7eea665abe1e597c766163afb9fdd06927fe4a2f9013e9102eb52be6567"
+ },
+ "statistics": "means with cluster intervals by finger; not a registered metric",
+ "tools": {
+  "iso-extract": {
+   "directory": "minutiae/fvc2002_DB1_A_iso-extract",
+   "extraction_code_revision": "e4e26dc8db0a7aa16a466bd3092d161285b06bbd",
+   "extraction_provisional": false,
+   "templates_sha256": "88b099230d76b48478e7f1e00cc26cf039dbc352fed7a522ace66a0dfed34891"
+  },
+  "mindtct": {
+   "directory": "minutiae/fvc2002_DB1_A_mindtct",
+   "extraction_code_revision": "e4e26dc8db0a7aa16a466bd3092d161285b06bbd",
+   "extraction_provisional": false,
+   "templates_sha256": "100feb9d58a54ab8c3e8294dc61c30c67adcc7805945b112b2b1f0a51920369d"
+  }
+ },
+ "wall_seconds": 81.75290036201477
+}

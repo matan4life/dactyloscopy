@@ -10,7 +10,7 @@ declaration. It reads recorded files, checks their sha256, and fits nothing.
     comparisons with G >= 3 and 0 < p < 1; the relative shortfall
     1 - mean(m) / ((n_a - 1) q) of the wrong pairs; the mean observed best
     true and best wrong counts against d.
-1c. From the first recording (d723cec): hit@1(S2) - hit@1(S1) at each d;
+1c. From the first recording (f05d4ff): hit@1(S2) - hit@1(S1) at each d;
     the range over the 8 directions of the mean G / true pairs of a's
     region at d = 60 and 80, square (S1) against disk (S2).
 

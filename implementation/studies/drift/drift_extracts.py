@@ -32,7 +32,7 @@ SUBSET = "fvc2002/DB1_B"
 # the name and the recording of each source
 SOURCES = (("controlled", drift.FIRST_RECORDING),
            ("terms", drift.Recording(
-               "runs/20261202-fvc2002_DB1_B-drift-terms-6165592/results.json", SUBSET,
+               "runs/20261202-fvc2002_DB1_B-drift-terms-44b32d4/results.json", SUBSET,
                "drift-terms", "terms.csv.gz")))
 SETTING = "S1"
 D_PX = (20.0, 40.0, 60.0, 80.0)

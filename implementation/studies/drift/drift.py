@@ -127,7 +127,7 @@ EXTENDED_FIELDS = ("eps_wrong_px", "eps_wrong_pct", "share_true_mean", "share_tr
                    "m_wrong_mean", "m_wrong_var")
 # the first recording of Part 2: the extended run must repeat it, and the runs after the
 # result read it
-FIRST_RECORDING = Recording("runs/20261202-fvc2002_DB1_B-drift-controlled-ed36417/results.json",
+FIRST_RECORDING = Recording("runs/20261202-fvc2002_DB1_B-drift-controlled-511c578/results.json",
                             CONTROLLED, "drift-controlled", "comparisons.csv.gz")
 # Brief RECS-7B, Step 1d: per true anchor pair, for S1 and S5 only; written after signing
 STEP1D_SETTINGS = ("S1", "S5")

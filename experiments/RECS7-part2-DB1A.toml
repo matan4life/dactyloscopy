@@ -14,35 +14,35 @@ date = "2026-12-02"
 status = "approved"
 brief = "RECS-7B, 2026-12-02"
 history = [
-  "Step 1 on DB1_B, after the result: 06b1b34, 81e6385, ee6ba3c. P3, P9 and P10 are withdrawn because DB1_B contradicts them; their B values stay beside them.",
+  "Step 1 on DB1_B, after the result: 27ccf5d, 342e674, dd8aeb9. P3, P9 and P10 are withdrawn because DB1_B contradicts them; their B values stay beside them.",
   "P16 and P17 were added after Step 1, with a basis on DB1_B. P18 was added after Step 1; no data have been seen for it.",
-  "The checks of P14 at d = 80 and of P12 in the bin of at least 70 px held on DB1_B (cdbe241); neither is withdrawn.",
+  "The checks of P14 at d = 80 and of P12 in the bin of at least 70 px held on DB1_B (29dfba0); neither is withdrawn.",
   "fvc2002/DB1_A was read by earlier runs; Part 2 has never run on it.",
 ]
 
 [sources]
-part2_first_DB1_B = "runs/20261202-fvc2002_DB1_B-drift-controlled-ed36417/results.json"
-part2_first_DB1_B_sha256 = "11d1d9435f648b96eb3e7389f21dfc885863b606607cc3e19c88ebfa2928570e"
-part2_extended_DB1_B = "runs/20261202-fvc2002_DB1_B-drift-controlled-ext-06b1b34/results.json"
-part2_extended_DB1_B_sha256 = "9120a5fa7d18fef7464b8fa3c847ec46d2ddfd3ff60eeefec6c6389ef8cf0ce3"
-step1_DB1_B = "runs/20261202-fvc2002_DB1_B-drift-step1-81e6385/results.json"
-step1_DB1_B_sha256 = "a94feff2fd4514b4de8e9ab872405738fcd46206bdef13fffed51300ef879506"
-checks_DB1_B = "runs/20261202-fvc2002_DB1_B-drift-checks-58b1bdc/results.json"
-checks_DB1_B_sha256 = "e3fca1c0093fb933a195dfa64c8b63bd985245d2ac0e8e9efcc0ee3729b9e7ed"
-collapse_DB1_B = "runs/20261202-fvc2002_DB1_B-drift-collapse-6e7a237/results.json"
-collapse_DB1_B_sha256 = "9006e2ccba88837c442a986b3123859bbc905f02cf9f90d80926794f1c270632"
-decompose_DB1_B = "runs/20261202-fvc2002_DB1_B-drift-decompose-0c54881/results.json"
-decompose_DB1_B_sha256 = "10fef5814a67a544d557875d86b02e9095a5772f2847246c018693e55b677ba0"
-extracts_DB1_B = "runs/20261202-fvc2002_DB1_B-drift-extracts-1a4643f/results.json"
-extracts_DB1_B_sha256 = "7162a174db98daecd3b41cbfa8e3df9a766465482702ffbe5f79f52eab2c6b52"
+part2_first_DB1_B = "runs/20261202-fvc2002_DB1_B-drift-controlled-511c578/results.json"
+part2_first_DB1_B_sha256 = "7b8e2cc3f06d8977491def189ac94a1461aee2b7e14f5256f414e4ba5e230ab1"
+part2_extended_DB1_B = "runs/20261202-fvc2002_DB1_B-drift-controlled-ext-27ccf5d/results.json"
+part2_extended_DB1_B_sha256 = "2988933e185eab581d1cbff76bcab7f76afd8220d91c12196fb966d66b2f970a"
+step1_DB1_B = "runs/20261202-fvc2002_DB1_B-drift-step1-342e674/results.json"
+step1_DB1_B_sha256 = "4551ca44dceffa3492a4962290adf993592c2b7ec6b92995768ce309f7997d5d"
+checks_DB1_B = "runs/20261202-fvc2002_DB1_B-drift-checks-c49ef92/results.json"
+checks_DB1_B_sha256 = "9bb0b6e3781fd03f89a7f42e5bc9bf4b9b066e45e7a178c3c9e92a29b89643e9"
+collapse_DB1_B = "runs/20261202-fvc2002_DB1_B-drift-collapse-ef4f879/results.json"
+collapse_DB1_B_sha256 = "95dadeee24046df9d718802f0c811b38e8ffb0a9541e99f5ce5087099d8902f1"
+decompose_DB1_B = "runs/20261202-fvc2002_DB1_B-drift-decompose-f4bd04c/results.json"
+decompose_DB1_B_sha256 = "ab2b647aecb8aed5b6c992681d8751f4d0005ba058a7ee28c01132594027f163"
+extracts_DB1_B = "runs/20261202-fvc2002_DB1_B-drift-extracts-7ea9b28/results.json"
+extracts_DB1_B_sha256 = "936c97f54b3dd5aac420bb4f7cff055c4384835f4f5081ed7f28cf9d6aaac9f5"
 inputs = "experiments/E2E3-DB1A-tuned.toml"   # its [sources] name the E0 records and the levels record that Part 2 reads
-inputs_sha256 = "5e00fbbcba388d5fd76b43970ba8eefb426b204c54c638c2885e03e846df2f50"
+inputs_sha256 = "d4a000bbe2b5cf40d606a7137caea543fab45953ff8728ba2d5a5f134b8aee25"
 brief_sha256 = "f39a6ffdcaf6dbdb92aacda5020e99c29e53988a91b474bad2fb1f432404edc3"            # BRIEF-RECS-7B-drift-DB1A-declaration.md, not tracked
 theory_note_sha256 = "acabc9bb3e783d1f0b90930d9e6ab6b6f60df8e5faa4930d9abb3e212b5f9974"      # RECS-CENTROID-DRIFT-THEORY-2026-12-02.md, not tracked
 
 [run]
 target = "make drift-part2 SUBSET=fvc2002/DB1_B, then make drift-part2 SUBSET=fvc2002/DB1_A, once each"
-DB1_B = "Step 1d on DB1_B: the test of P18 before its data are seen; the other fields repeat 81e6385"
+DB1_B = "Step 1d on DB1_B: the test of P18 before its data are seen; the other fields repeat 342e674"
 DB1_A = "the 2560 main-set pairs, both extractors: 2560 x 2 x 5 x 64 = 1 638 400 controlled comparisons and 25 600 natural ones"
 settings = [
   "S1: square 160 px, angle from the x-axis, sigma1 9 px, sigma2 48 deg (the manuscript)",
@@ -54,8 +54,8 @@ settings = [
 d_px = [0, 5, 10, 20, 30, 40, 60, 80]
 psi_deg = [0, 45, 90, 135, 180, 225, 270, 315]
 natural = "the same settings with no override of the centre"
-record = "the fields of 81e6385 (Step 1b), and for S1 and S5 the Step 1d rows: the share of every true anchor pair and |delta|, delta = wrap(theta_j - theta_i - phi_T)"
-analysis = "the verdicts are computed by code committed after this file is approved and before Part 2 runs on DB1_A. It applies the definitions below, and the committed code of the collapse (6e7a237), the decomposition (0c54881) and Step 1 (06b1b34), to the drift-part2 recording of the subset, and changes no definition"   # reading
+record = "the fields of 342e674 (Step 1b), and for S1 and S5 the Step 1d rows: the share of every true anchor pair and |delta|, delta = wrap(theta_j - theta_i - phi_T)"
+analysis = "the verdicts are computed by code committed after this file is approved and before Part 2 runs on DB1_A. It applies the definitions below, and the committed code of the collapse (ef4f879), the decomposition (f4bd04c) and Step 1 (27ccf5d), to the drift-part2 recording of the subset, and changes no definition"   # reading
 
 [definitions]
 ratio = "G / m_a, m_a the true pairs in a's region; comparisons with m_a = 0 left out"
@@ -76,7 +76,7 @@ status = "active"
 
 [predictions.P2]
 text = "Square settings, d in {40, 60, 80}: along the axes (psi 0, 90, 180, 270) the ratio is within 0.03 of kappa_square; along the diagonals ratio - kappa_square > 0 at every d"
-basis = "B axes <= 0.015, diagonals +0.03 to +0.04 (f80a09d)"
+basis = "B axes <= 0.015, diagonals +0.03 to +0.04 (03d196c)"
 status = "active"
 
 [predictions.P3]
@@ -86,7 +86,7 @@ withdrawn_because = "B at d = 80: square 0.116 / 0.141, disk 0.124 / 0.152 (the 
 
 [predictions.P4]
 text = "Pooled over the 20 curves, in every P_mid bin (tenths), |hit@1 - mean P_mid| <= 0.15"
-basis = "B maximum 0.144 (1f1208f); no margin, DB1_A has about ten times more comparisons per bin"
+basis = "B maximum 0.144 (c904cf6); no margin, DB1_A has about ten times more comparisons per bin"
 status = "active"
 
 [predictions.P5]
@@ -96,62 +96,62 @@ status = "active"
 
 [predictions.P6]
 text = "The mean spread of hit@1 between the curves over the P_mid bins is smaller than over the M bins 0.5 to 2.5"
-basis = "B 0.10 to 0.28 against 0.35 to 0.47 (1f1208f, 3d8d723)"
+basis = "B 0.10 to 0.28 against 0.35 to 0.47 (c904cf6, 537c4ec)"
 status = "active"
 
 [predictions.P7]
 text = "For every setting and extractor (controlled), the mean best-true count falls more from d = 0 to d = 80 than the mean best-wrong count changes"
-basis = "B 10 of 10 curves; mindtct S1 -5.74 against -2.98, S4 -3.56 against -1.14, S5 -5.76 against -2.05 (ee6ba3c)"
+basis = "B 10 of 10 curves; mindtct S1 -5.74 against -2.98, S4 -3.56 against -1.14, S5 -5.76 against -2.05 (dd8aeb9)"
 status = "active"
 
 [predictions.P8]
 text = "Controlled, both extractors, S4 and S5: the mean observed count is above the mean truncated prediction, for the best true pair and for the best wrong pair"
-basis = "B 8 of 8 checks (ee6ba3c): S4 true 6.21 > 5.31 and 8.03 > 6.62, wrong 5.30 > 4.77 and 7.20 > 6.31; S5 true 9.11 > 8.64 and 11.77 > 10.99, wrong 6.31 > 5.22 and 9.18 > 7.03"
+basis = "B 8 of 8 checks (dd8aeb9): S4 true 6.21 > 5.31 and 8.03 > 6.62, wrong 5.30 > 4.77 and 7.20 > 6.31; S5 true 9.11 > 8.64 and 11.77 > 10.99, wrong 6.31 > 5.22 and 9.18 > 7.03"
 status = "active"
 
 [predictions.P9]
 text = "S5: the mean epsilon percentile of the best wrong pair is below 0.5 and the lowest of the five settings"
 status = "withdrawn"
-withdrawn_because = "B S5 0.30 / 0.19, the highest of the five; S1 0.14 / 0.11 (ee6ba3c)"
+withdrawn_because = "B S5 0.30 / 0.19, the highest of the five; S1 0.14 / 0.11 (dd8aeb9)"
 
 [predictions.P10]
 text = "The overdispersion orders S4 > S3 > S1, both extractors"
 status = "withdrawn"
-withdrawn_because = "B S1 1.20 / 1.21, S3 1.56 / 1.67, S4 1.19 / 1.25 (ee6ba3c)"
+withdrawn_because = "B S1 1.20 / 1.21, S3 1.56 / 1.67, S4 1.19 / 1.25 (dd8aeb9)"
 
 [predictions.P11]
 text = "The shortfall of the wrong pairs is above 0 in S1 and larger in S1 than in S4, both extractors"
-basis = "B S1 0.35 / 0.40, S3 0.20 / 0.24, S4 0.09 / 0.11 (ee6ba3c)"
+basis = "B S1 0.35 / 0.40, S3 0.20 / 0.24, S4 0.09 / 0.11 (dd8aeb9)"
 status = "active"
 
 [predictions.P12]
 text = "Natural drift, every setting and extractor: Spearman(drift, m_a) < 0; in the drift bins 50 to 70 px and >= 70 px the mean ratio is >= the formula at the bin's mean drift"
-basis = "B rho -0.54 / -0.71 (square), -0.53 / -0.69 (disk); every bin above the formula (cdbe241)"
+basis = "B rho -0.54 / -0.71 (square), -0.53 / -0.69 (disk); every bin above the formula (29dfba0)"
 status = "active"
 
 [predictions.P13]
 text = "In every controlled curve, hit@1 >= 0.90 in each M bin from 3.5 upward"
-basis = "B minimum 0.92 (S4 mindtct, M 3.5 to 4; 3d8d723)"
+basis = "B minimum 0.92 (S4 mindtct, M 3.5 to 4; 537c4ec)"
 status = "active"
 
 [predictions.P14]
 text = "Controlled, d in {60, 80}, mean over psi, both extractors: S5 has the highest hit@1, and S1 and S2 are the two lowest"
-basis = "B holds at both d and both extractors (cdbe241): at 80 px S1 0.157 / 0.257, S2 0.153 / 0.243, S5 0.531 / 0.619"
+basis = "B holds at both d and both extractors (29dfba0): at 80 px S1 0.157 / 0.257, S2 0.153 / 0.243, S5 0.531 / 0.619"
 status = "active"
 
 [predictions.P15]
 text = "At every d, mean over psi, per extractor: |hit@1(S2) - hit@1(S1)| <= 0.05"
-basis = "B largest 0.041 / 0.048, both at d = 0 (ee6ba3c)"
+basis = "B largest 0.041 / 0.048, both at d = 0 (dd8aeb9)"
 status = "active"
 
 [predictions.P16]
 text = "Controlled, every setting and extractor: the mean epsilon percentile of the best wrong pair is below 0.5, and lower in S1 than in S5"
-basis = "B S1 0.14 / 0.11, S2 0.13 / 0.11, S3 0.16 / 0.13, S4 0.20 / 0.17, S5 0.30 / 0.19 (ee6ba3c); added after Step 1"
+basis = "B S1 0.14 / 0.11, S2 0.13 / 0.11, S3 0.16 / 0.13, S4 0.20 / 0.17, S5 0.30 / 0.19 (dd8aeb9); added after Step 1"
 status = "active"
 
 [predictions.P17]
 text = "The true-pair overdispersion is the highest in S5, both extractors"
-basis = "B S5 3.14 / 4.44 against at most 1.56 / 1.67 in the others (ee6ba3c); added after Step 1"
+basis = "B S5 3.14 / 4.44 against at most 1.56 / 1.67 in the others (dd8aeb9); added after Step 1"
 status = "active"
 
 [predictions.P18]

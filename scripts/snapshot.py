@@ -91,7 +91,7 @@ def list_run_digests(derived, session):
 
 
 def strip_run_name(name):
-    """`17-20261202-fvc2002_DB1_B-E1-b1d2a3a` -> `17-fvc2002_DB1_B-E1`."""
+    """`17-20261202-fvc2002_DB1_B-E1-e67bca4` -> `17-fvc2002_DB1_B-E1`."""
     match = RUN_NAME.match(name)
     return name if match is None else "%s-%s" % match.groups()
 

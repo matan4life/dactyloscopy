@@ -3,9 +3,9 @@
 The question: does the hit@20 of the descriptor follow the product of the
 two windows, sigma1 x sigma2, more than each window on its own?
 
-1. The grids already computed on DB1_B: Part A A4 (b8cec14), step 0 of
-   experiments/E2E3-DB1A.toml (1b78ad1) and step 0 of
-   experiments/E2E3-DB1A-tuned.toml (ab6438f). Each grid file must digest to
+1. The grids already computed on DB1_B: Part A A4 (d72bf8c), step 0 of
+   experiments/E2E3-DB1A.toml (35aeec9) and step 0 of
+   experiments/E2E3-DB1A-tuned.toml (ec25619). Each grid file must digest to
    the sha256 that its committed run record names. For each grid, angle
    (from_x_axis, from_minutia_direction) and side (160, all): for each
    sigma2, the sigma1 with the best hit@20 (mean of the two extractors; a
@@ -46,11 +46,11 @@ logger = logging.getLogger(__name__)
 MODULE = "implementation/studies/e2e3/tolerance_area.py"
 SUBSET = "fvc2002/DB1_B"
 SERIAL_VARIABLE = "TOLERANCE_AREA_SERIAL"
-GRIDS = (("part_a", "runs/20261201-fvc2002_DB1_B-development-b8cec14/results.json",
+GRIDS = (("part_a", "runs/20261201-fvc2002_DB1_B-development-d72bf8c/results.json",
           "derived/recs/development/fvc2002_DB1_B/grid.csv.gz"),
-         ("first_step0", "runs/20261202-fvc2002_DB1_B-tuning-1b78ad1/results.json",
+         ("first_step0", "runs/20261202-fvc2002_DB1_B-tuning-35aeec9/results.json",
           "derived/recs/tuning/fvc2002_DB1_B/grid.csv.gz"),
-         ("tuned_step0", "runs/20261202-fvc2002_DB1_B-tuned-ab6438f/results.json",
+         ("tuned_step0", "runs/20261202-fvc2002_DB1_B-tuned-ec25619/results.json",
           "derived/recs/tuned/fvc2002_DB1_B/grid.csv.gz"))
 ANGLES = ("from_x_axis", "from_minutia_direction")
 SIDES = (160.0, "all")

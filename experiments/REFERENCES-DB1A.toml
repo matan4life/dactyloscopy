@@ -19,8 +19,8 @@ date = "2026-12-02"
 status = "approved"
 brief = "RECS-6, 2026-12-02, with its decisions after Step 0"
 history = [
-  "Step 0 first chose c = 0.25 and m = 0.5, both on the lower edge of their grids (6cb146a). The brief then added c = 0.125 and m = 0.25 once (9548471).",
-  "With the wider grids a float tie chose c = 0.125 (76c2ddf, a defect); the comparison was made exact (2d87511). Step 0 then chose c = 0.25, tied with 0.125 and taken by the rule, and m = 0.5 (9567131). Neither lies on an edge.",
+  "Step 0 first chose c = 0.25 and m = 0.5, both on the lower edge of their grids (764a19d). The brief then added c = 0.125 and m = 0.25 once (e032100).",
+  "With the wider grids a float tie chose c = 0.125 (d52b186, a defect); the comparison was made exact (9490361). Step 0 then chose c = 0.25, tied with 0.125 and taken by the rule, and m = 0.5 (00e434a). Neither lies on an edge.",
   "J3 as the brief first wrote it pointed the wrong way on DB1_B and was withdrawn. The predictions below follow the directions of the step 1 check on DB1_B, by the rule of the earlier runs.",
   "fvc2002/DB1_A was read by the two earlier runs and the cascade. This file is declared after them.",
 ]
@@ -28,26 +28,26 @@ history = [
 [sources]
 definitions = "docs/references.md"
 definitions_sha256 = "0355a3bffa0cad2c3924ee67a6b70d57d5fad548d7028f377d1f3caafc9a69ed"
-step0 = "runs/20261202-fvc2002_DB1_B-references-2d87511/results.json"
-step0_sha256 = "d80d57666311d61b99d8e5f899f77d6eda443250680d1a7159b422d671018bea"
+step0 = "runs/20261202-fvc2002_DB1_B-references-9490361/results.json"
+step0_sha256 = "fbedd1dce5b4aad718544f10bdff622dbd42b179be7c906f39fd6c37ecd4d882"
 levels_record = "derived/recs/e1-levels/fvc2002_DB1_B/record.json"
-levels_record_sha256 = "9a57efd97da0c79c9db48ffa05015aa81ce82ce2340a6558a9bb8a4f3893e029"
+levels_record_sha256 = "9abee7eea665abe1e597c766163afb9fdd06927fe4a2f9013e9102eb52be6567"
 e0_record_DB1_A = "derived/recs/gt/fvc2002_DB1_A/record.json"
-e0_record_DB1_A_sha256 = "5ed79e5a1db4aaefcb06c802386f190dff56cf237a0aa559504248b0d9659e62"
+e0_record_DB1_A_sha256 = "4e2d2dceeef993d55a7c1c7e127875db86d134e83861de508f7fbe82cc2f3a48"
 e0_record_DB1_B = "derived/recs/gt/fvc2002_DB1_B/record.json"
-e0_record_DB1_B_sha256 = "e0e5d02d58421fb7ee2cd1a03d5b808c67f3323ce3ab36ea9717746edc051789"
-run1_DB1_A = "runs/20261202-fvc2002_DB1_A-E2E3-7e965a4/results.json"
-run1_DB1_A_sha256 = "67b6f1ef8e7dc2e215ad612d1f97b79addc72b647b4c167d29d53e8f0655f5fe"
-run2_DB1_A = "runs/20261202-fvc2002_DB1_A-tuned-8cfa901/results.json"
-run2_DB1_A_sha256 = "30e5715c0e5d43f13dc4ed420f1500c0a47da654085f8c409109160aff02f63d"
+e0_record_DB1_B_sha256 = "8f05d49c39c988c0881cc6281871243772f1492a2c388c964a313b5edc3c1e7d"
+run1_DB1_A = "runs/20261202-fvc2002_DB1_A-E2E3-6659527/results.json"
+run1_DB1_A_sha256 = "eeaf1fd1b68e10b6194087e08a72294061c4083831d47989a745248cf66f8b36"
+run2_DB1_A = "runs/20261202-fvc2002_DB1_A-tuned-0b5a018/results.json"
+run2_DB1_A_sha256 = "02657c146596643bbf4266179245f8c8897e73b4d1c95909f006751f02408469"
 run1_DB1_B = "derived/recs/e2e3-check/fvc2002_DB1_B/record.json"   # make e2e3-check: the run-1 code on DB1_B
-run1_DB1_B_sha256 = "466910ddc9bf42921ad21edaf58a3efc3c0332c54920465c08dea2f4ffe7278d"
-run2_DB1_B = "runs/20261202-fvc2002_DB1_B-tuned-ab6438f/results.json"  # step 0 of run 2
-run2_DB1_B_sha256 = "7c9d0e673a9674d904d7d00438471fb961e062663f5b5f2385bcc4f95de031dd"
+run1_DB1_B_sha256 = "2c831265dc4959afe26bb8a52c5635c2d0332bf51767f1759328e073b95f38ed"
+run2_DB1_B = "runs/20261202-fvc2002_DB1_B-tuned-ec25619/results.json"  # step 0 of run 2
+run2_DB1_B_sha256 = "ed653c4e2f96b8d1643e1bec6ec448997b9828a5c6e57e7b09903e2d61bd787a"
 cascade = "experiments/CASCADE-DB1A.toml"
-cascade_sha256 = "2af0b2a4f989b34eeea450ab9a97ecf5c2b7c4a5a9e037f90491665d30430a14"
-check_DB1_B = "runs/20261202-fvc2002_DB1_B-references-step1-8c36505/results.json"   # make references-check, run commit 48b005f
-check_DB1_B_sha256 = "52ac2f7a142ed8bbfe0270e4e9beb0db7b7490204518b5328dce714819cddd12"
+cascade_sha256 = "70ad3d831e5e90773a3bb89d15fb096bb36ce11be08d9cfb9d64b484100f2884"
+check_DB1_B = "runs/20261202-fvc2002_DB1_B-references-step1-8c5f63d/results.json"   # make references-check, run commit f4a9fd9
+check_DB1_B_sha256 = "b03b795a959f5125e95f79e7e87bcb6cea1baa24104d2ad46add74f6f26d4c4c"
 
 [methods]
 jiang_yau = { c = 0.25 }   # measured: step 0

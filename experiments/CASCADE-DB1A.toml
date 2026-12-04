@@ -24,19 +24,19 @@ history = [
 
 [sources]
 e0_record_DB1_A = "derived/recs/gt/fvc2002_DB1_A/record.json"
-e0_record_DB1_A_sha256 = "5ed79e5a1db4aaefcb06c802386f190dff56cf237a0aa559504248b0d9659e62"
+e0_record_DB1_A_sha256 = "4e2d2dceeef993d55a7c1c7e127875db86d134e83861de508f7fbe82cc2f3a48"
 e0_record_DB1_B = "derived/recs/gt/fvc2002_DB1_B/record.json"
-e0_record_DB1_B_sha256 = "e0e5d02d58421fb7ee2cd1a03d5b808c67f3323ce3ab36ea9717746edc051789"
-run1_DB1_A = "runs/20261202-fvc2002_DB1_A-E2E3-7e965a4/results.json"   # experiments/E2E3-DB1A.toml, run commit efa0413
-run1_DB1_A_sha256 = "67b6f1ef8e7dc2e215ad612d1f97b79addc72b647b4c167d29d53e8f0655f5fe"
+e0_record_DB1_B_sha256 = "8f05d49c39c988c0881cc6281871243772f1492a2c388c964a313b5edc3c1e7d"
+run1_DB1_A = "runs/20261202-fvc2002_DB1_A-E2E3-6659527/results.json"   # experiments/E2E3-DB1A.toml, run commit b2c6865
+run1_DB1_A_sha256 = "eeaf1fd1b68e10b6194087e08a72294061c4083831d47989a745248cf66f8b36"
 run1_DB1_A_files = "derived/recs/e2e3/fvc2002_DB1_A/: e4.csv.gz, times.csv.gz"
-run2_DB1_A = "runs/20261202-fvc2002_DB1_A-tuned-8cfa901/results.json"  # experiments/E2E3-DB1A-tuned.toml, run commit 26df940
-run2_DB1_A_sha256 = "30e5715c0e5d43f13dc4ed420f1500c0a47da654085f8c409109160aff02f63d"
+run2_DB1_A = "runs/20261202-fvc2002_DB1_A-tuned-0b5a018/results.json"  # experiments/E2E3-DB1A-tuned.toml, run commit 726ea38
+run2_DB1_A_sha256 = "02657c146596643bbf4266179245f8c8897e73b4d1c95909f006751f02408469"
 run2_DB1_A_files = "derived/recs/tuned/fvc2002_DB1_A/: e4.csv.gz, times.csv.gz"
 run1_DB1_B = "derived/recs/e2e3-check/fvc2002_DB1_B/record.json"      # make e2e3-check: the run-1 code on DB1_B, provisional by design
-run1_DB1_B_sha256 = "466910ddc9bf42921ad21edaf58a3efc3c0332c54920465c08dea2f4ffe7278d"
-run2_DB1_B = "runs/20261202-fvc2002_DB1_B-tuned-ab6438f/results.json"  # step 0 of the second run, run commit 8cfa901
-run2_DB1_B_sha256 = "7c9d0e673a9674d904d7d00438471fb961e062663f5b5f2385bcc4f95de031dd"
+run1_DB1_B_sha256 = "2c831265dc4959afe26bb8a52c5635c2d0332bf51767f1759328e073b95f38ed"
+run2_DB1_B = "runs/20261202-fvc2002_DB1_B-tuned-ec25619/results.json"  # step 0 of the second run, run commit 0b5a018
+run2_DB1_B_sha256 = "ed653c4e2f96b8d1643e1bec6ec448997b9828a5c6e57e7b09903e2d61bd787a"
 files = "the code checks the sha256 of the content of each csv.gz against its record"
 
 [cascade]

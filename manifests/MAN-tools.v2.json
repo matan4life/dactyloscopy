@@ -24,7 +24,7 @@
     "value": [
       "Every tool carries an identity block: named parts, the encoding they are composed under, and the scalar that encoding hashes to. mindtct and bozorth3 become one-part compositions; nothing about either binary changed.",
       "Every measurable value v1 carried was re-measured against the image this version was issued against, by scripts/check_tools.sh: the two binary digests, the linked libraries, the TIFF-to-PNG pixel identity, the mindtct fixture and its determinism, the whole bozorth3 matrix, its symmetry and its determinism. All of them matched.",
-      "One value did not: extra_build_packages. v1 recorded the set the builder stage installed at commit 7aa439f, when the source was cloned with git, and was not updated when commit 2ac93d4 replaced that clone with the checksummed NIST archive and replaced git with curl and unzip. Both tool entries carried the stale list. It is corrected here, in a new version file rather than by editing v1, and it is stated rather than smoothed over.",
+      "One value did not: extra_build_packages. v1 recorded the set the builder stage installed at commit fd0bc6f, when the source was cloned with git, and was not updated when commit aef7e2c replaced that clone with the checksummed NIST archive and replaced git with curl and unzip. Both tool entries carried the stale list. It is corrected here, in a new version file rather than by editing v1, and it is stated rather than smoothed over.",
       "The fixture's dataset is now the subset id fvc2002/DB1_B from manifests/MAN-fvc2002.v1.json, in place of v1's directory name, which v1 marked UNVERIFIED against exactly this eventuality.",
       "iso-extract is added: the caller REF-011 decision 1 requires this repository to own, and the FingerJetFXOSE library it links."
     ],
@@ -138,7 +138,7 @@
             "unzip"
           ],
           "status": "VERIFIED",
-          "note": "The five the Dockerfile's nbis-builder stage installs, read from it. v1 recorded build-essential, ca-certificates, cmake and git, which was the set at commit 7aa439f, when the source was cloned with git from a mirror; commit 2ac93d4 replaced that clone with the checksummed NIST archive and replaced git with curl and unzip, and v1 was not updated. The value is corrected here rather than carried forward, and the discrepancy is recorded rather than smoothed over. cmake is required by the openjp2 package, which make config builds before anything else."
+          "note": "The five the Dockerfile's nbis-builder stage installs, read from it. v1 recorded build-essential, ca-certificates, cmake and git, which was the set at commit fd0bc6f, when the source was cloned with git from a mirror; commit aef7e2c replaced that clone with the checksummed NIST archive and replaced git with curl and unzip, and v1 was not updated. The value is corrected here rather than carried forward, and the discrepancy is recorded rather than smoothed over. cmake is required by the openjp2 package, which make config builds before anything else."
         },
         "artifact_copied": {
           "value": "/src/mindtct/bin/mindtct -> /usr/local/bin/mindtct",

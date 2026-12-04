@@ -17,17 +17,17 @@ version = 1
 date = "2026-12-02"
 status = "approved"
 history = [
-  "The first run (efa0413, experiments/E2E3-DB1A.toml) used B = 160 px, sigma1 = 9 px, sigma2 = 48 deg and R_threshold = 0.3 as values of the manuscript. They came from an earlier draft with another descriptor, numpy code with errors, another optimisation, tuned on DB1_B only (owner, 2026-12-02). That run says nothing about the method.",
+  "The first run (b2c6865, experiments/E2E3-DB1A.toml) used B = 160 px, sigma1 = 9 px, sigma2 = 48 deg and R_threshold = 0.3 as values of the manuscript. They came from an earlier draft with another descriptor, numpy code with errors, another optimisation, tuned on DB1_B only (owner, 2026-12-02). That run says nothing about the method.",
   "fvc2002/DB1_A was read once by the first run. This run is declared after it; the article says so.",
 ]
 
 [sources]
 levels_record = "derived/recs/e1-levels/fvc2002_DB1_B/record.json"
-levels_record_sha256 = "9a57efd97da0c79c9db48ffa05015aa81ce82ce2340a6558a9bb8a4f3893e029"
+levels_record_sha256 = "9abee7eea665abe1e597c766163afb9fdd06927fe4a2f9013e9102eb52be6567"
 e0_record_DB1_B = "derived/recs/gt/fvc2002_DB1_B/record.json"
-e0_record_DB1_B_sha256 = "e0e5d02d58421fb7ee2cd1a03d5b808c67f3323ce3ab36ea9717746edc051789"
+e0_record_DB1_B_sha256 = "8f05d49c39c988c0881cc6281871243772f1492a2c388c964a313b5edc3c1e7d"
 e0_record_DB1_A = "derived/recs/gt/fvc2002_DB1_A/record.json"
-e0_record_DB1_A_sha256 = "5ed79e5a1db4aaefcb06c802386f190dff56cf237a0aa559504248b0d9659e62"
+e0_record_DB1_A_sha256 = "4e2d2dceeef993d55a7c1c7e127875db86d134e83861de508f7fbe82cc2f3a48"
 
 [methods]
 descriptor = "docs/descriptor.md, computed by the Rust kernel of make rust-descriptor"

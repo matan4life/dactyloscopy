@@ -1,5 +1,5 @@
 """The two mechanical checks of Brief RECS-7B before its declaration file,
-on the recorded comparisons of Part 2 on fvc2002/DB1_B (d723cec). It
+on the recorded comparisons of Part 2 on fvc2002/DB1_B (f05d4ff). It
 computes no descriptor, fits nothing, and has no declaration.
 
 - P14: at d = 60 and 80, the controlled hit@1, mean over the comparisons of
