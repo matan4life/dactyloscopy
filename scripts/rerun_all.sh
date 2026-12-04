@@ -56,6 +56,7 @@ targets=(
   "references-step1"
   "references-mcc-step0"
   "references-mcc-step1"
+  "references-mcc-one-to-many"
   "drift-terms SUBSET=fvc2002/DB1_B"
   "drift-terms SUBSET=fvc2002/DB1_A"
   "drift-controlled"

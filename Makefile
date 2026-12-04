@@ -23,7 +23,7 @@ DATA_MOUNTS := -v "$(LABDATA_HOST)/raw:/data/raw:ro" -v "$(LABDATA_HOST)/derived
 REPO_MOUNT := -v "$(REPO):/work"
 
 .DEFAULT_GOAL := help
-.PHONY: help image shell test check-tools verify extract compare-extractors ground-truth gt-audit gt-backends gt-diagnose gt-pilot rust rust-descriptor rust-prefilter rust-references descriptor-backends descriptor-pilot e1-levels e1 e1-real development tuning e4-gate e2e3 e2e3-check tuned-step0 tuned-step1 tolerance-area cascade cascade-check reference-backends references-step0 references-check references-step1 references-mcc-step0 references-mcc-step1 drift-terms drift-controlled drift-extracts drift-collapse drift-decompose drift-controlled-ext drift-step1 drift-checks drift-part2 drift-verdicts rerun-all snapshot snapshot-compare
+.PHONY: help image shell test check-tools verify extract compare-extractors ground-truth gt-audit gt-backends gt-diagnose gt-pilot rust rust-descriptor rust-prefilter rust-references descriptor-backends descriptor-pilot e1-levels e1 e1-real development tuning e4-gate e2e3 e2e3-check tuned-step0 tuned-step1 tolerance-area cascade cascade-check reference-backends references-step0 references-check references-step1 references-mcc-step0 references-mcc-step1 references-mcc-one-to-many drift-terms drift-controlled drift-extracts drift-collapse drift-decompose drift-controlled-ext drift-step1 drift-checks drift-part2 drift-verdicts rerun-all snapshot snapshot-compare
 
 help: ## List the targets
 	@echo "Targets:"
@@ -454,6 +454,18 @@ references-mcc-step1: ## Step 1 of experiments/REFERENCES-MCC-DB1A.toml on fvc20
 	fi
 	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
 	  $(PROVENANCE) "$(IMAGE)" python3 -m implementation.studies.references mcc fvc2002/DB1_A
+
+references-mcc-one-to-many: ## p* of the MCC run on fvc2002/DB1_A in 1:N, from its recorded times; post hoc
+	@if [ -z "$(LABDATA)" ]; then \
+	  echo "LABDATA is required, for example:"; \
+	  echo ""; \
+	  echo "  make references-mcc-one-to-many LABDATA=/path/to/labdata"; \
+	  echo ""; \
+	  echo "It reads only the files of the committed MCC run on fvc2002/DB1_A."; \
+	  exit 1; \
+	fi
+	$(DOCKER) run --rm $(REPO_MOUNT) $(DATA_MOUNTS) -w /work -e LABDATA=/data \
+	  $(PROVENANCE) "$(IMAGE)" python3 -m implementation.studies.references mcc-one-to-many
 
 drift-terms: ## Brief RECS-7, Part 1: the terms of the centroid drift of SUBSET
 	@if [ -z "$(LABDATA)" ] || [ -z "$(SUBSET)" ]; then \

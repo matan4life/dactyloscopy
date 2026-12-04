@@ -399,6 +399,18 @@ run experiments. The rules of an experiment are in its declaration under
 - Outputs: `derived/recs/references-mcc/<subset>/` and
   `runs/<date>-<subset>-references-mcc-<rev7>/results.json`.
 
+## `make references-mcc-one-to-many` (after the result)
+
+- Code: `implementation/studies/references/one_to_many.py`. It reads only the
+  files of the committed MCC run on fvc2002/DB1_A, each against its sha256.
+- It gives p* of each cascade in 1:1, in 1:N with the query features in each
+  comparison, and in 1:N with the query features once per search. The
+  filter times come from `split.csv.gz`; the other times stay as recorded.
+- The 1:1 mode must give the cascade cells of the run, or it stops.
+- It is post hoc and predicts nothing.
+- Outputs: `derived/recs/references-mcc-one-to-many/fvc2002_DB1_A/` and
+  `runs/<date>-fvc2002_DB1_A-references-mcc-one-to-many-<rev7>/results.json`.
+
 ## `make drift-terms` and `make drift-controlled` (Brief RECS-7)
 
 - Code: `implementation/studies/drift/drift.py`. It measures and fits nothing.

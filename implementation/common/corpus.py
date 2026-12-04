@@ -82,12 +82,12 @@ def _read_checksum_list(repo_root, manifest, subset_id):
     if list_sha256 != list_sha256_declared:
         raise ValueError("%s: sha256 %s, manifest says %s"
                          % (list_relative_path, list_sha256, list_sha256_declared))
-    expected = _read_expected_digests(list_path)
+    expected = read_expected_digests(list_path)
     return {"path": list_relative_path, "sha256": list_sha256,
             "entries": len(expected), "expected": expected}
 
 
-def _read_expected_digests(list_path):
+def read_expected_digests(list_path):
     """{file name: sha256} from the lines of a checksum list."""
     expected = {}
     with open(list_path, encoding="ascii") as file:
