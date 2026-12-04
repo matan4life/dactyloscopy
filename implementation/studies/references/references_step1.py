@@ -116,6 +116,8 @@ J1_RANK_CUTOFF = 20
 J2_RANK_CUTOFF = 1
 J3_RANK_CUTOFF = 20
 OUTCOME_TIME_INDEX = 3       # the total time in the tuple of `cascades.compute_outcome`
+# the stages of J4 and H1: Jiang-Yau and the manuscript at K = 20, Hough with the top peak
+TIMED_STAGES = (("jiang_yau", "20"), ("manuscript", "20"), ("hough", "1"))
 
 
 # ------------------------------------------------------------ run
@@ -526,7 +528,7 @@ def build_ranking_tables(jiang_yau_rows, comparator_rows, bootstrap):
         methods = [("jiang_yau", extractor_rows)] + [
             (comparator, [comparator_rows[(comparator, row["pair"], extractor)]
                           for row in extractor_rows]) for comparator, _, _ in COMPARATORS]
-        tables.extend(dict(_build_ranking_cell(extractor_rows, method, bootstrap),
+        tables.extend(dict(build_ranking_cell(("jiang_yau", extractor_rows), method, bootstrap),
                            extractor=extractor) for method in methods)
         comparisons.extend(dict(comparison, extractor=extractor) for comparison
                            in _compare_rankings(extractor_rows, dict(methods), bootstrap))
@@ -537,9 +539,11 @@ def _sort_by_extractor_and_pair(rows):
     return sorted(rows, key=lambda row: (row["extractor"], row["pair"]))
 
 
-def _build_ranking_cell(extractor_rows, method, bootstrap):
+def build_ranking_cell(main_method, method, bootstrap):
     """hit@K and chance@K of one method, and for a comparator the paired
-    differences of Jiang-Yau minus it."""
+    differences of the main method minus it. `main_method` and `method` are
+    (name, rows)."""
+    main_name, main_rows = main_method
     name, method_rows = method
     cell = {"method": name, "pairs": len(method_rows),
             "share_G0": float(np.mean([row["G"] == 0 for row in method_rows]))}
@@ -548,10 +552,10 @@ def _build_ranking_cell(extractor_rows, method, bootstrap):
             method_rows, stats.make_hit_scorer(rank_cutoff))
         cell["chance@%d" % rank_cutoff] = float(
             np.mean(stats.compute_chances(method_rows, rank_cutoff)))
-    if name != "jiang_yau":
-        cell["jiang_yau_minus"] = {
+    if name != main_name:
+        cell[main_name + "_minus"] = {
             "hit@%d" % rank_cutoff: stats.compute_paired_difference(
-                (extractor_rows, method_rows), stats.make_hit_scorer(rank_cutoff), bootstrap)
+                (main_rows, method_rows), stats.make_hit_scorer(rank_cutoff), bootstrap)
             for rank_cutoff in references_run.HIT_K}
     return cell
 
@@ -560,14 +564,14 @@ def _compare_rankings(extractor_rows, method_rows, bootstrap):
     """J1, J2 and J3 of one extractor."""
     differences = (stats.compute_hits(extractor_rows, J1_RANK_CUTOFF)
                    - stats.compute_chances(extractor_rows, J1_RANK_CUTOFF))
-    comparisons = [dict(_compare_differences(differences, extractor_rows, bootstrap),
+    comparisons = [dict(compare_differences(differences, extractor_rows, bootstrap),
                         name="J1: hit@20 of Jiang-Yau minus chance")]
     for comparison_name, other, rank_cutoff in (
         ("J2: hit@1 of Jiang-Yau minus the manuscript", "manuscript", J2_RANK_CUTOFF),
         ("J3: hit@20 of Jiang-Yau minus A3", "A3", J3_RANK_CUTOFF)):
         differences = (stats.compute_hits(extractor_rows, rank_cutoff)
                        - stats.compute_hits(method_rows[other], rank_cutoff))
-        comparisons.append(dict(_compare_differences(differences, extractor_rows, bootstrap),
+        comparisons.append(dict(compare_differences(differences, extractor_rows, bootstrap),
                                 name=comparison_name))
     return comparisons
 
@@ -608,20 +612,22 @@ def compare_times(timed_rows, k_min, bootstrap):
                         for timing in times if timing["filter"] == "exhaustive"}
     comparisons = []
     for extractor in templates.EXTRACTORS:
-        stage_rows_of = _select_stage_rows(by_key, extractor)
+        stage_rows_of = select_stage_rows(by_key, extractor, TIMED_STAGES)
         comparisons.append(dict(
-            _compare_differences(_compute_cascade_differences(stage_rows_of, k_min[extractor]),
-                                 stage_rows_of["jiang_yau"], bootstrap), extractor=extractor,
+            compare_differences(
+                compute_cascade_differences(
+                    (stage_rows_of["jiang_yau"], stage_rows_of["manuscript"]), k_min[extractor]),
+                stage_rows_of["jiang_yau"], bootstrap), extractor=extractor,
             name="J4: cascade time at K = 20, Jiang-Yau minus the manuscript"))
         comparisons.append(dict(
-            _compare_differences(
+            compare_differences(
                 _compute_hough_differences(stage_rows_of["hough"], exhaustive_times),
                 stage_rows_of["hough"], bootstrap), extractor=extractor,
             name="H1: time of Hough with the top peak minus the exhaustive search"))
     return comparisons
 
 
-def _compare_differences(differences, rows, bootstrap):
+def compare_differences(differences, rows, bootstrap):
     """The mean of the paired differences, its cluster interval by finger,
     and its p-value."""
     bootstrap_means = stats.compute_bootstrap_means(
@@ -631,24 +637,27 @@ def _compare_differences(differences, rows, bootstrap):
                 p=stats.compute_p_value(mean, bootstrap_means), pairs=len(differences))
 
 
-def _select_stage_rows(by_key, extractor):
-    """{filter: rows} of Jiang-Yau and the manuscript at K = 20 and of Hough
-    with the top peak, over the pairs of Jiang-Yau at K = 20."""
+def select_stage_rows(by_key, extractor, stages):
+    """{filter: rows} of each stage (filter, K) of `stages` for one
+    extractor, over the pairs of the first stage."""
+    first_filter, first_label = stages[0]
     pair_indices = sorted(
         pair_index for filter_name, list_label, row_extractor, pair_index in by_key
-        if filter_name == "jiang_yau" and list_label == "20" and row_extractor == extractor)
+        if filter_name == first_filter and list_label == first_label
+        and row_extractor == extractor)
     return {filter_name: [by_key[(filter_name, list_label, extractor, pair_index)]
                           for pair_index in pair_indices]
-            for filter_name, list_label in (("jiang_yau", "20"), ("manuscript", "20"),
-                                            ("hough", "1"))}
+            for filter_name, list_label in stages}
 
 
-def _compute_cascade_differences(stage_rows_of, k_min):
+def compute_cascade_differences(row_lists, k_min):
+    """The cascade time of each pair of the first rows minus that of the
+    second rows; `row_lists` is (first rows, second rows), paired by
+    position."""
     return np.array(
-        [cascades.compute_outcome(jiang_yau_row, k_min)[OUTCOME_TIME_INDEX]
-         - cascades.compute_outcome(manuscript_row, k_min)[OUTCOME_TIME_INDEX]
-         for jiang_yau_row, manuscript_row in zip(stage_rows_of["jiang_yau"],
-                                                  stage_rows_of["manuscript"])], float)
+        [cascades.compute_outcome(first_row, k_min)[OUTCOME_TIME_INDEX]
+         - cascades.compute_outcome(second_row, k_min)[OUTCOME_TIME_INDEX]
+         for first_row, second_row in zip(*row_lists)], float)
 
 
 def _compute_hough_differences(hough_rows, exhaustive_times):

@@ -377,6 +377,23 @@ run experiments. The rules of an experiment are in its declaration under
 - Outputs: `derived/recs/references-step1/<subset>/` and
   `runs/<date>-<subset>-references-step1-<rev7>/results.json`.
 
+## `make references-mcc-step0` and `make references-mcc-step1` (Brief RECS-8)
+
+- Definitions: `docs/references-mcc.md`. Declaration:
+  `experiments/REFERENCES-MCC-DB1A.toml`. Code:
+  `implementation/studies/references/references_mcc.py`.
+- It reads the comparator ranks and does not compute them again: Jiang-Yau
+  from `ranks.csv.gz` of the REFERENCES-DB1A step 1 run of the subset, the
+  descriptor variants from `genuine.csv.gz` of runs 1 and 2.
+- It runs E4, the cascade and the timing pass for MCC, Jiang-Yau and the
+  manuscript filter, as `make references-step1` does.
+- `make references-mcc-step0` runs on fvc2002/DB1_B before approval. Its
+  record holds the direction of each prediction.
+- `make references-mcc-step1` runs on fvc2002/DB1_A once. It needs
+  `approved`, a clean tree and the committed step 0 record.
+- Outputs: `derived/recs/references-mcc/<subset>/` and
+  `runs/<date>-<subset>-references-mcc-<rev7>/results.json`.
+
 ## `make drift-terms` and `make drift-controlled` (Brief RECS-7)
 
 - Code: `implementation/studies/drift/drift.py`. It measures and fits nothing.
