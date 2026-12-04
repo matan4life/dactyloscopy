@@ -23,6 +23,7 @@ history = [
   "fvc2002/DB1_A was read by runs 1 and 2, the cascade, REFERENCES-DB1A and REFERENCES-MCC-DB1A. This file is declared after them.",
   "The decision to add these two methods came from a review of Section 1, not from a DB1_A result.",
   "Step 0 on fvc2002/DB1_B gives the directions of I2 to I4 and G2 to G4. This file takes them after that check.",
+  "Step 0 ran at 14162c2 on the draft of 5584682 (run commit 8b6f108). G3 gives no prediction on iso-extract. The fixed R1 has no direction on iso-extract on DB1_B: its interval reaches 0; it stays fixed, as the brief declares it.",
 ]
 
 [sources]
@@ -56,6 +57,8 @@ mcc_DB1_A = "runs/20261204-fvc2002_DB1_A-references-mcc-1b0277d/results.json"   
 mcc_DB1_A_sha256 = "3b9fef4e13c7dedbabcaaca57a96d69dda644b622177b6d52f7a9967dafddc60"
 mcc_DB1_B = "runs/20261204-fvc2002_DB1_B-references-mcc-208e366/results.json"   # make references-mcc-step0
 mcc_DB1_B_sha256 = "20247293518449cd4bb53ae33982762ded696b8d944892b9b0158c439e36821a"
+check_DB1_B = "runs/20261204-fvc2002_DB1_B-references-ibm-m3gl-14162c2/results.json"   # make references-ibm-m3gl-step0, run commit 8b6f108
+check_DB1_B_sha256 = "416d177ef368223a871b467563ad30b6e139152a9ec754eebee891bf9902bcd9"
 
 [methods]
 ibm_orders = ["ibm", "radial"]   # no parameters (docs/references-ibm-m3gl.md)
@@ -107,7 +110,16 @@ I4 = "the cascade time per pair at K = 20, A3 minus the IBM order"
 G2 = "hit@1, M3gl minus MCC"
 G3 = "hit@1, M3gl minus Jiang-Yau"
 G4 = "the cascade time per pair at K = 20, M3gl minus Jiang-Yau"
-directions = "written by the DB1_B check into its record (check_DB1_B); step 1 on DB1_A reads them from there, I1, R1 and G1 fixed"
+directions = "written by the DB1_B check into its record (check_DB1_B); step 1 on DB1_A reads them from there, I1, R1 and G1 fixed; copied below"
+I1_directions = { mindtct = "above 0", iso-extract = "above 0" }   # fixed; check_DB1_B agrees
+R1_directions = { mindtct = "above 0", iso-extract = "above 0" }   # fixed; check_DB1_B: mindtct above 0, iso-extract no direction (the interval reaches 0)
+G1_directions = { mindtct = "above 0", iso-extract = "above 0" }   # fixed; check_DB1_B agrees
+I2_directions = { mindtct = "above 0", iso-extract = "above 0" }   # measured: check_DB1_B: A3 ranks better than the IBM order
+I3_directions = { mindtct = "above 0", iso-extract = "above 0" }   # measured: check_DB1_B: A3 ranks better than the radial order
+I4_directions = { mindtct = "above 0", iso-extract = "above 0" }   # measured: check_DB1_B: the cascade with A3 is slower
+G2_directions = { mindtct = "below 0", iso-extract = "below 0" }   # measured: check_DB1_B: MCC ranks better than M3gl at hit@1
+G3_directions = { mindtct = "below 0", iso-extract = "no prediction" }   # measured: check_DB1_B; the iso-extract interval contains 0
+G4_directions = { mindtct = "above 0", iso-extract = "above 0" }   # measured: check_DB1_B: the cascade with M3gl is slower than with Jiang-Yau
 no_prediction = "hit@5; the E4 success; the pay-off lists and p*; the sequential reading of the IBM order; the own choice of M3gl; abs(M); the rotation share; the time split"
 both = "a prediction holds when it holds for both extractors"
 failed = "a result against a prediction is reported and never corrected"
