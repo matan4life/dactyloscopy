@@ -16,14 +16,17 @@
 #            CITATION.cff  URL    https://orcid.org/0009-0005-5883-1661 (CFF requires it)
 #   e-mail   .zenodo.json  has no such field on a creator
 #            CITATION.cff  has one, and it is deliberately left out
+#   DOI      .zenodo.json  none: Zenodo mints the DOI of each version itself
+#            CITATION.cff  the concept DOI, which resolves to the latest version
 cff-version: 1.2.0
 message: >-
   Cite the Zenodo DOI of the release that you use. Zenodo mints a DOI when a
   GitHub Release is published from a `cite/` tag.
 title: Dactyloscopy
-version: fingerprint-descriptor-euclidean-minutiae
-date-released: "2026-12-04"
+version: fingerprint-descriptor-euclidean-minutiae-references
+date-released: "2026-12-09"
 type: software
+doi: 10.5281/zenodo.24818046
 abstract: >-
   A laboratory for fingerprint research in which every number is traceable to
   the data, the protocol, the metric definition and the code revision that
